@@ -1,0 +1,241 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadEnv, ROOT_DIR } from './env.mjs';
+import { GooseDataService } from './dataService.mjs';
+import { loadConfig, saveConfig, DEFAULT_CONFIG } from './configStore.mjs';
+
+loadEnv();
+
+const PORT = Number(process.env.PORT || 3456);
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const dataService = new GooseDataService();
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const raw = Buffer.concat(chunks).toString('utf-8');
+  return raw ? JSON.parse(raw) : {};
+}
+
+function csvEscape(v) {
+  const s = String(v ?? '');
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+function toCsv(headers, rows) {
+  const bom = '\uFEFF';
+  const lines = [headers.map(csvEscape).join(',')];
+  for (const row of rows) {
+    lines.push(row.map(csvEscape).join(','));
+  }
+  return bom + lines.join('\r\n');
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const urlObj = new URL(req.url, `http://localhost:${PORT}`);
+    const pathname = urlObj.pathname;
+
+    // API Routes
+    if (pathname === '/api/status' && req.method === 'GET') {
+      return sendJson(res, 200, dataService.getStatus());
+    }
+
+    if (pathname === '/api/workbench' && req.method === 'GET') {
+      const sid = urlObj.searchParams.get('sid') || '';
+      const days = Number(urlObj.searchParams.get('days') || 30);
+      const refresh = urlObj.searchParams.get('refresh') === '1';
+      const gooseOnly = urlObj.searchParams.get('gooseOnly') !== '0';
+      const payload = await dataService.getWorkbenchData({ sid, days, forceRefresh: refresh, gooseOnly });
+      return sendJson(res, 200, payload);
+    }
+
+    if (pathname === '/api/config' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const current = loadConfig();
+      const next = {
+        ...current,
+        adRules: body.adRules ? { ...current.adRules, ...body.adRules } : current.adRules,
+        restockRules: body.restockRules ? { ...current.restockRules, ...body.restockRules } : current.restockRules,
+        seasons: Array.isArray(body.seasons) ? body.seasons : current.seasons,
+        negativeRoots: Array.isArray(body.negativeRoots) ? body.negativeRoots : current.negativeRoots,
+      };
+      saveConfig(next);
+      return sendJson(res, 200, { ok: true, config: next });
+    }
+
+    if (pathname === '/api/config/reset' && req.method === 'POST') {
+      const current = loadConfig();
+      const next = {
+        ...structuredClone(DEFAULT_CONFIG),
+        skuOverrides: current.skuOverrides,
+        keywordDecisions: current.keywordDecisions,
+      };
+      saveConfig(next);
+      return sendJson(res, 200, { ok: true, config: next });
+    }
+
+    if (pathname === '/api/sku-override' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!body.asin) return sendJson(res, 400, { error: 'asin is required' });
+      const current = loadConfig();
+      if (body.reset) {
+        delete current.skuOverrides[body.asin];
+      } else {
+        current.skuOverrides[body.asin] = {
+          ...(current.skuOverrides[body.asin] || {}),
+          ...body.override,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      saveConfig(current);
+      return sendJson(res, 200, { ok: true, override: current.skuOverrides[body.asin] || null });
+    }
+
+    if (pathname === '/api/keyword-decision' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const keys = Array.isArray(body.keys) ? body.keys : (body.key ? [body.key] : []);
+      if (!keys.length) return sendJson(res, 400, { error: 'key or keys required' });
+      const current = loadConfig();
+      for (const k of keys) {
+        if (body.status === 'reset') {
+          delete current.keywordDecisions[k];
+        } else {
+          current.keywordDecisions[k] = {
+            status: body.status || 'done',
+            action: body.action || '',
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      }
+      saveConfig(current);
+      return sendJson(res, 200, { ok: true, count: keys.length });
+    }
+
+    if (pathname === '/api/export/csv' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const type = body.type || 'negate';
+      const rows = Array.isArray(body.rows) ? body.rows : [];
+      let csv = '';
+      let filename = 'export.csv';
+
+      if (type === 'negate') {
+        filename = `amazon-negative-keywords-${new Date().toISOString().slice(0, 10)}.csv`;
+        csv = toCsv(
+          ['Product', 'Entity', 'Operation', 'Campaign Id', 'Campaign Name', 'Ad Group Id', 'Ad Group Name', 'Keyword Text', 'Match Type', 'State', 'Spends($)', 'Clicks', 'Orders', 'Reason'],
+          rows.map((r) => [
+            'Sponsored Products',
+            r.isAsinQuery ? 'Negative Product Targeting' : 'Negative Keyword',
+            'Create',
+            r.campaignId,
+            r.campaignName,
+            r.adGroupId,
+            r.adGroupName,
+            r.isAsinQuery ? `asin="${r.query.toUpperCase()}"` : r.query,
+            r.isAsinQuery ? '' : (r.matchTypeExport || 'negativeExact'),
+            'enabled',
+            r.spends,
+            r.clicks,
+            r.orders,
+            (r.reasons || []).join('；'),
+          ])
+        );
+      } else if (type === 'harvest') {
+        filename = `amazon-harvest-keywords-${new Date().toISOString().slice(0, 10)}.csv`;
+        csv = toCsv(
+          ['Product', 'Entity', 'Operation', 'Source Campaign', 'Keyword Text', 'Match Type', 'Suggested Bid($)', 'Orders', 'CVR(%)', 'ACoS(%)', 'BreakEven ACoS(%)', 'Target Season'],
+          rows.map((r) => [
+            'Sponsored Products',
+            r.isAsinQuery ? 'Product Targeting' : 'Keyword',
+            'Create',
+            r.campaignName,
+            r.query,
+            r.isAsinQuery ? 'Targeting Expression' : 'exact',
+            r.suggestedBid,
+            r.orders,
+            r.cvr,
+            r.acos,
+            r.breakEvenAcos,
+            r.routeTargetSeason?.name || r.campaignSeasonName || '',
+          ])
+        );
+      } else if (type === 'restock') {
+        filename = `goose-restock-plan-${new Date().toISOString().slice(0, 10)}.csv`;
+        csv = toCsv(
+          ['ASIN', '型号', '季节分类', '新品', '商品标题', '四象限', '返单建议', '建议运输方式', '建议返单量', '日均销量', 'FBA可售', '在途', '可售天数(DOS)', '距节日截单(天)', '转化率(%)', '真实毛利率(%)', '空运预估净利率(%)', 'TACoS(%)', '退货率(%)', '决策依据'],
+          rows.map((p) => [
+            p.asin,
+            p.model,
+            p.seasonName,
+            p.isNew ? '新品' : '',
+            p.title,
+            p.diagnosis.quadrantLabel,
+            p.diagnosis.restockLabel,
+            p.diagnosis.shippingMode,
+            p.diagnosis.recommendedQty,
+            p.metrics.dailyVelocity,
+            p.inventory.available,
+            p.inventory.inbound,
+            p.inventory.dosFba,
+            p.isEvergreen ? '常青' : p.window.daysToPeakEnd,
+            p.metrics.cvr,
+            p.metrics.grossMargin,
+            p.supply.airNetMargin,
+            p.metrics.tacos,
+            p.metrics.returnRate,
+            p.diagnosis.restockReason,
+          ])
+        );
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+      });
+      res.end(csv);
+      return;
+    }
+
+    // Static file serving from public/
+    const relPath = pathname === '/' ? '/index.html' : pathname;
+    const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+    const fullPath = path.join(PUBLIC_DIR, safePath);
+    if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    const ext = path.extname(fullPath).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    fs.createReadStream(fullPath).pipe(res);
+  } catch (err) {
+    console.error('[Server Error]', err);
+    sendJson(res, 500, { error: err.message || 'Internal Server Error' });
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`GooseOps Workbench server running at http://localhost:${PORT}`);
+});

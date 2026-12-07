@@ -1,0 +1,13 @@
+{
+  "name": "goose-ops-workbench",
+  "version": "0.1.0",
+  "description": "季节性门廊鹅服运营提效工作台 — 领星 MCP 只读数据对接：广告投否词引擎 + 利润转化返单决策",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "dev": "node --watch server/index.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GooseOps · 门廊鹅服美加双站实时运营提效工作台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo">G</div>
+        <div>
+          <div class="brand-row">
+            <h1>GooseOps · 门廊鹅服运营提效工作台</h1>
+            <span class="badge badge-teal">领星 MCP 只读实时版</span>
+          </div>
+          <div id="headerSub" class="subtext">正在连接领星 MCP 拉取美加双站实时数据...</div>
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <div class="seg-group" id="siteSwitcher">
+          <button data-site="US" class="seg-btn active">🇺🇸 美国站 Giga-US</button>
+          <button data-site="CA" class="seg-btn">🇨🇦 加拿大站 Giga-CA</button>
+          <button data-site="ALL" class="seg-btn">🌎 美加双站合并</button>
+        </div>
+
+        <select id="daysSelect" class="input-ctl">
+          <option value="14">近 14 天</option>
+          <option value="30" selected>近 30 天</option>
+          <option value="60">近 60 天</option>
+        </select>
+
+        <button id="refreshBtn" class="btn btn-primary">🔄 实时同步领星</button>
+      </div>
+
+      <nav class="seg-group" id="mainTabs">
+        <button data-tab="ads" class="seg-btn active">🎯 广告优化中心</button>
+        <button data-tab="products" class="seg-btn">🆕 新品分级与返单</button>
+        <button data-tab="overview" class="seg-btn">📊 运营总览</button>
+        <button data-tab="calendar" class="seg-btn">📅 季节日历</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container" id="appRoot">
+    <div class="card loading-box">
+      <div class="spinner"></div>
+      <div>正在从领星 OpenMCP 只读同步美加双站订单利润、广告组与搜索词数据...</div>
+    </div>
+  </main>
+
+  <div id="skuDrawer" class="drawer-backdrop">
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <div class="subtext">新品详情主图 &amp; 海空运利润返单模拟器</div>
+          <div id="drawerTitle" class="drawer-title"></div>
+        </div>
+        <button id="closeDrawerBtn" class="btn btn-soft">✕ 关闭</button>
+      </div>
+      <div id="drawerBody" class="drawer-body"></div>
+    </div>
+  </div>
+
+  <div id="imgLightbox" class="lightbox">
+    <div class="lightbox-card" onclick="event.stopPropagation()">
+      <img id="lightboxImg" src="" alt="Product" />
+      <div id="lightboxCap" class="lightbox-cap"></div>
+      <button onclick="document.getElementById('imgLightbox').classList.remove('open')" class="btn btn-soft">关闭预览</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
