@@ -11,6 +11,7 @@ const READ_ONLY_TOOL_ALLOWLIST = new Set([
   'query_order_profit_list',
   'get_profit_report_msku',
   'query_fba_valid_list',
+  'get_fba_shipment_list',
   'erp_listing',
 ]);
 

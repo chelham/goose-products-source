@@ -5,6 +5,11 @@ import { ROOT_DIR } from './env.mjs';
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const CONFIG_PATH = path.join(DATA_DIR, 'user-config.json');
 
+export const MSKU_PREFIX_OWNERS = {
+  CCT: '车翠婷',
+  GKY: '郭可盈',
+};
+
 export const DEFAULT_SEASONS = [
   {
     id: 'christmas',

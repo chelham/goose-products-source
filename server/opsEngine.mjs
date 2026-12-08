@@ -1,0 +1,989 @@
+// GooseOps 2.0 Extended Analytical Engine:
+// 1. MSKU prefix (CCT/GKY) filtering + Principal (车翠婷/郭可盈) attribution
+// 2. Future holiday/seasonal window detection (e.g. Dec -> Feb..Jul/Aug next year)
+// 3. Multi-window (7d / 14d / 30d) Order-Profit & New-Product S/A/B/C Grading
+// 4. 50-Day Inventory Pacing Simulator with In-Transit FBA Shipments (default 30d arrival) & Weighted Velocity
+// 5. Total Campaign Multi-Window (7d / 14d / 30d) Diagnostics + One-Click Seasonal Root Negator + Head/Long-Tail Keyword Expansion
+
+import { MSKU_PREFIX_OWNERS } from './configStore.mjs';
+import { classifyProductSeason, computeSeasonWindow, isSeasonConflict } from './gooseEngine.mjs';
+
+const STOP_WORDS = new Set([
+  'for', 'the', 'and', 'with', 'a', 'an', 'of', 'in', 'on', 'to', 'by', 'is', 'at', 'or', 'as', 'from', 'set', 'pack', 'pcs', 'pc',
+]);
+const CORE_GOOSE_WORDS = new Set([
+  'goose', 'geese', 'porch', 'outfit', 'outfits', 'clothes', 'clothing', 'costume', 'costumes',
+  'dress', 'dresses', 'lawn', 'yard', 'outdoor', 'garden', '23', '23in', '23inch', 'inch', 'inches',
+  'large', 'funny', 'cute', 'decor', 'decoration', 'accessories', 'hat', 'collar', 'bow', 'scarf',
+]);
+
+function num(v, fallback = 0) {
+  if (v === null || v === undefined || v === '' || v === '--') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function round(v, d = 2) {
+  const f = 10 ** d;
+  return Math.round((num(v) + Number.EPSILON) * f) / f;
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function addDaysUtc(dateStr, days) {
+  const d = new Date(`${String(dateStr).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Date(d.getTime() + days * 86400000).toISOString().slice(0, 10);
+}
+
+function diffDaysUtc(targetDateStr, refDate) {
+  const t = new Date(`${String(targetDateStr).slice(0, 10)}T00:00:00Z`);
+  const r = new Date(Date.UTC(refDate.getUTCFullYear(), refDate.getUTCMonth(), refDate.getUTCDate()));
+  if (Number.isNaN(t.getTime())) return 30;
+  return Math.round((t.getTime() - r.getTime()) / 86400000);
+}
+
+export function extractMskuPrefix(msku = '') {
+  const m = String(msku || '').trim().toUpperCase();
+  if (m.startsWith('CCT')) return 'CCT';
+  if (m.startsWith('GKY')) return 'GKY';
+  return m.slice(0, 3) || '';
+}
+
+export function isCctOrGkyMsku(msku = '', rawMskuSidStr = '') {
+  if (/^(CCT|GKY)/i.test(String(msku || '').trim())) return true;
+  if (rawMskuSidStr) {
+    const parts = String(rawMskuSidStr)
+      .split('$!$')
+      .map((s) => s.split('$|$')[0]?.trim())
+      .filter((m) => m && !m.startsWith('amzn.gr.'));
+    return parts.some((m) => /^(CCT|GKY)/i.test(m));
+  }
+  return false;
+}
+
+export function resolvePrincipal(existingPrincipal = '', msku = '') {
+  if (existingPrincipal && existingPrincipal !== '未分配') return existingPrincipal;
+  const pref = extractMskuPrefix(msku);
+  return MSKU_PREFIX_OWNERS[pref] || '未分配';
+}
+
+/**
+ * Compute upcoming future holiday window metrics for a season relative to today.
+ * E.g. in December: Valentine (Feb, ~2.2mo), ST.P (Mar, ~3.2mo), Easter (Apr, ~4.0mo),
+ * Spring (May, ~5.6mo), Patriotic (Jul, ~6.8mo), Summer (May-Aug, start ~5.3mo).
+ */
+export function computeFutureWindowInfo(season, today = new Date()) {
+  if (!season || season.isEvergreen) {
+    return {
+      daysToStart: 0,
+      daysToPeakEnd: 999,
+      monthsToPeak: 99,
+      isFuture2to7m: false,
+      isFuture3to7m: false,
+      windowTag: '全年常青',
+    };
+  }
+  const win = computeSeasonWindow(season, today);
+  const daysToStart = win.daysToStart;
+  const daysToPeakEnd = win.daysToPeakEnd;
+  const monthsToPeak = round(Math.max(0, daysToPeakEnd) / 30, 1);
+
+  // "未来节日发生时间大于2~3个月，比如现在12月就看明年2月到7/8月节日/季节"
+  // Strictly UPCOMING seasons (!win.inSeason, daysToStart > 0) so active Christmas/NewYear/Winter aren't mixed in!
+  const isFuture2to7m = !win.inSeason && daysToStart > 0 && ((daysToPeakEnd >= 50 && daysToPeakEnd <= 260) || (daysToStart >= 20 && daysToStart <= 190));
+  const isFuture3to7m = !win.inSeason && daysToStart > 0 && ((daysToPeakEnd >= 85 && daysToPeakEnd <= 265) || (daysToStart >= 50 && daysToStart <= 190));
+
+  let windowTag = win.phaseLabel;
+  if (isFuture2to7m) {
+    windowTag = `未来${monthsToPeak}个月 (${season.peakEndMonthDay}截)`;
+  }
+
+  return {
+    daysToStart,
+    daysToPeakEnd,
+    monthsToPeak,
+    isFuture2to7m,
+    isFuture3to7m,
+    windowTag,
+  };
+}
+
+/**
+ * Parse open FBA shipments (from get_fba_shipment_list) grouped by ASIN for a specific site (sid).
+ */
+export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides = {}, today = new Date() }) {
+  const byAsin = new Map();
+  const flatShipments = [];
+
+  for (const sh of rawShipments) {
+    if (!sh || String(sh.sid) !== String(sid)) continue;
+    if (String(sh.is_closed) === '1' || sh.shipment_status === 'CLOSED' || sh.shipment_status === 'CANCELLED') continue;
+
+    const shipmentId = String(sh.shipment_id || sh.id || '');
+    const createDate = String(sh.gmt_create || sh.create_time || '').slice(0, 10) || today.toISOString().slice(0, 10);
+    const override = shipmentOverrides[shipmentId] || null;
+    const transitDays = override?.transitDays || 30; // Default 30 days arrival per user spec
+    const etaDate = addDaysUtc(createDate, transitDays);
+    const rawDaysUntil = diffDaysUtc(etaDate, today);
+    const isOverdue = rawDaysUntil <= 0;
+    const daysUntilEta = isOverdue ? 3 : rawDaysUntil; // If already past 30d, expect imminent check-in (~D+3) & flag overdue
+
+    const items = Array.isArray(sh.item_list) ? sh.item_list : [];
+    for (const it of items) {
+      const asin = String(it.asin || '').trim();
+      const msku = String(it.msku || '').trim();
+      if (!asin) continue;
+      const qtyShipped = num(it.quantity_shipped);
+      const qtyReceived = num(it.quantity_received);
+      const qtyInTransit = Math.max(0, qtyShipped - qtyReceived);
+      if (qtyInTransit <= 0) continue;
+
+      const rec = {
+        shipmentId,
+        localStaName: String(sh.local_sta_name || sh.shipment_name || shipmentId),
+        status: String(sh.shipment_status || 'IN_TRANSIT'),
+        mode: String(sh.sta_transportation_mode || '海运'),
+        createDate,
+        transitDays,
+        customTransit: Boolean(override),
+        etaDate,
+        daysUntilEta,
+        isOverdue,
+        asin,
+        msku,
+        sku: String(it.sku || ''),
+        title: String(it.title || it.local_name || asin),
+        image: String(it.image || ''),
+        qtyShipped,
+        qtyReceived,
+        qtyInTransit,
+      };
+      flatShipments.push(rec);
+      if (!byAsin.has(asin)) byAsin.set(asin, []);
+      byAsin.get(asin).push(rec);
+    }
+  }
+
+  for (const list of byAsin.values()) {
+    list.sort((a, b) => a.daysUntilEta - b.daysUntilEta);
+  }
+  return { byAsin, flatShipments };
+}
+
+/**
+ * Simulate Day 1..50 daily inventory depletion + incoming in-transit shipments.
+ */
+export function buildPacing50d({ availableStock, weightedVel, shipments = [], today = new Date() }) {
+  const vel = Math.max(0, num(weightedVel));
+  const incomingByDay = new Map();
+  let totalInTransitFromShipments = 0;
+
+  for (const sh of shipments) {
+    totalInTransitFromShipments += sh.qtyInTransit;
+    const d = Math.max(1, Math.min(50, sh.daysUntilEta));
+    incomingByDay.set(d, (incomingByDay.get(d) || 0) + sh.qtyInTransit);
+  }
+
+  const timeline50d = [];
+  let stock = num(availableStock);
+  let firstStockoutDay = null;
+  let stockoutDaysCount = 0;
+
+  for (let day = 1; day <= 50; day++) {
+    const incoming = incomingByDay.get(day) || 0;
+    stock = stock + incoming - vel;
+    if (stock <= 0) {
+      if (firstStockoutDay === null) firstStockoutDay = day;
+      stockoutDaysCount += 1;
+    }
+    const dateStr = new Date(today.getTime() + day * 86400000).toISOString().slice(5, 10); // MM-DD
+    timeline50d.push({
+      day,
+      date: dateStr,
+      stock: round(Math.max(0, stock), 1),
+      rawStock: round(stock, 1),
+      incoming,
+    });
+  }
+
+  const nextShipment = shipments[0] || null;
+  const nextArrivalDay = nextShipment ? nextShipment.daysUntilEta : null;
+  const nextArrivalQty = nextShipment ? nextShipment.qtyInTransit : 0;
+  const hasGapBeforeArrival = Boolean(
+    vel > 0 && firstStockoutDay !== null && nextArrivalDay !== null && firstStockoutDay < nextArrivalDay
+  );
+
+  // If stock will run out BEFORE next shipment arrives, compute exact safe pacing velocity!
+  let safeTargetVel = null;
+  let slowdownPct = 0;
+  if (hasGapBeforeArrival && nextArrivalDay > 0) {
+    safeTargetVel = round(Math.max(0, availableStock / nextArrivalDay), 2);
+    slowdownPct = vel > 0 ? Math.max(0, Math.min(95, Math.round((1 - safeTargetVel / vel) * 100))) : 0;
+  }
+
+  let pacingStatus = 'healthy';
+  let pacingLabel = '50天安全';
+  let pacingAdvice = vel > 0
+    ? `按加权日销 ${vel} 件测算，未来 50 天内库存充足（第50天结余 ${timeline50d[49].stock} 件）。`
+    : '当前日销为 0，库存无断货风险。';
+
+  if (availableStock <= 0 && totalInTransitFromShipments > 0) {
+    pacingStatus = 'shipped_zero_stock';
+    pacingLabel = '在途未入仓';
+    pacingAdvice = `FBA 可售为 0，现有 ${totalInTransitFromShipments} 件在途（最近一票预计 ${nextArrivalDay} 天后 ${nextShipment.etaDate} 到仓），抓紧备好主图/Listing！`;
+  } else if (availableStock <= 0 && vel > 0) {
+    pacingStatus = 'stockout_now';
+    pacingLabel = '已断货';
+    pacingAdvice = '当前可售为 0 且无在途货件，需立即评估是否紧急返单或季节停售。';
+  } else if (hasGapBeforeArrival) {
+    pacingStatus = 'gap_pacing';
+    pacingLabel = `第${firstStockoutDay}天断档·需控速`;
+    pacingAdvice = `预计第 ${firstStockoutDay} 天断货，但最近在途（${nextArrivalQty}件）需第 ${nextArrivalDay} 天才到（断档 ${nextArrivalDay - firstStockoutDay} 天）！建议将日销从 ${vel} 件控速至 ${safeTargetVel} 件/天（降速 ${slowdownPct}%），可通过提价或收紧高ACoS广告控速。`;
+  } else if (firstStockoutDay !== null) {
+    pacingStatus = 'no_inbound_risk';
+    pacingLabel = `第${firstStockoutDay}天售罄`;
+    pacingAdvice = `按日销 ${vel} 件预测将于第 ${firstStockoutDay} 天售罄（共断货 ${stockoutDaysCount} 天），${totalInTransitFromShipments > 0 ? '现有在途量不足以覆盖50天' : '当前无在途货件'}，请结合季节截单决定补货或自然清仓。`;
+  }
+
+  return {
+    weightedVel: vel,
+    totalInTransitFromShipments,
+    nextArrivalDay,
+    nextArrivalQty,
+    firstStockoutDay,
+    stockoutDaysCount,
+    hasGapBeforeArrival,
+    safeTargetVel,
+    slowdownPct,
+    pacingStatus,
+    pacingLabel,
+    pacingAdvice,
+    shipments,
+    timeline50d,
+  };
+}
+
+/**
+ * Enrich products with:
+ * - Strict CCT/GKY MSKU flag & Principal (车翠婷 / 郭可盈)
+ * - Auto-discovered "shipped in-transit, 0 stock" new products from FBA shipments
+ * - 7d / 14d / 30d Order-Profit multi-window metrics & S/A/B/C New-Product Grading
+ * - 50-Day Inventory Pacing & Listing/Image Readiness status
+ */
+export function enrichProductsFull({
+  products = [],
+  perf7 = [],
+  perf14 = [],
+  perf30Raw = [],
+  op7 = [],
+  op14 = [],
+  op30 = [],
+  rawShipments = [],
+  opsStore = {},
+  config,
+  today = new Date(),
+  site = 'US',
+  currency = 'USD',
+  sid = '5845',
+  includeHm1 = false,
+}) {
+  const seasons = config.seasons;
+  const amazonHost = site === 'CA' ? 'www.amazon.ca' : 'www.amazon.com';
+  const { byAsin: shipmentsByAsin, flatShipments } = indexShipmentsByAsin({
+    rawShipments,
+    sid,
+    shipmentOverrides: opsStore.shipmentOverrides || {},
+    today,
+  });
+
+  // Helper: index performance & order-profit lists by ASIN
+  const idxPerf = (list) => {
+    const m = new Map();
+    for (const r of list || []) {
+      const a = r.asin || r.relation_key;
+      if (a) m.set(a, r);
+    }
+    return m;
+  };
+  const idxOp = (list) => {
+    const m = new Map();
+    for (const r of list || []) {
+      const a = (Array.isArray(r.asin_list) && r.asin_list[0]) || (Array.isArray(r.asins) && r.asins[0]?.asin) || r.asin;
+      if (a) m.set(a, r);
+    }
+    return m;
+  };
+
+  const p7Map = idxPerf(perf7);
+  const p14Map = idxPerf(perf14);
+  const p30RawMap = idxPerf(perf30Raw);
+  const op7Map = idxOp(op7);
+  const op14Map = idxOp(op14);
+  const op30Map = idxOp(op30);
+
+  const buildWindowMetrics = (asin, days, perfMap, opMap, fallbackPrice = 0) => {
+    const pf = perfMap.get(asin);
+    const op = opMap.get(asin);
+    const vol = num(pf?.volume) || num(op?.volume);
+    const amt = round(num(pf?.amount) || num(op?.amount), 2);
+    const sessions = num(pf?.sessions_total);
+    const spend = round(num(pf?.spend) || Math.abs(num(op?.spend)), 2);
+    const cvr = pf ? round(num(pf.cvr) * 100, 2) : (sessions > 0 ? round((vol / sessions) * 100, 2) : 0);
+    const tacos = amt > 0 ? round((spend / amt) * 100, 1) : 0;
+    const hasOp = Boolean(op && (num(op.volume) > 0 || num(op.gross_profit) !== 0));
+    const orderProfit = hasOp ? round(num(op.gross_profit), 2) : 0;
+    const orderMargin = hasOp ? round(num(op.gross_margin) * 100, 1) : 0;
+    const avgCost = hasOp ? round(Math.abs(num(op.avg_purchase_costs)), 2) : 0;
+    const avgLog = hasOp ? round(Math.abs(num(op.avg_logistics_costs)), 2) : 0;
+    const dailyVel = round(vol / days, 2);
+    const price = num(pf?.avg_custom_price) || (vol > 0 ? round(amt / vol, 2) : fallbackPrice);
+    return { days, vol, amt, sessions, spend, cvr, tacos, orderProfit, orderMargin, hasOp, avgCost, avgLog, dailyVel, price };
+  };
+
+  const existingAsins = new Set();
+  const enriched = [];
+
+  for (const p of products) {
+    const rawItem = p30RawMap.get(p.asin);
+    const isCctGky = isCctOrGkyMsku(p.msku, rawItem?.msku_sid_str || '');
+    if (!includeHm1 && !isCctGky) continue;
+
+    existingAsins.add(p.asin);
+    const mskuPrefix = extractMskuPrefix(p.msku);
+    const principal = resolvePrincipal(p.principal, p.msku);
+    const seasonObj = seasons.find((s) => s.id === p.seasonId);
+    const futureWindow = computeFutureWindowInfo(seasonObj, today);
+
+    const d7 = buildWindowMetrics(p.asin, 7, p7Map, op7Map, p.metrics.price);
+    const d14 = buildWindowMetrics(p.asin, 14, p14Map, op14Map, p.metrics.price);
+    const d30 = buildWindowMetrics(p.asin, 30, p30RawMap, op30Map, p.metrics.price);
+    // Ensure d30 uses product's primary orderMargin if op30 matched
+    if (!d30.hasOp && p.metrics.grossMargin) d30.orderMargin = p.metrics.grossMargin;
+
+    // Weighted daily velocity: 50% * 7d + 30% * 14d + 20% * 30d
+    let weightedVel = round(d7.dailyVel * 0.5 + d14.dailyVel * 0.3 + d30.dailyVel * 0.2, 2);
+    if (p.ageDays < 14 && d7.dailyVel > 0) weightedVel = d7.dailyVel;
+    if (weightedVel === 0 && p.metrics.dailyVelocity > 0) weightedVel = p.metrics.dailyVelocity;
+
+    const rawShips = shipmentsByAsin.get(p.asin) || [];
+    const matchedInTransit = rawShips.reduce((s, sh) => s + sh.qtyInTransit, 0);
+    const unmatchedInbound = Math.max(0, p.inventory.inbound - matchedInTransit);
+    const ships = unmatchedInbound > 0
+      ? [
+          ...rawShips,
+          {
+            shipmentId: `FBA-INB-${p.asin.slice(-4)}`,
+            localStaName: 'FBA在途汇总(默认30天)',
+            status: 'IN_TRANSIT',
+            mode: '海运',
+            createDate: today.toISOString().slice(0, 10),
+            transitDays: 30,
+            customTransit: false,
+            etaDate: addDaysUtc(today.toISOString().slice(0, 10), 30),
+            daysUntilEta: 30,
+            isOverdue: false,
+            asin: p.asin,
+            msku: p.msku,
+            qtyShipped: unmatchedInbound,
+            qtyReceived: 0,
+            qtyInTransit: unmatchedInbound,
+          },
+        ]
+      : rawShips;
+    const pacing = buildPacing50d({
+      availableStock: p.inventory.available,
+      weightedVel,
+      shipments: ships,
+      today,
+    });
+
+    const totalInbound = Math.max(p.inventory.inbound, pacing.totalInTransitFromShipments);
+    const shippedNoStock = p.inventory.available <= 0 && totalInbound > 0;
+
+    // Listing / Image Progress from local opsStore
+    const lpKey = `${site}_${p.asin}`;
+    const savedLp = opsStore.listingProgress?.[lpKey] || null;
+    const defaultStage = shippedNoStock ? 'not_started' : (p.image ? 'ready' : 'not_started');
+    const listingStatus = savedLp || {
+      stage: defaultStage,
+      mainImgOk: Boolean(p.image && !shippedNoStock),
+      galleryOk: Boolean(!shippedNoStock && p.metrics.volume > 0),
+      aplusOk: false,
+      videoOk: false,
+      seoOk: Boolean(!shippedNoStock && p.metrics.volume > 0),
+      assignee: principal,
+      note: '',
+    };
+    const urgentImageAlert = Boolean(
+      (shippedNoStock || futureWindow.isFuture2to7m) &&
+      pacing.nextArrivalDay !== null &&
+      pacing.nextArrivalDay <= 14 &&
+      listingStatus.stage !== 'ready'
+    );
+
+    // Multi-window New-Product Grade (S / A / B / C)
+    const activeMargin = d30.hasOp ? d30.orderMargin : (d14.hasOp ? d14.orderMargin : p.metrics.grossMargin);
+    const marginTrend7vs30 = d7.hasOp && d30.hasOp ? round(d7.orderMargin - d30.orderMargin, 1) : 0;
+    const velTrend7vs30 = d30.dailyVel > 0 ? round(((d7.dailyVel - d30.dailyVel) / d30.dailyVel) * 100, 0) : 0;
+    const grade = computeNewProductGrade({
+      vol30: d30.vol,
+      cvr: d30.cvr || p.metrics.cvr,
+      orderMargin: activeMargin,
+      margin7d: d7.hasOp ? d7.orderMargin : activeMargin,
+      velTrend7vs30,
+      shippedNoStock,
+    });
+
+    enriched.push({
+      ...p,
+      isCctGky,
+      mskuPrefix,
+      principal,
+      shippedNoStock,
+      futureWindow,
+      windows: { d7, d14, d30 },
+      weightedVel,
+      marginTrend7vs30,
+      velTrend7vs30,
+      newGrade: grade,
+      inventory: {
+        ...p.inventory,
+        inbound: totalInbound,
+        totalPipeline: p.inventory.available + totalInbound,
+      },
+      pacing,
+      listingStatus,
+      urgentImageAlert,
+    });
+  }
+
+  // Auto-discover "已发货没库存" (shipped in-transit, 0 stock) CCT/GKY products that aren't in perfList yet!
+  for (const [asin, ships] of shipmentsByAsin.entries()) {
+    if (existingAsins.has(asin)) continue;
+    const first = ships[0];
+    if (!includeHm1 && !isCctOrGkyMsku(first.msku)) continue;
+
+    const msku = first.msku;
+    const mskuPrefix = extractMskuPrefix(msku);
+    const principal = resolvePrincipal('', msku);
+    const model = msku.toUpperCase().match(/HM\d+/)?.[0] || first.sku.toUpperCase().match(/HM\d+/)?.[0] || asin;
+    const fakeItem = { item_name: first.title, categories: [] };
+    const season = classifyProductSeason(fakeItem, seasons, {});
+    const win = computeSeasonWindow(season, today);
+    const futureWindow = computeFutureWindowInfo(season, today);
+    const pacing = buildPacing50d({ availableStock: 0, weightedVel: 0, shipments: ships, today });
+
+    const lpKey = `${site}_${asin}`;
+    const listingStatus = opsStore.listingProgress?.[lpKey] || {
+      stage: 'not_started',
+      mainImgOk: Boolean(first.image),
+      galleryOk: false,
+      aplusOk: false,
+      videoOk: false,
+      seoOk: false,
+      assignee: principal,
+      note: '',
+    };
+    const urgentImageAlert = Boolean(pacing.nextArrivalDay !== null && pacing.nextArrivalDay <= 14 && listingStatus.stage !== 'ready');
+    const zeroWin = (days) => ({ days, vol: 0, amt: 0, sessions: 0, spend: 0, cvr: 0, tacos: 0, orderProfit: 0, orderMargin: 0, hasOp: false, avgCost: 0, avgLog: 0, dailyVel: 0, price: 0 });
+
+    enriched.push({
+      asin,
+      site,
+      currency,
+      parentAsin: '',
+      msku,
+      mskuPrefix,
+      model,
+      modelCodes: [model],
+      title: first.title,
+      image: first.image,
+      amazonUrl: `https://${amazonHost}/dp/${asin}`,
+      lingxingCategory: `在途新品(${season.name})`,
+      isGoose: true,
+      isCctGky: true,
+      isNew: true,
+      shippedNoStock: true,
+      ageDays: 0,
+      createDate: first.createDate,
+      principal,
+      seasonId: season.id,
+      seasonName: season.name,
+      seasonColor: season.color,
+      isEvergreen: Boolean(season.isEvergreen),
+      window: win,
+      futureWindow,
+      windows: { d7: zeroWin(7), d14: zeroWin(14), d30: zeroWin(30) },
+      weightedVel: 0,
+      marginTrend7vs30: 0,
+      velTrend7vs30: 0,
+      newGrade: { code: 'NEW', label: '在途筹备中', tone: 'teal', advice: '货件在途尚未入仓，优先完成主图/A+/Listing埋词准备。' },
+      metrics: {
+        price: 0, volume: 0, amount: 0, sessions: 0, cvr: 0, natureCvr: 0, adCvr: 0,
+        spend: 0, adSales: 0, adOrders: 0, acos: 0, tacos: 0, breakEvenAcos: 32,
+        grossProfit: 0, grossMargin: 0, settledMargin: 0, estNetMargin: 0, marginDistorted: true,
+        unitNetProfit: 0, returnRate: 0, avgStar: 0, reviewsCount: 0, avg7: 0, avg14: 0, avg30: 0,
+        dailyVelocity: 0, velocityTrend: 0,
+      },
+      inventory: {
+        available: 0, inbound: pacing.totalInTransitFromShipments, local: 0,
+        totalPipeline: pacing.totalInTransitFromShipments, dosFba: 0, dosWithInbound: 999,
+      },
+      supply: { unitPurchaseCost: 3.5, unitSeaFreight: 0.55, unitAirFreight: 2.75, airNetMargin: 0, prodDays: 12, seaLeadDays: 40, airLeadDays: 22 },
+      diagnosis: {
+        quadrant: 'new_launch', quadrantLabel: '在途未入仓',
+        restockAction: 'hold', restockLabel: '等待首批入仓',
+        restockReason: `首批在途 ${pacing.totalInTransitFromShipments} 件（预计 ${pacing.nextArrivalDay} 天后到仓），先完善图片与Listing。`,
+        recommendedQty: 0, shippingMode: 'none',
+      },
+      pacing,
+      listingStatus,
+      urgentImageAlert,
+    });
+  }
+
+  return { products: enriched, shipments: flatShipments };
+}
+
+function computeNewProductGrade({ vol30, cvr, orderMargin, margin7d, velTrend7vs30, shippedNoStock }) {
+  if (shippedNoStock) {
+    return { code: 'PREP', label: '在途筹备', tone: 'teal', advice: '货件在途未入仓，抓紧推进主图/附图/A+/埋词。' };
+  }
+  if (vol30 < 6) {
+    return { code: 'B', label: 'B级·冷启测款', tone: 'info', advice: '销量样本偏小，控预算跑核心精准词测转化。' };
+  }
+  if (orderMargin >= 22 && cvr >= 9) {
+    return {
+      code: 'S',
+      label: 'S级·主推返单',
+      tone: 'success',
+      advice: velTrend7vs30 >= 15
+        ? `7天起量明显(+${velTrend7vs30}%)且订单毛利 ${orderMargin}%，立即结合50天库存预测排产返单！`
+        : `高转化(${cvr}%) + 高订单毛利(${orderMargin}%)，优先保障库存并放量核心词。`,
+    };
+  }
+  if (cvr >= 9 && orderMargin < 22) {
+    return {
+      code: 'A',
+      label: 'A级·高转压广告',
+      tone: 'warning',
+      advice: `转化很好(${cvr}%)说明款没问题，当前订单毛利 ${orderMargin}% 偏低，先词根否词降 ACoS 或小幅提价。`,
+    };
+  }
+  if (orderMargin >= 20 && cvr < 9) {
+    return {
+      code: 'A',
+      label: 'A级·高利优转化',
+      tone: 'info',
+      advice: `订单毛利健康(${orderMargin}%)但转化 ${cvr}% 偏低，重点优化首图、场景图与精准流量相关性。`,
+    };
+  }
+  if (margin7d >= 22 && orderMargin < 20) {
+    return {
+      code: 'A',
+      label: 'A级·近7天起飞',
+      tone: 'success',
+      advice: `近7天订单毛利率已爬升至 ${margin7d}%（高于30天均值），趋势向好，可准备小批备货。`,
+    };
+  }
+  return {
+    code: 'C',
+    label: 'C级·警戒控投',
+    tone: 'danger',
+    advice: `转化(${cvr}%)与订单毛利率(${orderMargin}%)双低，收缩无效广告，暂缓返单防止压货。`,
+  };
+}
+
+/**
+ * Module 4A: Total Ad Campaigns Panel across 7d / 14d / 30d!
+ */
+export function analyzeCampaignsMultiWindow({
+  camp7 = [],
+  camp14 = [],
+  camp30 = [],
+  adProductRows = [],
+  products = [],
+  config,
+  site = 'US',
+  currency = 'USD',
+}) {
+  const sym = currency === 'CAD' ? 'CA$' : '$';
+  const prodByAsin = new Map(products.map((p) => [p.asin, p]));
+  const prodByModel = new Map();
+  for (const p of products) {
+    if (p.model) prodByModel.set(p.model.toUpperCase(), p);
+  }
+
+  // Map campaignId -> linked products via adProductRows
+  const campProducts = new Map();
+  for (const r of adProductRows || []) {
+    if (!r?.campaign_id || !r?.asin) continue;
+    const cid = String(r.campaign_id);
+    const p = prodByAsin.get(String(r.asin));
+    if (!p) continue;
+    if (!campProducts.has(cid)) campProducts.set(cid, new Map());
+    campProducts.get(cid).set(p.asin, p);
+  }
+
+  const parseCampRow = (r) => {
+    const spends = round(num(r.spends), 2);
+    const sales = round(num(r.sales), 2);
+    const orders = num(r.orders);
+    const clicks = num(r.clicks);
+    const impressions = num(r.impressions);
+    const acos = sales > 0 ? round((spends / sales) * 100, 1) : (spends > 0 ? 999 : 0);
+    const cvr = clicks > 0 ? round((orders / clicks) * 100, 1) : num(r.cvr);
+    const ctr = impressions > 0 ? round((clicks / impressions) * 100, 2) : num(r.ctr);
+    const cpc = clicks > 0 ? round(spends / clicks, 2) : num(r.cpc);
+    return { spends, sales, orders, clicks, impressions, acos, cvr, ctr, cpc };
+  };
+
+  const merged = new Map();
+  const ingest = (rows, winKey) => {
+    for (const r of rows || []) {
+      if (!r || !r.campaign_id || r.spends_percent === '100%') continue;
+      const cid = String(r.campaign_id);
+      const name = String(r.name || r.campaign_name || '');
+      const port = String(r.portfolio_name || '');
+      // Skip non-goose campaigns (e.g. HM100001 车载鼓钹)
+      if (/HM100001|车载鼓钹|鼓钹|cymbal/i.test(`${name} ${port}`)) continue;
+
+      if (!merged.has(cid)) {
+        // Resolve linked products (via adProductRows or HM model code in campaign name)
+        let linked = [...(campProducts.get(cid)?.values() || [])];
+        if (!linked.length) {
+          const codes = name.toUpperCase().match(/HM\d+/g) || [];
+          for (const c of [...new Set(codes)]) {
+            const p = prodByModel.get(c);
+            if (p) linked.push(p);
+          }
+        }
+        const primaryProd = linked[0] || null;
+        let principal = primaryProd?.principal || '';
+        if (!principal) {
+          if (/CCT/i.test(`${name} ${port}`)) principal = MSKU_PREFIX_OWNERS.CCT;
+          else if (/GKY/i.test(`${name} ${port}`)) principal = MSKU_PREFIX_OWNERS.GKY;
+          else principal = '未分配';
+        }
+        const spRaw = String(r.sponsored_type || 'sp').toUpperCase();
+        const spType = spRaw === 'HSA' ? 'SB' : spRaw;
+        merged.set(cid, {
+          campaignId: cid,
+          site,
+          currency,
+          sym,
+          name,
+          portfolioName: port,
+          sponsoredType: spType,
+          targetingType: r.targeting_type === 'auto' ? '自动' : '手动',
+          state: String(r.state || 'enabled'),
+          dailyBudget: round(num(r.daily_budget || r.budget), 2),
+          isOutOfBudget: String(r.serving_status || '').includes('OUT_OF_BUDGET'),
+          principal,
+          seasonId: primaryProd?.seasonId || detectSeasonIdLoose(`${name} ${port}`),
+          seasonName: primaryProd?.seasonName || detectSeasonNameLoose(`${name} ${port}`, config.seasons),
+          breakEvenAcos: primaryProd?.metrics.breakEvenAcos || config.adRules.defaultBreakEvenAcos,
+          linkedAsins: linked.slice(0, 6).map((p) => ({ asin: p.asin, model: p.model, msku: p.msku })),
+          w: {
+            d7: { spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
+            d14: { spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
+            d30: { spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
+          },
+        });
+      }
+      const entry = merged.get(cid);
+      entry.w[winKey] = parseCampRow(r);
+      if (winKey === 'd7') {
+        entry.state = String(r.state || entry.state);
+        entry.isOutOfBudget = String(r.serving_status || '').includes('OUT_OF_BUDGET');
+        if (num(r.daily_budget || r.budget) > 0) entry.dailyBudget = round(num(r.daily_budget || r.budget), 2);
+      }
+    }
+  };
+
+  ingest(camp30, 'd30');
+  ingest(camp14, 'd14');
+  ingest(camp7, 'd7');
+
+  const diagnoseWindow = (m, beAcos, isOutOfBudget, state) => {
+    if (state === 'paused') return { status: 'paused', tag: '已暂停', tone: 'neutral', advice: '活动已暂停。' };
+    if (m.spends === 0) return { status: 'idle', tag: '无消耗', tone: 'neutral', advice: '当前周期无花费。' };
+    if (m.orders === 0 && (m.spends >= 10 || m.clicks >= 14)) {
+      return { status: 'inefficient', tag: '🛑 0单烧钱', tone: 'danger', advice: `花费 ${sym}${m.spends}（${m.clicks}点）0单，立即降竞价30%或暂停，进词根否词排查！` };
+    }
+    if (m.orders > 0 && m.acos > beAcos * 1.3 && m.spends >= 12) {
+      return { status: 'inefficient', tag: '🛑 超盈亏线低效', tone: 'danger', advice: `ACoS ${m.acos}% 远超盈亏线 ${beAcos}%（CVR ${m.cvr}%），建议降竞价20%并清理无关词根。` };
+    }
+    if (isOutOfBudget && m.orders >= 2 && m.acos <= beAcos * 1.05) {
+      return { status: 'budget_capped', tag: '⚡ 盈利超预算', tone: 'success', advice: `ACoS ${m.acos}% 盈利优异但预算受限，建议加预算 30%！` };
+    }
+    if (m.orders >= 2 && m.acos <= beAcos * 0.85 && m.cvr >= 8) {
+      return { status: 'winner', tag: '🚀 高效放量', tone: 'success', advice: `盈利能力强（ACoS ${m.acos}%、CVR ${m.cvr}%），可提价抢位或拓精准词。` };
+    }
+    if (m.acos > beAcos && m.spends >= 8) {
+      return { status: 'watch_high', tag: '✂️ 略超线·控耗', tone: 'warning', advice: `ACoS ${m.acos}% 略高于盈亏线 ${beAcos}%，微降竞价 10% 并否词。` };
+    }
+    return { status: 'healthy', tag: '✅ 健康运行', tone: 'neutral', advice: `ACoS ${m.acos}% 在健康区间，保持观察。` };
+  };
+
+  const campaigns = [...merged.values()].map((c) => {
+    const diag = {
+      d7: diagnoseWindow(c.w.d7, c.breakEvenAcos, c.isOutOfBudget, c.state),
+      d14: diagnoseWindow(c.w.d14, c.breakEvenAcos, c.isOutOfBudget, c.state),
+      d30: diagnoseWindow(c.w.d30, c.breakEvenAcos, c.isOutOfBudget, c.state),
+    };
+    // 7d vs 30d ACoS trend (ignore 999)
+    const acosDelta7vs30 = (c.w.d7.orders > 0 && c.w.d30.orders > 0)
+      ? round(c.w.d7.acos - c.w.d30.acos, 1)
+      : 0;
+    return { ...c, diag, acosDelta7vs30 };
+  }).sort((a, b) => b.w.d30.spends - a.w.d30.spends || b.w.d7.spends - a.w.d7.spends);
+
+  return campaigns;
+}
+
+/**
+ * Module 4C & 4D:
+ * - One-Click Seasonal Irrelevant Root Extractor (按产品节日/季节属性提取不相关词根 -> 一键词根否词)
+ * - High-CVR Head Terms (大词 <=3词) & Long-Tail Terms (长尾词 >=4词) Expansion Pool (拓展广告组)
+ */
+export function buildRootNegatorAndExpansion({ terms = [], products = [], config, site = 'US', currency = 'USD' }) {
+  const seasons = config.seasons;
+  const negRoots = config.negativeRoots || [];
+  const prodByAsin = new Map(products.map((p) => [p.asin, p]));
+
+  // Pre-build own-season whitelist words so we NEVER suggest negating a season's own core word!
+  const ownWordsBySeason = new Map();
+  for (const s of seasons) {
+    const set = new Set([...CORE_GOOSE_WORDS]);
+    for (const kw of [...(s.titleKeywords || []), ...(s.crossSeasonRoots || [])]) {
+      for (const tok of String(kw).toLowerCase().split(/\s+/)) {
+        if (tok.length >= 2) set.add(tok);
+      }
+    }
+    for (const compatId of s.compatibleSeasons || []) {
+      const cs = seasons.find((x) => x.id === compatId);
+      if (cs) {
+        for (const kw of [...(cs.titleKeywords || []), ...(cs.crossSeasonRoots || [])]) {
+          for (const tok of String(kw).toLowerCase().split(/\s+/)) {
+            if (tok.length >= 2) set.add(tok);
+          }
+        }
+      }
+    }
+    ownWordsBySeason.set(s.id, set);
+  }
+
+  // Group search terms by product type (season)
+  const termsBySeason = new Map();
+  for (const t of terms) {
+    const sid = t.campaignSeasonId || 'evergreen';
+    if (!termsBySeason.has(sid)) termsBySeason.set(sid, []);
+    termsBySeason.get(sid).push(t);
+  }
+
+  const rootNegateByType = [];
+  for (const s of seasons) {
+    const sTerms = termsBySeason.get(s.id) || [];
+    const ownSet = ownWordsBySeason.get(s.id) || CORE_GOOSE_WORDS;
+    const rootMap = new Map();
+
+    // Build lookup of incompatible seasonal roots for THIS season
+    const incompatibleRootMap = new Map(); // root -> fromSeasonName
+    if (!s.isEvergreen) {
+      for (const other of seasons) {
+        if (!isSeasonConflict(s, other)) continue;
+        for (const kw of [...(other.crossSeasonRoots || []), ...(other.titleKeywords || [])]) {
+          const k = kw.toLowerCase().trim();
+          if (k.length >= 3 && !ownSet.has(k)) incompatibleRootMap.set(k, other.name);
+        }
+      }
+    }
+    const riskRootMap = new Map(negRoots.map((nr) => [nr.root.toLowerCase(), nr]));
+
+    for (const t of sTerms) {
+      if (t.isAsinQuery) continue;
+      const qLower = t.query.toLowerCase();
+      const tokens = qLower.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+      const grams = new Set(tokens);
+      for (let i = 0; i < tokens.length - 1; i++) grams.add(`${tokens[i]} ${tokens[i + 1]}`);
+
+      for (const gram of grams) {
+        if (ownSet.has(gram)) continue;
+        // Skip 2-grams composed purely of core/own words
+        if (gram.includes(' ') && gram.split(' ').every((w) => ownSet.has(w))) continue;
+
+        const conflictSeason = incompatibleRootMap.get(gram) || null;
+        const riskInfo = riskRootMap.get(gram) || null;
+        // Avoid false-positive statue/concrete when query has outfit/clothes
+        if (riskInfo && (gram === 'statue' || gram === 'concrete') && /(outfit|clothes|costume|dress)/i.test(qLower)) continue;
+
+        if (!rootMap.has(gram)) {
+          rootMap.set(gram, {
+            root: gram,
+            gramType: gram.includes(' ') ? '2-gram' : '1-gram',
+            reasonType: conflictSeason ? `跨季无关(${conflictSeason})` : riskInfo ? `品类无关(${riskInfo.category})` : '0单废词根',
+            priority: conflictSeason ? 3 : riskInfo ? 2 : 1,
+            isStrictIrrelevant: Boolean(conflictSeason || riskInfo),
+            spends: 0,
+            clicks: 0,
+            orders: 0,
+            sales: 0,
+            termCount: 0,
+            sampleQueries: [],
+            hitModels: new Set(),
+          });
+        }
+        const entry = rootMap.get(gram);
+        entry.spends += t.spends;
+        entry.clicks += t.clicks;
+        entry.orders += t.orders;
+        entry.sales += t.sales;
+        entry.termCount += 1;
+        if (entry.sampleQueries.length < 3 && !entry.sampleQueries.includes(t.query)) entry.sampleQueries.push(t.query);
+        if (t.linkedProduct?.model) entry.hitModels.add(t.linkedProduct.model);
+      }
+    }
+
+    // Keep truly irrelevant roots:
+    // (1) Incompatible season root with ANY spend > 0 & (0 orders or high ACoS)
+    // (2) Goose high-risk irrelevant root with 0 orders
+    // (3) Non-core 0-order waste root with spends >= 2.5 (or >=2 terms)
+    const irrelevantRoots = [...rootMap.values()]
+      .filter((r) => {
+        if (r.priority === 3) return r.spends > 0 && (r.orders === 0 || (r.sales > 0 && (r.spends / r.sales) * 100 > 30));
+        if (r.priority === 2) return r.orders === 0 && r.spends >= 0.5;
+        return r.orders === 0 && !r.root.includes(' ') && (r.spends >= 2.5 || (r.termCount >= 2 && r.spends >= 1.5));
+      })
+      .map((r) => ({
+        ...r,
+        spends: round(r.spends, 2),
+        sales: round(r.sales, 2),
+        hitModels: [...r.hitModels].slice(0, 4),
+      }))
+      .sort((a, b) => b.priority - a.priority || b.spends - a.spends)
+      .slice(0, 40);
+
+    // Also attach proactive preset incompatible seasonal roots so user can 1-click copy even for quiet seasons!
+    const presetConflictRoots = [];
+    if (!s.isEvergreen) {
+      for (const other of seasons) {
+        if (!isSeasonConflict(s, other)) continue;
+        for (const root of other.crossSeasonRoots || []) {
+          const observed = irrelevantRoots.find((r) => r.root === root.toLowerCase());
+          presetConflictRoots.push({
+            root,
+            fromSeason: other.name,
+            burnedSpend: observed ? observed.spends : 0,
+          });
+        }
+      }
+      presetConflictRoots.sort((a, b) => b.burnedSpend - a.burnedSpend);
+    }
+
+    if (sTerms.length > 0 || presetConflictRoots.length > 0) {
+      rootNegateByType.push({
+        seasonId: s.id,
+        seasonName: s.name,
+        seasonColor: s.color,
+        isEvergreen: Boolean(s.isEvergreen),
+        termCount: sTerms.length,
+        irrelevantRoots,
+        totalRootWaste: round(irrelevantRoots.reduce((sum, r) => sum + r.spends, 0), 2),
+        presetConflictRoots: presetConflictRoots.slice(0, 32),
+      });
+    }
+  }
+  rootNegateByType.sort((a, b) => b.totalRootWaste - a.totalRootWaste || b.termCount - a.termCount);
+
+  // Module 4D: High-CVR Head Terms (大词 <=3 words) & Long-Tail Terms (长尾词 >=4 words) for Ad Group Expansion!
+  const expMap = new Map();
+  for (const t of terms) {
+    if (t.isAsinQuery) continue;
+    if (t.bucket === 'cross_season' || t.isStrictConflict) continue;
+    if (t.orders < 2 || t.cvr < 9 || t.acos > t.breakEvenAcos * 1.05) continue;
+
+    const key = `${t.campaignSeasonId}__${t.query.toLowerCase()}`;
+    const words = t.query.trim().split(/\s+/).filter(Boolean);
+    const kind = words.length <= 3 ? 'head' : 'long_tail';
+    const prod = t.linkedProduct?.asin ? prodByAsin.get(t.linkedProduct.asin) : null;
+
+    if (!expMap.has(key)) {
+      expMap.set(key, {
+        query: t.query,
+        kind, // 'head' (高转化大词) | 'long_tail' (高转化长尾词)
+        wordCount: words.length,
+        site,
+        currency,
+        seasonId: t.campaignSeasonId,
+        seasonName: t.campaignSeasonName,
+        principal: prod?.principal || '未分配',
+        alreadyExact: t.alreadyExact,
+        spends: 0,
+        clicks: 0,
+        orders: 0,
+        sales: 0,
+        suggestedBid: t.suggestedBid,
+        hitModels: new Set(),
+        hitAsins: new Set(),
+      });
+    }
+    const e = expMap.get(key);
+    e.spends += t.spends;
+    e.clicks += t.clicks;
+    e.orders += t.orders;
+    e.sales += t.sales;
+    e.alreadyExact = e.alreadyExact || t.alreadyExact;
+    e.suggestedBid = round((e.suggestedBid + t.suggestedBid) / 2, 2);
+    if (t.linkedProduct?.model) e.hitModels.add(t.linkedProduct.model);
+    if (t.linkedProduct?.asin) e.hitAsins.add(t.linkedProduct.asin);
+  }
+
+  const allExp = [...expMap.values()].map((e) => ({
+    ...e,
+    spends: round(e.spends, 2),
+    sales: round(e.sales, 2),
+    cvr: e.clicks > 0 ? round((e.orders / e.clicks) * 100, 1) : 0,
+    acos: e.sales > 0 ? round((e.spends / e.sales) * 100, 1) : 0,
+    cpc: e.clicks > 0 ? round(e.spends / e.clicks, 2) : 0,
+    hitModels: [...e.hitModels].slice(0, 4),
+    hitAsins: [...e.hitAsins].slice(0, 4),
+  }));
+
+  const headTerms = allExp
+    .filter((e) => e.kind === 'head')
+    .sort((a, b) => (a.alreadyExact ? 1 : 0) - (b.alreadyExact ? 1 : 0) || b.orders - a.orders || a.acos - b.acos);
+  const longTailTerms = allExp
+    .filter((e) => e.kind === 'long_tail')
+    .sort((a, b) => (a.alreadyExact ? 1 : 0) - (b.alreadyExact ? 1 : 0) || b.cvr - a.cvr || b.orders - a.orders);
+
+  return {
+    rootNegateByType,
+    expansionPool: { headTerms, longTailTerms },
+  };
+}
+
+function detectSeasonIdLoose(text = '') {
+  const s = String(text).toLowerCase();
+  if (/圣诞|christmas|xmas|santa/.test(s)) return 'christmas';
+  if (/冬季|winter|snow/.test(s)) return 'winter';
+  if (/情人|valentine/.test(s)) return 'valentine';
+  if (/st\.p|圣帕|patrick/.test(s)) return 'st_patrick';
+  if (/复活|easter|bunny/.test(s)) return 'easter';
+  if (/春季|spring/.test(s)) return 'spring';
+  if (/爱国|独立日|july|patriotic/.test(s)) return 'patriotic';
+  if (/夏季|summer|beach/.test(s)) return 'summer';
+  if (/万圣|halloween/.test(s)) return 'halloween';
+  if (/感恩|thanksgiving/.test(s)) return 'thanksgiving';
+  if (/秋季|fall|autumn/.test(s)) return 'fall';
+  if (/新年|new year/.test(s)) return 'new_year';
+  return 'evergreen';
+}
+
+function detectSeasonNameLoose(text, seasons) {
+  const id = detectSeasonIdLoose(text);
+  return seasons.find((x) => x.id === id)?.name || '四季常青 / 组合装 / 配件';
+}

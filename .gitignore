@@ -3,5 +3,6 @@ node_modules/
 .env.local
 data/cache.json
 data/user-config.json
+data/ops-store.json
 .DS_Store
 *.log

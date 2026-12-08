@@ -4,6 +4,12 @@ import path from 'node:path';
 import { loadEnv, ROOT_DIR } from './env.mjs';
 import { GooseDataService } from './dataService.mjs';
 import { loadConfig, saveConfig, DEFAULT_CONFIG } from './configStore.mjs';
+import {
+  loadOpsStore,
+  upsertDailyTask,
+  updateListingProgress,
+  updateShipmentOverride,
+} from './opsStore.mjs';
 
 loadEnv();
 
@@ -67,9 +73,31 @@ const server = http.createServer(async (req, res) => {
       const sid = urlObj.searchParams.get('sid') || '';
       const days = Number(urlObj.searchParams.get('days') || 30);
       const refresh = urlObj.searchParams.get('refresh') === '1';
-      const gooseOnly = urlObj.searchParams.get('gooseOnly') !== '0';
-      const payload = await dataService.getWorkbenchData({ sid, days, forceRefresh: refresh, gooseOnly });
+      const includeHm1 = urlObj.searchParams.get('includeHm1') === '1';
+      const payload = await dataService.getWorkbenchData({ sid, days, forceRefresh: refresh, includeHm1 });
       return sendJson(res, 200, payload);
+    }
+
+    if (pathname === '/api/ops' && req.method === 'GET') {
+      return sendJson(res, 200, loadOpsStore());
+    }
+
+    if (pathname === '/api/ops/tasks' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const store = upsertDailyTask(body);
+      return sendJson(res, 200, { ok: true, opsStore: store });
+    }
+
+    if (pathname === '/api/ops/listing-progress' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const store = updateListingProgress(body);
+      return sendJson(res, 200, { ok: true, opsStore: store });
+    }
+
+    if (pathname === '/api/ops/shipment-override' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const store = updateShipmentOverride(body);
+      return sendJson(res, 200, { ok: true, opsStore: store });
     }
 
     if (pathname === '/api/config' && req.method === 'POST') {

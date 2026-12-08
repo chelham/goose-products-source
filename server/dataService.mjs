@@ -3,7 +3,13 @@ import path from 'node:path';
 import { ROOT_DIR } from './env.mjs';
 import { LingxingMcpClient } from './mcpClient.mjs';
 import { loadConfig } from './configStore.mjs';
+import { loadOpsStore } from './opsStore.mjs';
 import { analyzeProducts, analyzeSearchTerms, computeSeasonWindow } from './gooseEngine.mjs';
+import {
+  enrichProductsFull,
+  analyzeCampaignsMultiWindow,
+  buildRootNegatorAndExpansion,
+} from './opsEngine.mjs';
 
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const CACHE_PATH = path.join(DATA_DIR, 'cache.json');
@@ -14,11 +20,11 @@ function ensureDataDir() {
 
 function readCacheFile() {
   ensureDataDir();
-  if (!fs.existsSync(CACHE_PATH)) return { shops: null, snapshots: {} };
+  if (!fs.existsSync(CACHE_PATH)) return { shops: null, snapshots: {}, shipmentsCache: null };
   try {
     return JSON.parse(fs.readFileSync(CACHE_PATH, 'utf-8'));
   } catch {
-    return { shops: null, snapshots: {} };
+    return { shops: null, snapshots: {}, shipmentsCache: null };
   }
 }
 
@@ -63,7 +69,6 @@ export class GooseDataService {
       return this.cache.shops;
     }
     const rawShops = await this.client.getAuthShops();
-    // Sort US first
     const shops = rawShops
       .map((s) => ({
         sid: String(s.sid),
@@ -79,10 +84,60 @@ export class GooseDataService {
     return shops;
   }
 
+  async fetchOpenShipments(forceRefresh = false) {
+    const existing = this.cache.shipmentsCache;
+    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000) {
+      return existing.list || [];
+    }
+    const { startDate, endDate } = getDateRange(120);
+    const all = [];
+    let offset = 0;
+    const length = 200;
+    for (let page = 0; page < 3; page++) {
+      try {
+        const res = await this.client.action('get_fba_shipment_list', {
+          search_field_time: 'create_date',
+          start_date: startDate,
+          end_date: endDate,
+          sids: '5845,5846',
+          mids: '',
+          is_sta: '',
+          is_closed: '0',
+          application_diff: '',
+          received_diff: '',
+          application_received_diff: '',
+          is_relate_packing_task_sn: '',
+          has_shipto_address: '',
+          is_shipto_diff: '',
+          is_add_tracking: '',
+          is_update_shipment_tracking_no: '',
+          search_field: '',
+          'shipment_status[]': '',
+          is_relate_shipment: '',
+          is_uploaded_box: '',
+          'seniorSearchList[]': '',
+          offset: String(offset),
+          length: String(length),
+          sort_field: 'create_date',
+          sort_type: 'desc',
+        });
+        const list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : []);
+        all.push(...list);
+        if (list.length < length) break;
+        offset += length;
+      } catch (err) {
+        console.warn(`[fetchOpenShipments] page ${page} failed:`, err.message);
+        break;
+      }
+    }
+    this.cache.shipmentsCache = { fetchedAtMs: Date.now(), list: all };
+    writeCacheFile(this.cache);
+    return all;
+  }
+
   async fetchRawSnapshot({ sid, profileId, currency = 'USD', days = 30, forceRefresh = false }) {
-    const cacheKey = `${sid}_${days}_v3`;
+    const cacheKey = `${sid}_${days}_v4`;
     const existing = this.cache.snapshots?.[cacheKey];
-    // Cache valid for 6 hours unless forceRefresh
     if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000) {
       return { ...existing, fromCache: true };
     }
@@ -92,33 +147,67 @@ export class GooseDataService {
     }
 
     const promise = (async () => {
-      const { startDate, endDate, reportDate } = getDateRange(days);
+      const dr7 = getDateRange(7);
+      const dr14 = getDateRange(14);
+      const dr30 = getDateRange(30);
+      const drSel = days === 7 ? dr7 : days === 14 ? dr14 : getDateRange(days);
 
-      // Run independent Lingxing MCP read queries concurrently
-      const [perfList, fbaList, orderProfitList, profitList, adProductRows, adGroupRows, searchTermRows] = await Promise.all([
-        this.fetchAllProductPerformance({ sid, startDate, endDate, currency }),
-        this.fetchAllFbaValid(),
-        this.fetchOrderProfitList({ sid, startDate, endDate, currency }),
-        this.fetchProfitMsku({ startDate, endDate }),
-        this.fetchAdProductReport({ profileId, reportDate }),
-        this.fetchAdGroupReport({ profileId, reportDate }),
-        this.fetchSearchTerms({ profileId, reportDate }),
-      ]);
+      // Execute Lingxing MCP calls gently (concurrency 2) so 7d/14d/30d order-profit & perf never hit rate limits!
+      const runBatch = async (fns, width = 2) => {
+        const out = [];
+        for (let i = 0; i < fns.length; i += width) {
+          const chunk = await Promise.all(fns.slice(i, i + width).map((fn) => fn()));
+          out.push(...chunk);
+        }
+        return out;
+      };
+
+      const [
+        perf30, op30,
+        perf14, op14,
+        perf7, op7,
+        fbaList, rawShipments,
+        camp30, camp14,
+        camp7, adProductRows,
+        adGroupRows, searchTermRows,
+      ] = await runBatch([
+        () => this.fetchAllProductPerformance({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
+        () => this.fetchOrderProfitList({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
+        () => this.fetchAllProductPerformance({ sid, startDate: dr14.startDate, endDate: dr14.endDate, currency }),
+        () => this.fetchOrderProfitList({ sid, startDate: dr14.startDate, endDate: dr14.endDate, currency }),
+        () => this.fetchAllProductPerformance({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
+        () => this.fetchOrderProfitList({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
+        () => this.fetchAllFbaValid(),
+        () => this.fetchOpenShipments(forceRefresh),
+        () => this.fetchCampaignReport({ profileId, reportDate: dr30.reportDate }),
+        () => this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
+        () => this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
+        () => this.fetchAdProductReport({ profileId, reportDate: drSel.reportDate }),
+        () => this.fetchAdGroupReport({ profileId, reportDate: drSel.reportDate }),
+        () => this.fetchSearchTerms({ profileId, reportDate: drSel.reportDate }),
+      ], 2);
 
       const snapshot = {
         sid: String(sid),
         profileId: String(profileId),
         currency,
         days,
-        startDate,
-        endDate,
+        startDate: drSel.startDate,
+        endDate: drSel.endDate,
         fetchedAt: new Date().toISOString(),
         fetchedAtMs: Date.now(),
         raw: {
-          perfList,
+          perfList: perf30,
+          perf14,
+          perf7,
+          orderProfitList: op30,
+          op14,
+          op7,
           fbaList,
-          orderProfitList,
-          profitList,
+          rawShipments,
+          camp30,
+          camp14,
+          camp7,
           adProductRows,
           adGroupRows,
           searchTermRows,
@@ -143,7 +232,7 @@ export class GooseDataService {
     const all = [];
     let offset = 0;
     const length = 200;
-    for (let page = 0; page < 4; page++) {
+    for (let page = 0; page < 3; page++) {
       try {
         const res = await this.client.action('query_order_profit_list', {
           start_date: startDate,
@@ -175,22 +264,27 @@ export class GooseDataService {
     const all = [];
     let offset = 0;
     const length = 200;
-    for (let page = 0; page < 5; page++) {
-      const res = await this.client.action('query_product_performance_asin_lists', {
-        offset,
-        length,
-        sids: String(sid),
-        start_date: startDate,
-        end_date: endDate,
-        summary_field: 'asin',
-        currency_code: currency || 'USD',
-        sort_field: 'volume',
-        sort_type: 'desc',
-      });
-      const list = Array.isArray(res?.list) ? res.list : [];
-      all.push(...list);
-      if (list.length < length) break;
-      offset += length;
+    for (let page = 0; page < 4; page++) {
+      try {
+        const res = await this.client.action('query_product_performance_asin_lists', {
+          offset,
+          length,
+          sids: String(sid),
+          start_date: startDate,
+          end_date: endDate,
+          summary_field: 'asin',
+          currency_code: currency || 'USD',
+          sort_field: 'volume',
+          sort_type: 'desc',
+        });
+        const list = Array.isArray(res?.list) ? res.list : [];
+        all.push(...list);
+        if (list.length < length) break;
+        offset += length;
+      } catch (err) {
+        console.warn(`[fetchAllProductPerformance] page ${page} failed:`, err.message);
+        break;
+      }
     }
     return all;
   }
@@ -218,17 +312,20 @@ export class GooseDataService {
     return all;
   }
 
-  async fetchProfitMsku({ startDate, endDate }) {
+  async fetchCampaignReport({ profileId, reportDate }) {
     try {
-      const res = await this.client.action('get_profit_report_msku', {
-        startDate,
-        endDate,
-        offset: 0,
-        length: 1000,
-        isMonthly: false,
+      const res = await this.client.action('ad_campaign_report', {
+        report_date: reportDate,
+        profile_ids: [String(profileId)],
+        page: 1,
+        length: 200,
+        sort_field: 'spends',
+        sort_type: 'desc',
       });
-      return Array.isArray(res?.records) ? res.records : [];
-    } catch {
+      const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+      return list.filter((r) => r && r.campaign_id && r.spends_percent !== '100%');
+    } catch (err) {
+      console.warn('[fetchCampaignReport] failed:', err.message);
       return [];
     }
   }
@@ -286,7 +383,6 @@ export class GooseDataService {
       { page: 1, length: 200, sort_field: 'spends', sort_type: 'desc' },
       { page: 2, length: 200, sort_field: 'spends', sort_type: 'desc' },
       { page: 3, length: 200, sort_field: 'spends', sort_type: 'desc' },
-      { page: 4, length: 200, sort_field: 'spends', sort_type: 'desc' },
       { page: 1, length: 200, sort_field: 'clicks', sort_type: 'desc' },
       { page: 1, length: 200, sort_field: 'orders', sort_type: 'desc' },
     ];
@@ -311,7 +407,7 @@ export class GooseDataService {
     return [...byKey.values()];
   }
 
-  async getWorkbenchData({ sid, days = 30, forceRefresh = false, gooseOnly = true }) {
+  async getWorkbenchData({ sid, days = 30, forceRefresh = false, includeHm1 = false }) {
     const shops = await this.getShops(forceRefresh);
     const shop = shops.find((s) => String(s.sid) === String(sid)) || shops[0];
     if (!shop) {
@@ -327,53 +423,103 @@ export class GooseDataService {
     });
 
     const config = loadConfig();
+    const opsStore = loadOpsStore();
     const today = new Date();
 
-    const allProducts = analyzeProducts({
-      perfList: snapshot.raw.perfList,
-      fbaList: snapshot.raw.fbaList,
+    // Step 1: Base 30d product profiling (with real Order-Profit report)
+    const baseProducts = analyzeProducts({
+      perfList: snapshot.raw.perfList || [],
+      fbaList: snapshot.raw.fbaList || [],
       orderProfitList: snapshot.raw.orderProfitList || [],
-      profitList: snapshot.raw.profitList,
+      profitList: [],
       config,
       today,
       site: shop.country,
       currency: shop.currency,
     });
 
-    const products = gooseOnly ? allProducts.filter((p) => p.isGoose) : allProducts;
+    // Step 2: Enrich with strict CCT/GKY filter, Principal owner, 7/14/30d Order-Profit, 50-Day Shipment Pacing & Listing Progress
+    const { products, shipments } = enrichProductsFull({
+      products: baseProducts,
+      perf7: snapshot.raw.perf7 || [],
+      perf14: snapshot.raw.perf14 || [],
+      perf30Raw: snapshot.raw.perfList || [],
+      op7: snapshot.raw.op7 || [],
+      op14: snapshot.raw.op14 || [],
+      op30: snapshot.raw.orderProfitList || [],
+      rawShipments: snapshot.raw.rawShipments || [],
+      opsStore,
+      config,
+      today,
+      site: shop.country,
+      currency: shop.currency,
+      sid: shop.sid,
+      includeHm1,
+    });
 
-    const ads = analyzeSearchTerms({
-      rawRows: snapshot.raw.searchTermRows,
+    // Step 3: Ad Search Terms + Per-ASIN Ad Groups + Product Type Collections
+    const adsBase = analyzeSearchTerms({
+      rawRows: snapshot.raw.searchTermRows || [],
       adProductRows: snapshot.raw.adProductRows || [],
       adGroupRows: snapshot.raw.adGroupRows || [],
-      products: allProducts,
+      products,
       config,
       site: shop.country,
       currency: shop.currency,
     });
 
-    // Build Seasonal Calendar Overview
+    // Attach principal to ads.byAsin items
+    const prodByAsin = new Map(products.map((p) => [p.asin, p]));
+    adsBase.byAsin = adsBase.byAsin
+      .filter((a) => prodByAsin.has(a.asin))
+      .map((a) => ({
+        ...a,
+        principal: prodByAsin.get(a.asin)?.principal || '未分配',
+        msku: prodByAsin.get(a.asin)?.msku || a.msku,
+      }));
+
+    // Step 4: Total Campaigns Panel (7/14/30d) + One-Click Root Negator + Head/Long-Tail Keyword Expansion
+    const campaigns = analyzeCampaignsMultiWindow({
+      camp7: snapshot.raw.camp7 || [],
+      camp14: snapshot.raw.camp14 || [],
+      camp30: snapshot.raw.camp30 || [],
+      adProductRows: snapshot.raw.adProductRows || [],
+      products,
+      config,
+      site: shop.country,
+      currency: shop.currency,
+    });
+
+    const { rootNegateByType, expansionPool } = buildRootNegatorAndExpansion({
+      terms: adsBase.terms,
+      products,
+      config,
+      site: shop.country,
+      currency: shop.currency,
+    });
+
+    const ads = {
+      ...adsBase,
+      campaigns,
+      rootNegateByType,
+      expansionPool,
+    };
+
+    // Season Overview
     const seasonOverview = config.seasons.map((s) => {
       const win = computeSeasonWindow(s, today);
       const items = products.filter((p) => p.seasonId === s.id);
-      const totalSales = items.reduce((sum, p) => sum + p.metrics.amount, 0);
-      const totalProfit = items.reduce((sum, p) => sum + p.metrics.grossProfit, 0);
-      const totalVolume = items.reduce((sum, p) => sum + p.metrics.volume, 0);
-      const totalStock = items.reduce((sum, p) => sum + p.inventory.available, 0);
-      const urgentReorder = items.filter((p) => ['reorder_sea', 'reorder_air'].includes(p.diagnosis.restockAction)).length;
-      const clearanceCount = items.filter((p) => p.diagnosis.restockAction === 'clearance').length;
-      const newCount = items.filter((p) => p.isNew).length;
       return {
         ...s,
         window: win,
         skuCount: items.length,
-        totalSales: Math.round(totalSales * 100) / 100,
-        totalProfit: Math.round(totalProfit * 100) / 100,
-        totalVolume,
-        totalStock,
-        urgentReorder,
-        clearanceCount,
-        newCount,
+        totalSales: Math.round(items.reduce((sum, p) => sum + p.metrics.amount, 0) * 100) / 100,
+        totalProfit: Math.round(items.reduce((sum, p) => sum + p.metrics.grossProfit, 0) * 100) / 100,
+        totalVolume: items.reduce((sum, p) => sum + p.metrics.volume, 0),
+        totalStock: items.reduce((sum, p) => sum + p.inventory.available, 0),
+        urgentReorder: items.filter((p) => p.pacing.hasGapBeforeArrival || p.pacing.pacingStatus === 'no_inbound_risk').length,
+        clearanceCount: items.filter((p) => p.diagnosis.restockAction === 'clearance').length,
+        newCount: items.filter((p) => p.futureWindow.isFuture2to7m || p.shippedNoStock).length,
       };
     });
 
@@ -386,8 +532,10 @@ export class GooseDataService {
 
     const kpis = {
       skuCount: products.length,
-      allSkuCount: allProducts.length,
-      newSkuCount: products.filter((p) => p.isNew).length,
+      futureNewCount: products.filter((p) => p.futureWindow.isFuture2to7m || p.shippedNoStock).length,
+      shippedNoStockCount: products.filter((p) => p.shippedNoStock).length,
+      pacingGapCount: products.filter((p) => p.pacing.hasGapBeforeArrival).length,
+      urgentImageCount: products.filter((p) => p.urgentImageAlert).length,
       totalSales: Math.round(totalSales * 100) / 100,
       totalProfit: Math.round(totalProfit * 100) / 100,
       avgMargin: totalSales > 0 ? Math.round((totalProfit / totalSales) * 1000) / 10 : 0,
@@ -395,14 +543,8 @@ export class GooseDataService {
       tacos: totalSales > 0 ? Math.round((totalSpend / totalSales) * 1000) / 10 : 0,
       totalVolume,
       avgCvr: totalSessions > 0 ? Math.round((totalVolume / totalSessions) * 1000) / 10 : 0,
-      reorderUrgentCount: products.filter((p) => ['reorder_sea', 'reorder_air'].includes(p.diagnosis.restockAction)).length,
-      clearanceCount: products.filter((p) => p.diagnosis.restockAction === 'clearance').length,
-      cutoffCount: products.filter((p) => p.diagnosis.restockAction === 'cutoff_stop' && p.metrics.volume > 0).length,
-      starCount: products.filter((p) => p.diagnosis.quadrant === 'star').length,
+      principals: [...new Set(products.map((p) => p.principal).filter(Boolean))],
     };
-
-    // Priority Action Feed (top urgent real insights)
-    const priorityFeed = buildPriorityFeed({ products, ads });
 
     return {
       shop,
@@ -411,89 +553,14 @@ export class GooseDataService {
       dateRange: { startDate: snapshot.startDate, endDate: snapshot.endDate },
       fetchedAt: snapshot.fetchedAt,
       fromCache: snapshot.fromCache,
-      gooseOnly,
+      includeHm1,
       config,
+      opsStore,
       kpis,
       seasonOverview,
-      priorityFeed,
       products,
+      shipments,
       ads,
     };
   }
-}
-
-function buildPriorityFeed({ products, ads }) {
-  const feed = [];
-
-  // 1) Urgent stockout / air-freight / cutoff warnings on top-selling seasonal stars
-  const hotSeasonalAlerts = products
-    .filter((p) => p.metrics.dailyVelocity >= 3 && (p.inventory.dosFba <= 10 || ['reorder_air', 'cutoff_stop'].includes(p.diagnosis.restockAction)))
-    .sort((a, b) => b.metrics.grossProfit - a.metrics.grossProfit)
-    .slice(0, 4);
-
-  for (const p of hotSeasonalAlerts) {
-    feed.push({
-      type: p.diagnosis.restockAction === 'cutoff_stop' ? 'danger' : 'warning',
-      tag: p.diagnosis.restockLabel,
-      title: `${p.model || p.asin} · ${p.seasonName} (${p.metrics.grossMargin}%毛利)`,
-      detail: `日均 ${p.metrics.dailyVelocity} 件，FBA 可售仅 ${p.inventory.available} 件（${p.inventory.dosFba}天）。${p.diagnosis.restockReason}`,
-      targetTab: 'products',
-      targetAsin: p.asin,
-    });
-  }
-
-  // 2) Ad waste summary
-  if (ads.summary.negateCount > 0) {
-    feed.push({
-      type: 'danger',
-      tag: '广告止血',
-      title: `${ads.summary.negateCount} 个待否定搜索词累计花费 $${ads.summary.negateWastedSpend}`,
-      detail: `包含 0 转化高耗词、远超盈亏线词及鹅服高危废词根命中项，一键勾选可导出 Amazon 批量否定表。`,
-      targetTab: 'ads',
-      targetSubTab: 'negate',
-    });
-  }
-
-  // 3) Cross-season routing opportunity
-  if (ads.summary.crossSeasonCount > 0) {
-    feed.push({
-      type: 'info',
-      tag: '节日串词',
-      title: `发现 ${ads.summary.crossSeasonCount} 条跨节日串词流量`,
-      detail: `不同节日的搜索词跑进了错误款式的广告活动，可同时执行「原活动否词 + 目标节日投词」。`,
-      targetTab: 'ads',
-      targetSubTab: 'cross_season',
-    });
-  }
-
-  // 4) Harvest winners
-  if (ads.summary.harvestCount > 0) {
-    feed.push({
-      type: 'success',
-      tag: '精准扩量',
-      title: `${ads.summary.harvestCount} 个高转化盈利词可提词放量`,
-      detail: `转化率与 ACoS 均优于单品盈亏线，可导出精准投放表抢占旺季前排流量。`,
-      targetTab: 'ads',
-      targetSubTab: 'harvest',
-    });
-  }
-
-  // 5) Clearance alerts
-  const topClearance = products
-    .filter((p) => p.diagnosis.restockAction === 'clearance' && p.inventory.available >= 30)
-    .sort((a, b) => b.inventory.available - a.inventory.available)
-    .slice(0, 2);
-
-  for (const p of topClearance) {
-    feed.push({
-      type: 'warning',
-      tag: '防压货清仓',
-      title: `${p.model || p.asin} · ${p.seasonName} 剩余 ${p.inventory.available} 件待清`,
-      detail: p.diagnosis.restockReason,
-      targetTab: 'products',
-      targetAsin: p.asin,
-    });
-  }
-
-  return feed;
 }
