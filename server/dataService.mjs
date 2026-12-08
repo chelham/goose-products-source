@@ -167,9 +167,9 @@ export class GooseDataService {
         perf14, op14,
         perf7, op7,
         fbaList, rawShipments,
-        camp30, camp14,
-        camp7, adProductRows,
-        adGroupRows, searchTermRows,
+        camp30, adProductRows,
+        camp14, adGroupRows,
+        camp7, searchTermRows,
       ] = await runBatch([
         () => this.fetchAllProductPerformance({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
         () => this.fetchOrderProfitList({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
@@ -180,10 +180,10 @@ export class GooseDataService {
         () => this.fetchAllFbaValid(),
         () => this.fetchOpenShipments(forceRefresh),
         () => this.fetchCampaignReport({ profileId, reportDate: dr30.reportDate }),
-        () => this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
-        () => this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
         () => this.fetchAdProductReport({ profileId, reportDate: drSel.reportDate }),
+        () => this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
         () => this.fetchAdGroupReport({ profileId, reportDate: drSel.reportDate }),
+        () => this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
         () => this.fetchSearchTerms({ profileId, reportDate: drSel.reportDate }),
       ], 2);
 
