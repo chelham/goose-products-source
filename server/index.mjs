@@ -64,9 +64,40 @@ const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url, `http://localhost:${PORT}`);
     const pathname = urlObj.pathname;
 
+    const OPS_V4_PATH = path.join(ROOT_DIR, 'data', 'ops-v4.json');
+    const loadOpsV4 = () => {
+      try {
+        if (fs.existsSync(OPS_V4_PATH)) return JSON.parse(fs.readFileSync(OPS_V4_PATH, 'utf-8'));
+      } catch {}
+      return { tasks: [], lp: {}, shipTd: {}, done: {} };
+    };
+    const saveOpsV4 = (obj) => {
+      const dir = path.dirname(OPS_V4_PATH);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(OPS_V4_PATH, JSON.stringify(obj, null, 2), 'utf-8');
+    };
+
     // API Routes
     if (pathname === '/api/status' && req.method === 'GET') {
       return sendJson(res, 200, dataService.getStatus());
+    }
+
+    if (pathname === '/api/workbench-v4' && req.method === 'GET') {
+      const refresh = urlObj.searchParams.get('refresh') === '1';
+      const bundle = await dataService.getV4Bundle({ forceRefresh: refresh });
+      return sendJson(res, 200, { ...bundle, opsV4: loadOpsV4() });
+    }
+
+    if (pathname === '/api/ops-v4' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const next = {
+        tasks: Array.isArray(body.tasks) ? body.tasks : [],
+        lp: body.lp && typeof body.lp === 'object' ? body.lp : {},
+        shipTd: body.shipTd && typeof body.shipTd === 'object' ? body.shipTd : {},
+        done: body.done && typeof body.done === 'object' ? body.done : {},
+      };
+      saveOpsV4(next);
+      return sendJson(res, 200, { ok: true });
     }
 
     if (pathname === '/api/workbench' && req.method === 'GET') {

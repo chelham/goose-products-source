@@ -4,11 +4,14 @@ import { ROOT_DIR } from './env.mjs';
 import { LingxingMcpClient } from './mcpClient.mjs';
 import { loadConfig } from './configStore.mjs';
 import { loadOpsStore } from './opsStore.mjs';
-import { analyzeProducts, analyzeSearchTerms, computeSeasonWindow } from './gooseEngine.mjs';
+import { analyzeProducts, analyzeSearchTerms, computeSeasonWindow, classifyProductSeason } from './gooseEngine.mjs';
 import {
   enrichProductsFull,
   analyzeCampaignsMultiWindow,
   buildRootNegatorAndExpansion,
+  computeFutureWindowInfo,
+  resolvePrincipal,
+  indexShipmentsByAsin,
 } from './opsEngine.mjs';
 
 const DATA_DIR = path.join(ROOT_DIR, 'data');
@@ -65,7 +68,8 @@ export class GooseDataService {
   }
 
   async getShops(forceRefresh = false) {
-    if (!forceRefresh && Array.isArray(this.cache.shops) && this.cache.shops.length) {
+    const fresh = this.cache.shopsFetchedAtMs && (Date.now() - this.cache.shopsFetchedAtMs < 6 * 3600 * 1000);
+    if (!forceRefresh && fresh && Array.isArray(this.cache.shops) && this.cache.shops.length) {
       return this.cache.shops;
     }
     const rawShops = await this.client.getAuthShops();
@@ -80,13 +84,18 @@ export class GooseDataService {
       .sort((a, b) => (a.country === 'US' ? -1 : b.country === 'US' ? 1 : 0));
 
     this.cache.shops = shops;
+    this.cache.shopsFetchedAtMs = Date.now();
     writeCacheFile(this.cache);
     return shops;
   }
 
-  async fetchOpenShipments(forceRefresh = false) {
+  async fetchOpenShipments(forceRefresh = false, sidsList = null) {
+    const shops = sidsList ? null : await this.getShops(false).catch(() => []);
+    const sidsStr = sidsList
+      ? sidsList.join(',')
+      : (shops?.length ? shops.map((s) => s.sid).join(',') : '5845,5846,7204,7205');
     const existing = this.cache.shipmentsCache;
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000) {
+    if (!forceRefresh && existing && existing.sidsKey === sidsStr && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000) {
       return existing.list || [];
     }
     const { startDate, endDate } = getDateRange(120);
@@ -99,7 +108,7 @@ export class GooseDataService {
           search_field_time: 'create_date',
           start_date: startDate,
           end_date: endDate,
-          sids: '5845,5846',
+          sids: sidsStr,
           mids: '',
           is_sta: '',
           is_closed: '0',
@@ -130,7 +139,39 @@ export class GooseDataService {
         break;
       }
     }
-    this.cache.shipmentsCache = { fetchedAtMs: Date.now(), list: all };
+    this.cache.shipmentsCache = { fetchedAtMs: Date.now(), sidsKey: sidsStr, list: all };
+    writeCacheFile(this.cache);
+    return all;
+  }
+
+  async fetchAllListings(sids = ['5845', '5846', '7204', '7205'], forceRefresh = false) {
+    const sidsKey = sids.join(',');
+    const existing = this.cache.listingsCache;
+    if (!forceRefresh && existing && existing.sidsKey === sidsKey && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+      return existing.list;
+    }
+    const all = [];
+    for (const sid of sids) {
+      let offset = 0;
+      for (let page = 0; page < 3; page++) {
+        try {
+          const res = await this.client.action('erp_listing', {
+            sids: String(sid),
+            offset,
+            length: 200,
+            pvi_ids: '',
+          });
+          const list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+          for (const r of list) all.push({ ...r, _sid: String(sid) });
+          if (list.length < 200) break;
+          offset += 200;
+        } catch (err) {
+          console.warn(`[fetchAllListings] sid=${sid} page=${page} failed:`, err.message);
+          break;
+        }
+      }
+    }
+    this.cache.listingsCache = { fetchedAtMs: Date.now(), sidsKey, list: all };
     writeCacheFile(this.cache);
     return all;
   }
@@ -561,6 +602,236 @@ export class GooseDataService {
       products,
       shipments,
       ads,
+    };
+  }
+
+  async getV4Bundle({ forceRefresh = false } = {}) {
+    const shops = await this.getShops(forceRefresh);
+    const gigaUs = shops.find((s) => s.country === 'US' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'US');
+    const gigaCa = shops.find((s) => s.country === 'CA' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'CA');
+    const igUs = shops.find((s) => s.country === 'US' && /ingozen/i.test(s.alias)) || null;
+    const igCa = shops.find((s) => s.country === 'CA' && /ingozen/i.test(s.alias)) || null;
+    const allSids = shops.map((s) => String(s.sid));
+
+    // Fetch sequentially to stay safely below Lingxing MCP per-endpoint rate limits
+    const allListings = await this.fetchAllListings(allSids, forceRefresh);
+    const allShipments = await this.fetchOpenShipments(forceRefresh, allSids);
+    const usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh }) : null;
+    const caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh }) : null;
+
+    const cfg = loadConfig();
+    const today = new Date();
+    const baseDate = today.toISOString().slice(0, 10);
+
+    // Aggregate exact real-time FBA inventory per sid + asin across all listings of that ASIN
+    const listAgg = new Map();
+    for (const r of allListings) {
+      if (!/^(CCT|GKY)/i.test(String(r.msku || ''))) continue;
+      const k = `${r._sid}_${r.asin}`;
+      const imgUrl = String(r.small_image_url || '').trim();
+      const hasImg = Boolean(imgUrl);
+      const fulfillable = Number(r.afn_fulfillable_quantity || 0);
+      const fcRes = Number(r.reserved_fc_transfers || 0) + Number(r.reserved_fc_processing || 0);
+      const totVol = Number(r.total_volume || 0);
+      if (!listAgg.has(k)) {
+        listAgg.set(k, { r, hasImg, imgUrl, avail: fulfillable, fcRes, totVol });
+      } else {
+        const e = listAgg.get(k);
+        e.avail += fulfillable;
+        e.fcRes += fcRes;
+        e.totVol += totVol;
+        if (hasImg && !e.hasImg) { e.hasImg = true; e.imgUrl = imgUrl; }
+        if (/-FBM$/i.test(String(e.r.msku || '')) && !/-FBM$/i.test(String(r.msku || ''))) e.r = r;
+      }
+    }
+
+    const extractModelNum = (msku = '', model = '') => {
+      const s = String(msku || model || '').toUpperCase();
+      const mHM = s.match(/HM(\d{4,6})/);
+      if (mHM) return Number(mHM[1]);
+      const mIG = s.match(/IG(\d{4,6})/);
+      if (mIG) return 300000 + Number(mIG[1]);
+      const any = s.match(/(\d{3,6})/);
+      return any ? Number(any[1]) : 999999;
+    };
+    const extractModelCode = (msku = '', fallback = '') => {
+      const s = String(msku || '').toUpperCase();
+      const m = s.match(/(HM\d{4,6}|IG\d{4,6})/);
+      return m ? m[1] : (fallback || s.slice(0, 10));
+    };
+    const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+    const r1 = (n) => Math.round(Number(n || 0) * 10) / 10;
+    const packWin = (w) => ({
+      vol: w?.vol || 0, amt: r2(w?.amt), op: r2(w?.orderProfit), om: r1(w?.orderMargin),
+      cvr: r1(w?.cvr), tacos: r1(w?.tacos), vel: r2(w?.dailyVel),
+    });
+    const classifyExtra = (title) => {
+      const t = String(title || '').toLowerCase();
+      if (/mardi gras|carnival/.test(t)) return cfg.seasons.find((s) => s.id === 'spring') || cfg.seasons[0];
+      return classifyProductSeason({ item_name: title, categories: [] }, cfg.seasons, null);
+    };
+
+    const packSite = (d, gigaSid, igSid) => {
+      if (!d) {
+        return { shop: { alias: '未授权', country: 'US', currency: 'USD' }, sym: '$', dr: {}, seasons: [], products: [], shipments: [], ads: { campaigns: [], byAsin: [], roots: [], exp: { head: [], lt: [] } } };
+      }
+      const sym = d.shop.currency === 'CAD' ? 'CA$' : '$';
+      const site = d.shop.country;
+      const domain = site === 'CA' ? 'amazon.ca' : 'amazon.com';
+      const gigaShipIdx = indexShipmentsByAsin({ rawShipments: allShipments, sid: gigaSid, today });
+      const igShipIdx = igSid ? indexShipmentsByAsin({ rawShipments: allShipments, sid: igSid, today }) : { byAsin: new Map(), flatShipments: [] };
+
+      const products = d.products.map((p) => {
+        const lm = listAgg.get(`${gigaSid}_${p.asin}`);
+        const hasMainImg = lm ? lm.hasImg : Boolean(p.image);
+        const imgUrl = (lm && lm.imgUrl) || p.image || '';
+        const totVol = lm ? lm.totVol : (p.windows?.d30?.vol || 0);
+        const avail = lm ? lm.avail : 0;
+        const fcRes = lm ? lm.fcRes : 0;
+        const shArr = gigaShipIdx.byAsin.get(p.asin) || [];
+        const inb = shArr.reduce((s, x) => s + x.qtyInTransit, 0);
+        const etaD = shArr.length ? Math.min(...shArr.map((x) => x.daysUntilEta)) : null;
+        const firstShip = avail === 0 && inb > 0 && totVol === 0;
+        const seasonObj = cfg.seasons.find((s) => s.id === p.seasonId);
+        const sw = seasonObj ? computeSeasonWindow(seasonObj, today) : { daysToPeakEnd: 999 };
+        return {
+          asin: p.asin, store: 'Giga', site, currency: p.currency, sym, img: imgUrl,
+          msku: p.msku, model: extractModelCode(p.msku, p.model), mNum: extractModelNum(p.msku, p.model),
+          principal: p.principal, title: (p.title || '').slice(0, 72), amazonUrl: p.amazonUrl,
+          seasonId: p.seasonId, seasonName: p.seasonName, seasonColor: p.seasonColor,
+          isEvergreen: Boolean(p.isEvergreen), daysToPeakEnd: p.isEvergreen ? 999 : (sw.daysToPeakEnd ?? 999),
+          hasMainImg, firstShip, totalVol: totVol, ageDays: p.ageDays,
+          fw: { m: p.futureWindow?.monthsToPeak ?? 0, f27: Boolean(p.futureWindow?.isFuture2to7m), tag: p.futureWindow?.windowTag || '' },
+          w: { d7: packWin(p.windows?.d7), d14: packWin(p.windows?.d14), d30: packWin(p.windows?.d30) },
+          vel: r2(p.weightedVel), avail, fcRes, inb,
+          price: r2(p.metrics?.price), spend: r2(p.metrics?.spend), cvr: r1(p.metrics?.cvr), gm: r1(p.metrics?.grossMargin),
+          cost: r2(p.supply?.purchaseCost ?? 3.5), sea: r2(p.supply?.seaFreight ?? 1.8), air: r2(p.supply?.airFreight ?? 5.5),
+          grade: p.newGrade || { code: 'B', label: 'B级·观察', tone: 'info', advice: '' },
+          lp: { stage: hasMainImg ? (p.listingStatus?.stage || 'not_started') : 'not_started', mainImgOk: hasMainImg, galleryOk: Boolean(p.listingStatus?.galleryOk), aplusOk: Boolean(p.listingStatus?.aplusOk), videoOk: Boolean(p.listingStatus?.videoOk), seoOk: Boolean(p.listingStatus?.seoOk), note: p.listingStatus?.note || '' },
+          pc: { etaD, lbl: '', ships: shArr.map((sh) => ({ id: sh.shipmentId, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta })) },
+        };
+      });
+
+      const gigaAsinSet = new Set(products.map((p) => p.asin));
+      for (const [k, info] of listAgg.entries()) {
+        if (!k.startsWith(`${gigaSid}_`)) continue;
+        const r = info.r;
+        if (gigaAsinSet.has(r.asin)) continue;
+        const shArr = gigaShipIdx.byAsin.get(r.asin) || [];
+        const inb = shArr.reduce((s, x) => s + x.qtyInTransit, 0);
+        if (info.hasImg && inb === 0 && info.avail === 0) continue;
+        const seasonObj = classifyExtra(r.item_name);
+        const fw = computeFutureWindowInfo(seasonObj, today);
+        const sw = computeSeasonWindow(seasonObj, today);
+        products.push({
+          asin: r.asin, store: 'Giga', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
+          msku: r.msku, model: extractModelCode(r.msku), mNum: extractModelNum(r.msku),
+          principal: resolvePrincipal(r.principal_realname, r.msku),
+          title: String(r.item_name || r.msku).slice(0, 72), amazonUrl: `https://www.${domain}/dp/${r.asin}`,
+          seasonId: seasonObj.id, seasonName: seasonObj.name, seasonColor: seasonObj.color,
+          isEvergreen: Boolean(seasonObj.isEvergreen), daysToPeakEnd: seasonObj.isEvergreen ? 999 : sw.daysToPeakEnd,
+          hasMainImg: info.hasImg, firstShip: info.avail === 0 && inb > 0 && info.totVol === 0, totalVol: info.totVol, ageDays: 5,
+          fw: { m: fw.monthsToPeak, f27: fw.isFuture2to7m, tag: fw.windowTag },
+          w: { d7: packWin(), d14: packWin(), d30: packWin() },
+          vel: 0, avail: info.avail, fcRes: info.fcRes, inb, price: r2(r.price), spend: 0, cvr: 0, gm: 0, cost: 3.5, sea: 1.8, air: 5.5,
+          grade: { code: 'PREP', label: '筹备新品', tone: 'teal', advice: '无主图/在途新品，优先完成主图与Listing。' },
+          lp: { stage: info.hasImg ? 'images_done' : 'not_started', mainImgOk: info.hasImg, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' },
+          pc: { etaD: shArr.length ? Math.min(...shArr.map((x) => x.daysUntilEta)) : null, lbl: '', ships: shArr.map((sh) => ({ id: sh.shipmentId, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta })) },
+        });
+      }
+
+      if (igSid) {
+        for (const [k, info] of listAgg.entries()) {
+          if (!k.startsWith(`${igSid}_`)) continue;
+          const r = info.r;
+          const seasonObj = classifyExtra(r.item_name);
+          const fw = computeFutureWindowInfo(seasonObj, today);
+          const sw = computeSeasonWindow(seasonObj, today);
+          const shArr = igShipIdx.byAsin.get(r.asin) || [];
+          const inb = shArr.reduce((s, x) => s + x.qtyInTransit, 0);
+          const etaD = shArr.length ? Math.min(...shArr.map((x) => x.daysUntilEta)) : null;
+          products.push({
+            asin: r.asin, store: 'InGozen', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
+            msku: r.msku, model: extractModelCode(r.msku), mNum: extractModelNum(r.msku),
+            principal: resolvePrincipal(r.principal_realname, r.msku),
+            title: String(r.item_name || r.msku).slice(0, 72), amazonUrl: `https://www.${domain}/dp/${r.asin}`,
+            seasonId: seasonObj.id, seasonName: seasonObj.name, seasonColor: seasonObj.color,
+            isEvergreen: Boolean(seasonObj.isEvergreen), daysToPeakEnd: seasonObj.isEvergreen ? 999 : sw.daysToPeakEnd,
+            hasMainImg: info.hasImg, firstShip: info.avail === 0 && inb > 0 && info.totVol === 0, totalVol: info.totVol, ageDays: 5,
+            fw: { m: fw.monthsToPeak, f27: fw.isFuture2to7m, tag: fw.windowTag },
+            w: { d7: packWin(), d14: packWin(), d30: packWin() },
+            vel: 0, avail: info.avail, fcRes: info.fcRes, inb, price: r2(r.price), spend: 0, cvr: 0, gm: 0, cost: 3.5, sea: 1.8, air: 5.5,
+            grade: { code: 'PREP', label: 'InGozen新品', tone: 'teal', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' },
+            lp: { stage: info.hasImg ? 'images_done' : 'not_started', mainImgOk: info.hasImg, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' },
+            pc: { etaD, lbl: '', ships: shArr.map((sh) => ({ id: sh.shipmentId, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta })) },
+          });
+        }
+      }
+
+      const shipments = gigaShipIdx.flatShipments.map((sh) => ({
+        id: sh.shipmentId, store: 'Giga', name: (sh.localStaName || '').slice(0, 30), site, msku: sh.msku,
+        st: sh.status, mode: sh.mode, cr: sh.createDate, sh: sh.qtyShipped, rc: sh.qtyReceived, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta,
+      })).concat(igShipIdx.flatShipments.map((sh) => ({
+        id: sh.shipmentId, store: 'InGozen', name: (sh.localStaName || '').slice(0, 30), site, msku: sh.msku,
+        st: sh.status, mode: sh.mode, cr: sh.createDate, sh: sh.qtyShipped, rc: sh.qtyReceived, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta,
+      }))).sort((a, b) => a.dEta - b.dEta);
+
+      const campaigns = (d.ads.campaigns || []).slice(0, 120).map((c) => {
+        const asins = (c.linkedAsins || []).map((x) => x.asin).filter(Boolean);
+        const linked = (c.linkedAsins || [])[0] || null;
+        const pw = (x) => ({ spends: r2(x?.spends), sales: r2(x?.sales), orders: x?.orders || 0, clicks: x?.clicks || 0, acos: r1(x?.acos), cvr: r1(x?.cvr), cpc: r2(x?.cpc) });
+        return {
+          id: c.campaignId, site: c.site, sym: c.sym || sym, name: (c.name || '').slice(0, 60),
+          owner: c.principal, sName: c.seasonName, sp: c.sponsoredType, tt: c.targetingType,
+          bud: r2(c.dailyBudget), oob: Boolean(c.isOutOfBudget), be: r1(c.breakEvenAcos),
+          asin: linked?.asin || '', msku: linked?.msku || linked?.model || '', asins, delta: r1(c.acosDelta7vs30),
+          w: { d7: pw(c.w?.d7), d14: pw(c.w?.d14), d30: pw(c.w?.d30) }, dg: c.diag,
+        };
+      });
+
+      const abnByAsin = {};
+      for (const c of campaigns) {
+        if (c.dg?.d7?.status === 'inefficient' || c.dg?.d7?.status === 'budget_capped' || (c.delta >= 8 && c.w.d7.spends >= 10)) {
+          for (const a of c.asins) abnByAsin[a] = (abnByAsin[a] || 0) + 1;
+        }
+      }
+
+      const byAsin = (d.ads.byAsin || []).map((a) => ({
+        asin: a.asin, site: a.site, sym, img: a.image || '', msku: a.msku, model: extractModelCode(a.msku, a.model), mNum: extractModelNum(a.msku, a.model),
+        owner: a.principal, sid: a.seasonId, sName: a.seasonName, gm: r1(a.grossMargin), be: r1(a.breakEvenAcos),
+        spend: r2(a.totalSpend), acos: r1(a.acos), agCnt: a.adGroupCount, abnCamps: abnByAsin[a.asin] || 0,
+        recs: (a.recommendations || []).slice(0, 4).map((r) => ({ tone: r.tone, tag: r.tag, text: r.text })),
+        groups: (a.adGroups || []).slice(0, 10).map((g) => ({ gn: (g.adGroupName || '').slice(0, 52), cn: (g.campaignName || '').slice(0, 44), sp: g.sponsoredType, tt: g.targetingType, oob: Boolean(g.isOutOfBudget), cl: g.clicks, spn: r2(g.spends), cpc: r2(g.cpc), ord: g.orders, cvr: r1(g.cvr), acos: r1(g.acos), tone: g.actionTone, tag: g.actionTag, adv: g.actionAdvice })),
+        negs: (a.negateTerms || []).slice(0, 15).map((t) => ({ q: t.query, gn: (t.adGroupName || '').slice(0, 32), spn: r2(t.spends), cl: t.clicks, ord: t.orders, acos: r1(t.acos), b: t.bucket, qs: t.querySeasonName || '', act: t.actionLabel })),
+        harvs: (a.harvestTerms || []).slice(0, 15).map((t) => ({ q: t.query, gn: (t.adGroupName || '').slice(0, 32), spn: r2(t.spends), cl: t.clicks, ord: t.orders, acos: r1(t.acos), b: t.bucket, qs: t.querySeasonName || '', act: t.actionLabel })),
+      }));
+
+      const roots = (d.ads.rootNegateByType || []).map((r) => ({
+        seasonId: r.seasonId, seasonName: r.seasonName, seasonColor: r.seasonColor, isEvergreen: Boolean(r.isEvergreen), totalRootWaste: r2(r.totalRootWaste),
+        irrelevantRoots: (r.irrelevantRoots || []).slice(0, 24).map((x) => ({ root: x.root, reasonType: x.reasonType, priority: x.priority, termCount: x.termCount, spends: r2(x.spends), clicks: x.clicks, orders: x.orders, sampleQueries: (x.sampleQueries || []).slice(0, 3) })),
+        presetConflictRoots: (r.presetConflictRoots || []).map((x) => ({ root: x.root, fromSeason: x.fromSeason, burnedSpend: r2(x.burnedSpend) })),
+      }));
+
+      const packExp = (arr) => (arr || []).slice(0, 80).map((t) => ({
+        query: t.query, wordCount: t.wordCount, site: t.site, currency: t.currency, seasonId: t.seasonId, seasonName: t.seasonName, principal: t.principal,
+        alreadyExact: Boolean(t.alreadyExact), orders: t.orders, sales: r2(t.sales), cvr: r1(t.cvr), acos: r1(t.acos), cpc: r2(t.cpc), suggestedBid: r2(t.suggestedBid), hitModels: (t.hitModels || []).slice(0, 3),
+      }));
+
+      return {
+        shop: { ...d.shop, alias: `${site} (Giga${igSid ? ' + InGozen' : ''})` }, sym, dr: d.dateRange,
+        seasons: d.seasonOverview.map((s) => ({ id: s.id, name: s.name })),
+        products, shipments,
+        ads: { campaigns, byAsin, roots, exp: { head: packExp(d.ads.expansionPool?.headTerms), lt: packExp(d.ads.expansionPool?.longTailTerms) } },
+      };
+    };
+
+    return {
+      fx: 0.73,
+      baseDate,
+      generatedAt: today.toISOString(),
+      fromCache: Boolean(usRaw?.fromCache && caRaw?.fromCache),
+      us: packSite(usRaw, gigaUs?.sid || '5845', igUs?.sid || null),
+      ca: packSite(caRaw, gigaCa?.sid || '5846', igCa?.sid || null),
     };
   }
 }
