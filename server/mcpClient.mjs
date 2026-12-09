@@ -13,6 +13,7 @@ const READ_ONLY_TOOL_ALLOWLIST = new Set([
   'query_fba_valid_list',
   'get_fba_shipment_list',
   'erp_listing',
+  'products_list',
 ]);
 
 let rpcSeq = 1;

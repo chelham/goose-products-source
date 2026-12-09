@@ -177,6 +177,43 @@ export class GooseDataService {
     return all;
   }
 
+  async fetchLocalProducts(forceRefresh = false) {
+    const existing = this.cache.localProductsCache;
+    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 12 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+      return existing.list;
+    }
+    const bySku = new Map();
+    for (const prefix of ['HM', 'IG100']) {
+      for (let offset = 0; offset < 1200; offset += 200) {
+        try {
+          const res = await this.client.action('products_list', {
+            is_aux: 0,
+            offset,
+            length: 200,
+            product_type: [1, 2],
+            search_field: 'sku',
+            search_value: prefix,
+          });
+          const list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+          for (const x of list) {
+            if (!x?.sku) continue;
+            bySku.set(String(x.sku).trim().toUpperCase(), x);
+          }
+          if (list.length < 200) break;
+        } catch (err) {
+          console.warn(`[fetchLocalProducts] prefix=${prefix} offset=${offset} failed:`, err.message);
+          break;
+        }
+      }
+    }
+    const all = [...bySku.values()];
+    if (all.length > 0) {
+      this.cache.localProductsCache = { fetchedAtMs: Date.now(), list: all };
+      writeCacheFile(this.cache);
+    }
+    return all;
+  }
+
   async fetchRawSnapshot({ sid, profileId, currency = 'USD', days = 30, forceRefresh = false }) {
     const cacheKey = `${sid}_${days}_v4`;
     const existing = this.cache.snapshots?.[cacheKey];
@@ -618,6 +655,7 @@ export class GooseDataService {
     // Fetch sequentially to stay safely below Lingxing MCP per-endpoint rate limits
     const allListings = await this.fetchAllListings(allSids, forceRefresh);
     const allShipments = await this.fetchOpenShipments(forceRefresh, allSids);
+    const localProducts = await this.fetchLocalProducts(forceRefresh);
     const usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh }) : null;
     const caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh }) : null;
 
@@ -915,13 +953,132 @@ export class GooseDataService {
       };
     };
 
+    const usPack = packSite(usRaw, gigaUs?.sid || '5845', igUs?.sid || null);
+    const caPack = packSite(caRaw, gigaCa?.sid || '5846', igCa?.sid || null);
+
+    // Build Numeric-Model Pricing Catalog from Lingxing Local Products (products_list):
+    // Group by numeric product ID (HM100001..HM300001, IG100001..IG100006), sort ascending by number.
+    // When a model number has multiple suffixes (e.g. HM100116_ZUHE / _GR / _HY), take the highest cg_price suffix (preferring _ZUHE / combo)!
+    const usByModel = new Map();
+    for (const p of usPack.products || []) {
+      const m = String(p.model || '').toUpperCase();
+      if (!m) continue;
+      const cur = usByModel.get(m);
+      // Prefer Giga or higher-priced/ZUHE listing for reference price/FBA
+      if (!cur || (p.store === 'Giga' && cur.store !== 'Giga') || (/ZUHE/i.test(p.msku) && !/ZUHE/i.test(cur.msku)) || (p.price > cur.price && p.store === cur.store)) {
+        usByModel.set(m, p);
+      }
+    }
+    const caByModel = new Map();
+    for (const p of caPack.products || []) {
+      const m = String(p.model || '').toUpperCase();
+      if (!m) continue;
+      const cur = caByModel.get(m);
+      if (!cur || (p.store === 'Giga' && cur.store !== 'Giga') || (/ZUHE/i.test(p.msku) && !/ZUHE/i.test(cur.msku)) || (p.price > cur.price && p.store === cur.store)) {
+        caByModel.set(m, p);
+      }
+    }
+
+    const detectCnSeason = (cn = '') => {
+      if (/圣诞|雪人|麋鹿|姜饼/.test(cn)) return '圣诞节';
+      if (/冬季|冬款|毛绒|棉袄|围巾/.test(cn)) return '冬季';
+      if (/情人|爱心|玫瑰/.test(cn)) return '情人节';
+      if (/圣帕|三叶草|爱尔兰|绿帽/.test(cn)) return '圣帕特里克节';
+      if (/复活|兔子|彩蛋/.test(cn)) return '复活节';
+      if (/春季|春天|雨季|雨衣|青蛙|田园|瓢虫|碎花/.test(cn)) return '春季';
+      if (/独立日|美国|国庆|爱国/.test(cn)) return '独立日/爱国';
+      if (/夏季|夏天|沙滩|泳衣|海滩|夏威夷|柠檬|冰淇淋|海军/.test(cn)) return '夏季';
+      if (/万圣|女巫|南瓜|幽灵/.test(cn)) return '万圣节';
+      if (/感恩|火鸡/.test(cn)) return '感恩节';
+      if (/秋季|秋天|枫叶/.test(cn)) return '秋季';
+      if (/新年|元旦/.test(cn)) return '新年';
+      return '四季/常规';
+    };
+
+    const numMap = new Map();
+    for (const x of localProducts || []) {
+      const rawSku = String(x.sku || '').trim();
+      const up = rawSku.toUpperCase();
+      const m = up.match(/(HM\d{4,6}|IG\d{4,6})/);
+      if (!m) continue;
+      const code = m[1];
+      const prefix = code.startsWith('IG') ? 'IG' : 'HM';
+      const numVal = Number(code.slice(2));
+      const sortNum = prefix === 'IG' ? (400000 + numVal) : numVal;
+      const shortNum = String(numVal).replace(/^100/, '') || String(numVal);
+      const sufM = up.slice(up.indexOf(code) + code.length).match(/^[_-]([A-Z0-9_-]+)/);
+      const suffix = sufM ? sufM[1] : 'STD';
+      const isZuhe = /ZUHE|ZHUHE|ZH$/.test(suffix) || Number(x.is_combo) === 1;
+      const cgPrice = r2(x.cg_price);
+      const cgShip = r2(x.cg_transport_costs);
+      const weightG = Math.round(Number(x.cg_product_gross_weight || 0));
+      const len = r1(x.cg_package_length);
+      const w = r1(x.cg_package_width);
+      const h = r1(x.cg_package_height);
+      const cnName = String(x.product_name || '').trim();
+
+      if (!numMap.has(code)) {
+        numMap.set(code, { code, prefix, numVal, sortNum, shortNum, variants: [] });
+      }
+      numMap.get(code).variants.push({
+        sku: rawSku,
+        suffix,
+        isCombo: Number(x.is_combo) === 1,
+        isZuhe,
+        cgPrice,
+        cgShip,
+        weightG,
+        len,
+        w,
+        h,
+        cnName,
+        status: x.status_text || '',
+      });
+    }
+
+    const pricingCatalog = [...numMap.values()]
+      .map((g) => {
+        // Sort variants: highest cgPrice first; on tie prefer _ZUHE / combo
+        g.variants.sort((a, b) => (b.cgPrice - a.cgPrice) || (b.isZuhe ? 1 : 0) - (a.isZuhe ? 1 : 0) || b.weightG - a.weightG);
+        // Rule: if multiple suffixes exist and a _ZUHE suffix exists with highest (or >=95% of max) price, pick it; otherwise take strictly highest cgPrice!
+        const maxCg = g.variants[0]?.cgPrice || 0;
+        const zuheBest = g.variants.find((v) => v.isZuhe && v.cgPrice >= maxCg * 0.95);
+        const pick = zuheBest || g.variants[0];
+        const usP = usByModel.get(g.code) || null;
+        const caP = caByModel.get(g.code) || null;
+        const seasonName = (usP && usP.seasonName) || (caP && caP.seasonName) || detectCnSeason(pick.cnName);
+        return {
+          code: g.code,
+          prefix: g.prefix,
+          numVal: g.numVal,
+          sortNum: g.sortNum,
+          shortNum: g.shortNum,
+          pickSku: pick.sku,
+          pickSuffix: pick.suffix,
+          isZuhe: pick.isZuhe,
+          variantCount: g.variants.length,
+          cgPriceRmb: pick.cgPrice,
+          cgShipRmb: pick.cgShip,
+          weightG: pick.weightG || 140,
+          dims: pick.len > 0 ? `${pick.len}×${pick.w}×${pick.h}` : '',
+          cnName: pick.cnName,
+          seasonName,
+          isNew: g.prefix === 'IG' || g.numVal >= 100110 || !(usP && usP.w?.d30?.vol > 0),
+          us: usP ? { asin: usP.asin, msku: usP.msku, store: usP.store, price: usP.price, fba: usP.unitFba, log: usP.unitLog, om30: usP.w?.d30?.om || 0, vol30: usP.w?.d30?.vol || 0, hasImg: usP.hasMainImg } : null,
+          ca: caP ? { asin: caP.asin, msku: caP.msku, store: caP.store, price: caP.price, fba: caP.unitFba, log: caP.unitLog, om30: caP.w?.d30?.om || 0, vol30: caP.w?.d30?.vol || 0, hasImg: caP.hasMainImg } : null,
+          variants: g.variants.map((v) => ({ sku: v.sku, suffix: v.suffix, isZuhe: v.isZuhe, cgPrice: v.cgPrice, weightG: v.weightG, cnName: v.cnName })),
+        };
+      })
+      .sort((a, b) => a.sortNum - b.sortNum);
+
     return {
       fx: 0.73,
       baseDate,
       generatedAt: today.toISOString(),
       fromCache: Boolean(usRaw?.fromCache && caRaw?.fromCache),
-      us: packSite(usRaw, gigaUs?.sid || '5845', igUs?.sid || null),
-      ca: packSite(caRaw, gigaCa?.sid || '5846', igCa?.sid || null),
+      pricingCatalog,
+      us: usPack,
+      ca: caPack,
     };
   }
 }
