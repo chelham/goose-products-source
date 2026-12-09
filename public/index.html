@@ -751,12 +751,15 @@
 
     window._ime = false;
     window._prcRaw = {};
+    window._rendering = false;
     function onSearchInp(fn) {
       if (window._ime) return;
       fn();
       render();
     }
     function render() {
+      if (window._rendering) return;
+      window._rendering = true;
       try {
         const d = getData();
         if (!d) { document.getElementById('app').innerHTML = '<div class="card c-pad">数据未加载</div>'; return; }
@@ -772,14 +775,16 @@
         const pm = PAGE_META[S.tab] || PAGE_META.today;
         document.getElementById('pTitle').textContent = pm[0];
         document.getElementById('pSub').textContent = pm[1];
-        if (S.tab === 'today') root.innerHTML = rToday(d, sig);
-        else if (S.tab === 'daily') root.innerHTML = rDaily(d, sig);
-        else if (S.tab === 'ads') root.innerHTML = rAds(d, sig);
-        else if (S.tab === 'pacing') root.innerHTML = rPacing(d, sig);
-        else if (S.tab === 'listing') root.innerHTML = rListing(d, sig);
-        else if (S.tab === 'anomaly') root.innerHTML = rAnomaly(d, sig);
-        else if (S.tab === 'pricing') root.innerHTML = rPricing(d, sig);
-        else root.innerHTML = rProfit(d, sig);
+        let html = '';
+        if (S.tab === 'today') html = rToday(d, sig);
+        else if (S.tab === 'daily') html = rDaily(d, sig);
+        else if (S.tab === 'ads') html = rAds(d, sig);
+        else if (S.tab === 'pacing') html = rPacing(d, sig);
+        else if (S.tab === 'listing') html = rListing(d, sig);
+        else if (S.tab === 'anomaly') html = rAnomaly(d, sig);
+        else if (S.tab === 'pricing') html = rPricing(d, sig);
+        else html = rProfit(d, sig);
+        root.innerHTML = html;
         if (fk && root.querySelector) {
           const nxt = root.querySelector('[data-fk="' + fk + '"]');
           if (nxt) {
@@ -791,6 +796,8 @@
         }
       } catch (e) {
         document.getElementById('app').innerHTML = '<div class="card c-pad td">渲染异常：' + esc(e && e.message ? e.message : e) + '</div>';
+      } finally {
+        window._rendering = false;
       }
     }
 
@@ -1571,9 +1578,10 @@
       render();
     }
     function blurPrcNum(field) {
+      if (window._rendering) return;
       if (window._prcRaw && Object.prototype.hasOwnProperty.call(window._prcRaw, field)) {
         delete window._prcRaw[field];
-        render();
+        setTimeout(function () { if (!window._rendering) render(); }, 0);
       }
     }
     function setPrcLogMode(mode) {
