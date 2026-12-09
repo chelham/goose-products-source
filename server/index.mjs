@@ -295,6 +295,16 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    console.log(`\n[GooseOps] Port ${PORT} is already running!`);
+    console.log(`Please open http://localhost:${PORT} in your browser (or close the previous black window first to restart).\n`);
+    process.exit(0);
+  }
+  console.error('[Server Fatal]', err);
+  process.exit(1);
+});
+
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`GooseOps Workbench server running at http://localhost:${PORT}`);
 });
