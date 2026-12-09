@@ -1399,10 +1399,20 @@
       } catch (err) {
         const msg = err && err.message ? err.message : String(err);
         if (badge) badge.textContent = '同步失败';
-        document.getElementById('app').innerHTML = '<div class="card c-pad"><div class="b td" style="font-size:15px">⚠️ 无法拉取领星实时数据</div><div class="sub" style="margin-top:6px">' + esc(msg) + '</div><div class="sub" style="margin-top:10px">请检查仓库根目录的 <b>.env</b> 文件是否已填入正确的 <b>LINGXING_MCP_KEY</b>，填完保存后点击右上角「🔄 实时刷新领星」即可。</div></div>';
+        document.getElementById('app').innerHTML = '<div class="card c-pad" style="max-width:620px;margin:24px auto"><div class="b" style="font-size:16px">🔑 首次连接领星 OpenMCP（直接在这里填，无需记事本）</div><div class="sub" style="margin-top:6px">' + esc(msg) + '</div><div class="row-w" style="margin-top:14px"><input id="keyInp" type="password" class="ctl" style="flex:1;min-width:260px" placeholder="粘贴你的 LINGXING_MCP_KEY ..." /><button class="btn btn-p" onclick="saveKeyAndLoad()">保存并立刻拉取数据</button></div><div class="sub" style="margin-top:8px">Key 仅保存在你本机目录的 .env 文件中，下次启动自动读取。</div></div>';
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = '🔄 实时刷新领星'; }
       }
+    }
+    async function saveKeyAndLoad() {
+      const el = document.getElementById('keyInp');
+      const apiKey = (el ? el.value : '').trim();
+      if (!apiKey) { toast('请先粘贴领星 MCP Key'); return; }
+      const r = await fetch('/api/save-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKey }) });
+      const j = await r.json();
+      if (!r.ok || !j.ok) { toast(j.error || '保存失败'); return; }
+      toast('✅ Key 已保存到本地 .env，正在拉取领星数据...');
+      loadLive(true);
     }
     loadLive(false);
   </script>

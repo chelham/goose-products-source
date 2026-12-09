@@ -82,6 +82,22 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, dataService.getStatus());
     }
 
+    if (pathname === '/api/save-key' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const key = String(body.apiKey || '').trim();
+      if (!key || key === 'your_lingxing_mcp_key_here') {
+        return sendJson(res, 400, { error: '请填入有效的领星 MCP Key' });
+      }
+      const url = String(body.url || process.env.LINGXING_MCP_URL || 'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp').trim();
+      const envContent = `LINGXING_MCP_URL=${url}\r\nLINGXING_MCP_KEY=${key}\r\nPORT=${PORT}\r\n`;
+      fs.writeFileSync(path.join(ROOT_DIR, '.env'), envContent, 'utf-8');
+      process.env.LINGXING_MCP_URL = url;
+      process.env.LINGXING_MCP_KEY = key;
+      dataService.client.url = url;
+      dataService.client.apiKey = key;
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (pathname === '/api/workbench-v4' && req.method === 'GET') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
       const bundle = await dataService.getV4Bundle({ forceRefresh: refresh });

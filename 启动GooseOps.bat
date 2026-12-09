@@ -12,14 +12,6 @@ if %errorlevel% neq 0 (
   exit /b 1
 )
 
-if not exist ".env" (
-  echo [INFO] First launch: creating .env from .env.example ...
-  copy ".env.example" ".env" >nul
-  echo Please paste your LINGXING_MCP_KEY in Notepad, press Ctrl+S to save, then close Notepad.
-  notepad ".env"
-)
-
-echo.
 echo Starting local server on port 3456 ...
 echo Browser will open automatically in 3 seconds. Keep this window open while using GooseOps!
 echo.
