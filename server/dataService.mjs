@@ -674,7 +674,10 @@ export class GooseDataService {
     // Aggregate exact real-time FBA inventory & real FBA fee per sid + asin across all listings of that ASIN
     const listAgg = new Map();
     for (const r of allListings) {
-      if (!/^(CCT|GKY)/i.test(String(r.msku || ''))) continue;
+      const mskuStr = String(r.msku || '').trim();
+      const isCctGky = /^(CCT|GKY)/i.test(mskuStr);
+      const isGooseHm = /^HM\d+/i.test(mskuStr) && /goose|porch/i.test(String(r.item_name || ''));
+      if (!isCctGky && !isGooseHm) continue;
       const k = `${r._sid}_${r.asin}`;
       const imgUrl = String(r.small_image_url || '').trim();
       const hasImg = Boolean(imgUrl);

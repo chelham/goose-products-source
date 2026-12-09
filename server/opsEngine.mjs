@@ -352,7 +352,8 @@ export function enrichProductsFull({
   for (const p of products) {
     const rawItem = p30RawMap.get(p.asin);
     const isCctGky = isCctOrGkyMsku(p.msku, rawItem?.msku_sid_str || '');
-    if (!includeHm1 && !isCctGky) continue;
+    const isGooseHm = Boolean(p.isGoose && /^HM\d+/i.test(String(p.msku || '').trim()));
+    if (!includeHm1 && !isCctGky && !isGooseHm) continue;
 
     existingAsins.add(p.asin);
     const mskuPrefix = extractMskuPrefix(p.msku);
