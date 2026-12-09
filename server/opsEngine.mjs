@@ -118,9 +118,12 @@ export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides
   const byAsin = new Map();
   const flatShipments = [];
 
+  const ACTIVE_SHIPMENT_STATUSES = new Set(['IN_TRANSIT', 'SHIPPED', 'WORKING']);
+
   for (const sh of rawShipments) {
     if (!sh || String(sh.sid) !== String(sid)) continue;
-    if (String(sh.is_closed) === '1' || sh.shipment_status === 'CLOSED' || sh.shipment_status === 'CANCELLED') continue;
+    const statusUpper = String(sh.shipment_status || '').toUpperCase();
+    if (String(sh.is_closed) === '1' || !ACTIVE_SHIPMENT_STATUSES.has(statusUpper)) continue;
 
     const shipmentId = String(sh.shipment_id || sh.id || '');
     const createDate = String(sh.gmt_create || sh.create_time || '').slice(0, 10) || today.toISOString().slice(0, 10);
@@ -368,31 +371,7 @@ export function enrichProductsFull({
     if (p.ageDays < 14 && d7.dailyVel > 0) weightedVel = d7.dailyVel;
     if (weightedVel === 0 && p.metrics.dailyVelocity > 0) weightedVel = p.metrics.dailyVelocity;
 
-    const rawShips = shipmentsByAsin.get(p.asin) || [];
-    const matchedInTransit = rawShips.reduce((s, sh) => s + sh.qtyInTransit, 0);
-    const unmatchedInbound = Math.max(0, p.inventory.inbound - matchedInTransit);
-    const ships = unmatchedInbound > 0
-      ? [
-          ...rawShips,
-          {
-            shipmentId: `FBA-INB-${p.asin.slice(-4)}`,
-            localStaName: 'FBA在途汇总(默认30天)',
-            status: 'IN_TRANSIT',
-            mode: '海运',
-            createDate: today.toISOString().slice(0, 10),
-            transitDays: 30,
-            customTransit: false,
-            etaDate: addDaysUtc(today.toISOString().slice(0, 10), 30),
-            daysUntilEta: 30,
-            isOverdue: false,
-            asin: p.asin,
-            msku: p.msku,
-            qtyShipped: unmatchedInbound,
-            qtyReceived: 0,
-            qtyInTransit: unmatchedInbound,
-          },
-        ]
-      : rawShips;
+    const ships = shipmentsByAsin.get(p.asin) || [];
     const pacing = buildPacing50d({
       availableStock: p.inventory.available,
       weightedVel,
@@ -400,7 +379,7 @@ export function enrichProductsFull({
       today,
     });
 
-    const totalInbound = Math.max(p.inventory.inbound, pacing.totalInTransitFromShipments);
+    const totalInbound = pacing.totalInTransitFromShipments;
     const shippedNoStock = p.inventory.available <= 0 && totalInbound > 0;
 
     // Listing / Image Progress from local opsStore
