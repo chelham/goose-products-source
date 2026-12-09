@@ -462,8 +462,8 @@
       // Profit & Profit Anomaly (7/14/30d)
       prScope: 'future', prWin: 'd7', prGrd: 'all', prSort: 'profit', prQ: '',
       anWin: 'd7', anScope: 'focus', anType: 'all', anQ: '', tProfWin: 'd7',
-      // New Product Pricing Calculator (Numeric Model Order, Multi-Suffix Takes Highest/_ZUHE Cost!)
-      prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', mode: 'sea', fxRmb: 7.2, seaPerKg: 18, airPerKg: 55, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
+      // New Product Pricing Calculator (Numeric Model Order, Multi-Suffix Takes Highest/_ZUHE Cost, FBA + FBM!)
+      prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
       // Drawer
       dKey: null, sCost: 0, sSea: 0, sAir: 0
     };
@@ -749,10 +749,22 @@
       pricing: ['新品定价与利润测算（按数字编号排序 · 多后缀取 _ZUHE 最高价）', '直连领星本地产品管理：按 HM/IG 数字编号排序，同编号多后缀自动取 _ZUHE/最高采购价与真实毛重测算定价']
     };
 
+    window._ime = false;
+    window._prcRaw = {};
+    function onSearchInp(fn) {
+      if (window._ime) return;
+      fn();
+      render();
+    }
     function render() {
       try {
         const d = getData();
         if (!d) { document.getElementById('app').innerHTML = '<div class="card c-pad">数据未加载</div>'; return; }
+        const root = document.getElementById('app');
+        const ae = document.activeElement;
+        const fk = (ae && ae.getAttribute) ? ae.getAttribute('data-fk') : null;
+        let ss = null, se = null;
+        if (fk) { try { ss = ae.selectionStart; se = ae.selectionEnd; } catch (e) {} }
         const sig = computeSignals(d);
         renderSide(d, sig);
         document.querySelectorAll('#siteSw button').forEach(function (b) { b.classList.toggle('on', b.dataset.site === S.site); });
@@ -760,7 +772,6 @@
         const pm = PAGE_META[S.tab] || PAGE_META.today;
         document.getElementById('pTitle').textContent = pm[0];
         document.getElementById('pSub').textContent = pm[1];
-        const root = document.getElementById('app');
         if (S.tab === 'today') root.innerHTML = rToday(d, sig);
         else if (S.tab === 'daily') root.innerHTML = rDaily(d, sig);
         else if (S.tab === 'ads') root.innerHTML = rAds(d, sig);
@@ -769,6 +780,15 @@
         else if (S.tab === 'anomaly') root.innerHTML = rAnomaly(d, sig);
         else if (S.tab === 'pricing') root.innerHTML = rPricing(d, sig);
         else root.innerHTML = rProfit(d, sig);
+        if (fk && root.querySelector) {
+          const nxt = root.querySelector('[data-fk="' + fk + '"]');
+          if (nxt) {
+            nxt.focus();
+            if (ss !== null && nxt.setSelectionRange) {
+              try { nxt.setSelectionRange(ss, se); } catch (e) {}
+            }
+          }
+        }
       } catch (e) {
         document.getElementById('app').innerHTML = '<div class="card c-pad td">渲染异常：' + esc(e && e.message ? e.message : e) + '</div>';
       }
@@ -901,7 +921,7 @@
         + (pickedList.length ? ('✅ 已多选 ' + pickedList.length + ' 款 SKU (' + (S.dPickOpen ? '收起' : '继续增删') + ')') : '📦 多选绑定 SKU (一个举动可对应多款)')
         + '</button></div></div>'
         + (S.dPickOpen ? ('<div style="background:var(--subtle);border:1px solid var(--line);border-radius:10px;padding:12px" class="stack">'
-          + '<div class="row-b">' + sBar + '<div class="row-w"><input class="ctl" style="width:170px" value="' + esc(S.dPickQ) + '" oninput="S.dPickQ=this.value;render()" placeholder="输编号秒滤，如 069 / 134..." />'
+          + '<div class="row-b">' + sBar + '<div class="row-w"><input data-fk="d_pick_q" class="ctl" style="width:170px" value="' + esc(S.dPickQ) + '" oninput="onSearchInp(function(){S.dPickQ=event.target.value})" oncompositionend="window._ime=false;S.dPickQ=this.value;render()" placeholder="输编号秒滤，如 069 / 134..." />'
           + '<button class="btn btn-sm" onclick="pickAllDailyFiltered()">全选当前筛选(' + pickList.length + ')</button>'
           + '<button class="btn btn-sm btn-p" onclick="S.dPickOpen=false;render()">选好了 ✓</button></div></div>'
           + '<div class="picker-grid">' + pickList.slice(0, 80).map(function (p) {
@@ -961,7 +981,7 @@
       const sel = revCandidates.find(function (x) { return x.k === S.revKey; }) || revCandidates[0];
       if (sel) S.revKey = sel.k;
 
-      const rightPane = '<div class="card"><div class="c-head"><h2>📊 单品复盘对比（自动汇总所有联动举动）</h2><div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.revOnlyLogged ? 'checked' : '') + ' onchange="S.revOnlyLogged=this.checked;render()"/> 仅看有记录</label><input class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.revQ) + '" oninput="S.revQ=this.value;render()" placeholder="搜编号如 032..." /></div></div>'
+      const rightPane = '<div class="card"><div class="c-head"><h2>📊 单品复盘对比（自动汇总所有联动举动）</h2><div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.revOnlyLogged ? 'checked' : '') + ' onchange="S.revOnlyLogged=this.checked;render()"/> 仅看有记录</label><input data-fk="rev_q" class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.revQ) + '" oninput="onSearchInp(function(){S.revQ=event.target.value})" oncompositionend="window._ime=false;S.revQ=this.value;render()" placeholder="搜编号如 032..." /></div></div>'
         + '<div class="c-pad stack">'
         + '<div class="picker-grid" style="max-height:120px">' + revCandidates.slice(0, 24).map(function (x) {
           return '<button class="pk-card ' + (sel && sel.k === x.k ? 'on' : '') + '" onclick="S.revKey=\'' + x.k + '\';render()">' + imgT(x.p.asin, 30, !x.p.hasMainImg)
@@ -1210,7 +1230,7 @@
         }
 
         return '<div class="stack">' + subBar + viz
-          + '<div class="row-b">' + sBar + '<div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.adOnlyAbn ? 'checked' : '') + ' onchange="S.adOnlyAbn=this.checked;render()"/> 仅看异常产品</label><button class="btn btn-sm" onclick="S.adSort=(S.adSort===\'num\'?\'abn\':\'num\');render()">' + (S.adSort === 'num' ? '排序：编号升序' : '排序：异常优先') + '</button><input class="ctl" style="width:150px" value="' + esc(S.adQ) + '" oninput="S.adQ=this.value;render()" placeholder="搜编号 / MSKU..." /></div></div>'
+          + '<div class="row-b">' + sBar + '<div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.adOnlyAbn ? 'checked' : '') + ' onchange="S.adOnlyAbn=this.checked;render()"/> 仅看异常产品</label><button class="btn btn-sm" onclick="S.adSort=(S.adSort===\'num\'?\'abn\':\'num\');render()">' + (S.adSort === 'num' ? '排序：编号升序' : '排序：异常优先') + '</button><input data-fk="ad_q" class="ctl" style="width:150px" value="' + esc(S.adQ) + '" oninput="onSearchInp(function(){S.adQ=event.target.value})" oncompositionend="window._ime=false;S.adQ=this.value;render()" placeholder="搜编号 / MSKU..." /></div></div>'
           + '<div class="md"><div class="card alist"><div class="ascroll">' + left + '</div></div><div>' + right + '</div></div></div>';
       }
 
@@ -1274,7 +1294,7 @@
         + '<button class="btn btn-sm" onclick="S.pSort=(S.pSort===\'num\'?\'urg\':\'num\');render()">' + (S.pSort === 'num' ? '🔢 编号从小到大' : '🔥 断货紧迫优先') + '</button>'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.velMode=this.value;render()"><option value="weighted"' + (S.velMode === 'weighted' ? ' selected' : '') + '>加权日销(50/30/20)</option><option value="d7"' + (S.velMode === 'd7' ? ' selected' : '') + '>7日均</option><option value="d14"' + (S.velMode === 'd14' ? ' selected' : '') + '>14日均</option><option value="d30"' + (S.velMode === 'd30' ? ' selected' : '') + '>30日均</option></select>'
         + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.pShowClear ? 'checked' : '') + ' onchange="S.pShowClear=this.checked;render()"/> 含2月内清货尾款</label>'
-        + '<input class="ctl" style="width:145px;padding:4px 8px" value="' + esc(S.pQ) + '" oninput="S.pQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
+        + '<input data-fk="p_q" class="ctl" style="width:145px;padding:4px 8px" value="' + esc(S.pQ) + '" oninput="onSearchInp(function(){S.pQ=event.target.value})" oncompositionend="window._ime=false;S.pQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
 
       if (S.pMode === 'shipments') {
         return '<div class="stack">' + seasonBar + ctl + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚢 仅展示真实在途货件（已剔除 RECEIVING 接收中 &amp; CLOSED 已关闭 · 默认发货+30天到仓）</h2></div><div class="tw"><table class="ct"><thead><tr><th>货件号 / 店铺</th><th>MSKU</th><th>状态 / 发货日 / 方式</th><th>真在途件数</th><th>在途天数(可改)</th><th>预计到仓日</th></tr></thead><tbody>'
@@ -1342,7 +1362,7 @@
         + '</div><div class="row-w">'
         + '<div class="seg" style="width:196px"><button class="seg-b ' + (S.lShop === 'all' ? 'on' : '') + '" onclick="S.lShop=\'all\';render()">双店铺</button><button class="seg-b ' + (S.lShop === 'InGozen' ? 'on' : '') + '" onclick="S.lShop=\'InGozen\';render()">InGozen</button><button class="seg-b ' + (S.lShop === 'Giga' ? 'on' : '') + '" onclick="S.lShop=\'Giga\';render()">Giga</button></div>'
         + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.lShowReady ? 'checked' : '') + ' onchange="S.lShowReady=this.checked;render()"/> 含已就绪(' + rdyCnt + ')</label>'
-        + '<input class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.lQ) + '" oninput="S.lQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
+        + '<input data-fk="l_q" class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.lQ) + '" oninput="onSearchInp(function(){S.lQ=event.target.value})" oncompositionend="window._ime=false;S.lQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
 
       const sBar = '<div class="pills"><button class="pill ' + (S.lSea === 'all' ? 'on' : '') + '" onclick="S.lSea=\'all\';render()">全部季节(' + base.length + ')</button>'
         + d.seasons.filter(function (s) { return sCnt[s.id]; }).map(function (s) { return '<button class="pill ' + (S.lSea === s.id ? 'on-ac' : '') + '" onclick="S.lSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>'; }).join('') + '</div>';
@@ -1399,7 +1419,7 @@
         + '<button class="pill ' + (wk === 'd30' ? 'on-dg' : '') + '" onclick="S.anWin=\'d30\';render()">近 30 天异常 <span class="pcnt">' + byW.d30.length + '</span></button>'
         + '</div><div class="row-w">'
         + '<div class="pills"><button class="pill ' + (S.anScope === 'focus' ? 'on-ac' : '') + '" onclick="S.anScope=\'focus\';render()">🌸 窗口期 + 四季产品</button><button class="pill ' + (S.anScope === 'all' ? 'on' : '') + '" onclick="S.anScope=\'all\';render()">全部产品</button></div>'
-        + '<input class="ctl" style="width:150px;padding:4px 8px" value="' + esc(S.anQ) + '" oninput="S.anQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
+        + '<input data-fk="an_q" class="ctl" style="width:150px;padding:4px 8px" value="' + esc(S.anQ) + '" oninput="onSearchInp(function(){S.anQ=event.target.value})" oncompositionend="window._ime=false;S.anQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
 
       const kpis = '<div class="g4">'
         + '<button class="gcard ' + (S.anType === 'loss' ? 'on' : '') + '" onclick="S.anType=(S.anType===\'loss\'?\'all\':\'loss\');render()"><div class="sub">🔴 订单亏损 (&lt;0%)</div><div class="gcard-v tnum td">' + cLoss + '</div></button>'
@@ -1448,7 +1468,7 @@
       const ctl = '<div class="row-b"><div class="pills"><button class="pill ' + (S.prScope === 'future' ? 'on-ac' : '') + '" onclick="S.prScope=\'future\';render()">🌸 未来窗口期新品（含历年老款）</button><button class="pill ' + (S.prScope === 'focus' ? 'on-ac' : '') + '" onclick="S.prScope=\'focus\';render()">🌿 窗口期 + 四季</button><button class="pill ' + (S.prScope === 'all' ? 'on' : '') + '" onclick="S.prScope=\'all\';render()">全部款</button></div>'
         + '<div class="row-w"><div class="seg" style="width:176px"><button class="seg-b ' + (wk === 'd7' ? 'on' : '') + '" onclick="S.prWin=\'d7\';render()">7天利润</button><button class="seg-b ' + (wk === 'd14' ? 'on' : '') + '" onclick="S.prWin=\'d14\';render()">14天利润</button><button class="seg-b ' + (wk === 'd30' ? 'on' : '') + '" onclick="S.prWin=\'d30\';render()">30天利润</button></div>'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.prSort=this.value;render()"><option value="profit"' + (S.prSort === 'profit' ? ' selected' : '') + '>按订单毛利额</option><option value="margin"' + (S.prSort === 'margin' ? ' selected' : '') + '>按订单毛利率</option><option value="vol"' + (S.prSort === 'vol' ? ' selected' : '') + '>按销量</option><option value="num"' + (S.prSort === 'num' ? ' selected' : '') + '>按编号升序</option></select>'
-        + '<input class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.prQ) + '" oninput="S.prQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
+        + '<input data-fk="pr_q" class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.prQ) + '" oninput="onSearchInp(function(){S.prQ=event.target.value})" oncompositionend="window._ime=false;S.prQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
 
       return '<div class="stack">' + ctl + gBar + '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr><th>SKU / 未来节日</th><th>近' + wk.slice(1) + 'd订单毛利</th><th>订单毛利率 (7/14/30d)</th><th>转化 / 库存</th><th>定级与备货建议</th><th>测算</th></tr></thead><tbody>'
         + (fil.map(function (p) {
@@ -1464,13 +1484,20 @@
         }).join('') || '<tr><td colspan="6" class="empty">暂无</td></tr>') + '</tbody></table></div></div></div>';
     }
 
-    // ==================== 6. NEW PRODUCT PRICING & PROFIT CALCULATOR (BY MODEL NUMBER · MULTI-SUFFIX TAKES _ZUHE/MAX COST!) ====================
+    // ==================== 6. NEW PRODUCT PRICING & PROFIT CALCULATOR (BY MODEL NUMBER · _ZUHE MAX COST · FBA + FBM!) ====================
+    function fxDefForSite(site) { return site === 'CA' ? 4.8 : 6.7; }
     function calcPrcLog(weightG, mode, siteInfo) {
-      const fx = Math.max(1, Number(S.prc.fxRmb) || (S.site === 'CA' ? 5.25 : 7.2));
+      const fx = Math.max(1, Number(S.prc.fxRmb) || fxDefForSite(S.site));
       if (mode === 'real' && siteInfo && siteInfo.log > 0) return Number(siteInfo.log);
       const perKg = mode === 'air' ? (Number(S.prc.airPerKg) || 55) : (Number(S.prc.seaPerKg) || 18);
       const kg = Math.max(0.05, (Number(weightG) || 140) / 1000);
       return Math.round((kg * perKg / fx) * 100) / 100;
+    }
+    function calcFbmShipRmb(weightG) {
+      const kg = Math.max(0.05, (Number(weightG) || 140) / 1000);
+      const perKg = Number(S.prc.fbmPerKg) || (S.site === 'CA' ? 105 : 90);
+      const reg = Number(S.prc.fbmRegRmb) || (S.site === 'CA' ? 20 : 18);
+      return Math.round((kg * perKg + reg) * 100) / 100;
     }
     function calcPrcFba(weightG, siteInfo) {
       if (siteInfo && siteInfo.fba > 0) return Number(siteInfo.fba);
@@ -1482,27 +1509,32 @@
       const cat = (DATA && DATA.pricingCatalog) || [];
       const item = cat.find(function (x) { return x.code === code; }) || cat[0];
       if (!item) return;
-      const fxDefault = S.site === 'CA' ? 5.25 : 7.2;
+      const fxDefault = fxDefForSite(S.site);
       if (S.prc.siteSynced !== S.site) {
         S.prc.fxRmb = fxDefault;
+        S.prc.fbmPerKg = S.site === 'CA' ? 105 : 90;
+        S.prc.fbmRegRmb = S.site === 'CA' ? 20 : 18;
         S.prc.siteSynced = S.site;
       }
       const v = (variantSku && (item.variants || []).find(function (x) { return x.sku === variantSku; })) || (item.variants || [])[0];
       const sInfo = S.site === 'CA' ? item.ca : item.us;
       const cg = v ? Number(v.cgPrice || 0) : Number(item.cgPriceRmb || 0);
       const wt = (v && v.weightG > 0) ? v.weightG : (item.weightG || 140);
+      window._prcRaw = {};
       S.prc.code = item.code;
       S.prc.sku = v ? v.sku : item.pickSku;
       S.prc.cgRmb = cg;
       S.prc.weightG = wt;
       S.prc.logVal = calcPrcLog(wt, S.prc.mode || 'sea', sInfo);
       S.prc.fbaVal = calcPrcFba(wt, sInfo);
+      S.prc.fbmShipRmb = calcFbmShipRmb(wt);
       if (sInfo && sInfo.price > 5) {
         S.prc.price = Number(sInfo.price);
       } else {
-        // Default suggested ~25% net margin .99 price
         const fx = Math.max(1, Number(S.prc.fxRmb) || fxDefault);
-        const fixed = (cg / fx) + S.prc.logVal + S.prc.fbaVal;
+        const fixed = S.prc.fulfill === 'fbm'
+          ? ((cg + S.prc.fbmShipRmb + (Number(S.prc.fbmPackRmb) || 0)) / fx)
+          : ((cg / fx) + S.prc.logVal + S.prc.fbaVal);
         const vr = (Number(S.prc.commPct) + Number(S.prc.tacosPct) + Number(S.prc.retPct) + Number(S.prc.couponPct)) / 100;
         const denom = Math.max(0.15, 1 - vr - 0.25);
         const rawP = fixed / denom;
@@ -1510,19 +1542,43 @@
       }
       render();
     }
-    function setPrcNum(field, val) {
-      const n = Number(val);
-      S.prc[field] = isFinite(n) ? n : 0;
-      if (field === 'fxRmb' || field === 'seaPerKg' || field === 'airPerKg' || field === 'weightG') {
-        const cat = (DATA && DATA.pricingCatalog) || [];
-        const item = cat.find(function (x) { return x.code === S.prc.code; });
-        const sInfo = item ? (S.site === 'CA' ? item.ca : item.us) : null;
-        if (S.prc.mode !== 'real') S.prc.logVal = calcPrcLog(S.prc.weightG, S.prc.mode, sInfo);
+    function prcDisp(field, fallback) {
+      if (window._prcRaw && Object.prototype.hasOwnProperty.call(window._prcRaw, field)) return window._prcRaw[field];
+      return fallback != null ? String(fallback) : String(S.prc[field] == null ? '' : S.prc[field]);
+    }
+    function setPrcNum(field, val, clearDraft) {
+      const raw = String(val == null ? '' : val);
+      if (clearDraft) delete window._prcRaw[field];
+      else window._prcRaw[field] = raw;
+      const trimmed = raw.trim();
+      const n = trimmed === '' ? 0 : Number(trimmed);
+      if (isFinite(n)) {
+        S.prc[field] = n;
+        if (field === 'fxRmb' || field === 'seaPerKg' || field === 'airPerKg' || field === 'weightG') {
+          const cat = (DATA && DATA.pricingCatalog) || [];
+          const item = cat.find(function (x) { return x.code === S.prc.code; });
+          const sInfo = item ? (S.site === 'CA' ? item.ca : item.us) : null;
+          if (S.prc.mode !== 'real') {
+            S.prc.logVal = calcPrcLog(S.prc.weightG, S.prc.mode, sInfo);
+            delete window._prcRaw.logVal;
+          }
+        }
+        if (field === 'fbmPerKg' || field === 'fbmRegRmb' || field === 'weightG') {
+          S.prc.fbmShipRmb = calcFbmShipRmb(S.prc.weightG);
+          delete window._prcRaw.fbmShipRmb;
+        }
       }
       render();
     }
+    function blurPrcNum(field) {
+      if (window._prcRaw && Object.prototype.hasOwnProperty.call(window._prcRaw, field)) {
+        delete window._prcRaw[field];
+        render();
+      }
+    }
     function setPrcLogMode(mode) {
       S.prc.mode = mode;
+      delete window._prcRaw.logVal;
       const cat = (DATA && DATA.pricingCatalog) || [];
       const item = cat.find(function (x) { return x.code === S.prc.code; });
       const sInfo = item ? (S.site === 'CA' ? item.ca : item.us) : null;
@@ -1531,30 +1587,39 @@
     }
     function calcRowPricing(it) {
       const sInfo = S.site === 'CA' ? it.ca : it.us;
-      const fx = Math.max(1, Number(S.prc.fxRmb) || (S.site === 'CA' ? 5.25 : 7.2));
+      const fx = Math.max(1, Number(S.prc.fxRmb) || fxDefForSite(S.site));
       const pur = it.cgPriceRmb / fx;
       const log = calcPrcLog(it.weightG, S.prc.mode || 'sea', sInfo);
       const fba = calcPrcFba(it.weightG, sInfo);
-      const fixed = pur + log + fba;
+      const fixedFba = pur + log + fba;
+      const fbmShipRmb = calcFbmShipRmb(it.weightG);
+      const fbmPackRmb = Math.max(0, Number(S.prc.fbmPackRmb) || 0);
+      const fixedFbm = (it.cgPriceRmb + fbmShipRmb + fbmPackRmb) / fx;
       const vr = (Math.max(0, Number(S.prc.commPct) || 0) + Math.max(0, Number(S.prc.tacosPct) || 0) + Math.max(0, Number(S.prc.retPct) || 0) + Math.max(0, Number(S.prc.couponPct) || 0)) / 100;
-      const sug = function (tg) {
+      const sug = function (fixed, tg) {
         const d = 1 - vr - tg / 100;
         if (d <= 0.03) return 0;
         const p = fixed / d;
         return Math.ceil(p) - 0.01 < p ? (Math.ceil(p) + 0.99) : (Math.ceil(p) - 0.01);
       };
       const curP = sInfo && sInfo.price > 0 ? sInfo.price : 0;
-      const curNet = curP > 0 ? (curP * (1 - vr) - fixed) : 0;
+      const activeFixed = S.prc.fulfill === 'fbm' ? fixedFbm : fixedFba;
+      const curNet = curP > 0 ? (curP * (1 - vr) - activeFixed) : 0;
       const curMargin = curP > 0 ? (curNet / curP * 100) : null;
-      return { sInfo: sInfo, pur: pur, log: log, fba: fba, fixed: fixed, curP: curP, curNet: curNet, curMargin: curMargin, p20: sug(20), p25: sug(25), p30: sug(30) };
+      return {
+        sInfo: sInfo, pur: pur, log: log, fba: fba, fixedFba: fixedFba, fbmShipRmb: fbmShipRmb, fixedFbm: fixedFbm,
+        curP: curP, curNet: curNet, curMargin: curMargin,
+        p20: sug(fixedFba, 20), p25: sug(fixedFba, 25), p30: sug(fixedFba, 30),
+        fbm20: sug(fixedFbm, 20), fbm25: sug(fixedFbm, 25), fbm30: sug(fixedFbm, 30)
+      };
     }
     function expPricingCsv() {
       const rows = window._prcBatchRows || [];
       const cur = S.site === 'CA' ? 'CAD' : 'USD';
       dlCsv('goose-pricing-' + S.site + '.csv',
-        ['编号', '取值SKU(最高/ZUHE)', '后缀数', '中文名', '季节', '采购价(RMB)', '毛重(g)', '折合采购(' + cur + ')', '头程(' + cur + ')', 'FBA费(' + cur + ')', '现售价(' + cur + ')', '现价净利率%', '20%净利建议价', '25%净利建议价', '30%净利建议价'],
+        ['编号', '取值SKU(最高/ZUHE)', '后缀数', '中文名', '季节', '采购价(RMB)', '毛重(g)', '折合采购(' + cur + ')', 'FBA头程(' + cur + ')', 'FBA费(' + cur + ')', 'FBM直发运费(RMB)', '现售价(' + cur + ')', 'FBA 20%建议价', 'FBA 25%建议价', 'FBA 30%建议价', 'FBM 20%建议价', 'FBM 25%建议价', 'FBM 30%建议价'],
         rows.map(function (r) {
-          return [r.it.code, r.it.pickSku, r.it.variantCount, r.it.cnName, r.it.seasonName, r.it.cgPriceRmb, r.it.weightG, r.m.pur.toFixed(2), r.m.log.toFixed(2), r.m.fba.toFixed(2), r.m.curP || '', r.m.curMargin != null ? r.m.curMargin.toFixed(1) : '', r.m.p20.toFixed(2), r.m.p25.toFixed(2), r.m.p30.toFixed(2)];
+          return [r.it.code, r.it.pickSku, r.it.variantCount, r.it.cnName, r.it.seasonName, r.it.cgPriceRmb, r.it.weightG, r.m.pur.toFixed(2), r.m.log.toFixed(2), r.m.fba.toFixed(2), r.m.fbmShipRmb.toFixed(2), r.m.curP || '', r.m.p20.toFixed(2), r.m.p25.toFixed(2), r.m.p30.toFixed(2), r.m.fbm20.toFixed(2), r.m.fbm25.toFixed(2), r.m.fbm30.toFixed(2)];
         })
       );
     }
@@ -1574,9 +1639,12 @@
       const curLabel = S.site === 'CA' ? 'CAD' : 'USD';
       if (S.prc.siteSynced !== S.site || !S.prc.code || !cat.some(function (x) { return x.code === S.prc.code; })) {
         const defItem = cat.find(function (x) { return x.code === 'HM100116'; }) || cat[0];
-        const fxDefault = S.site === 'CA' ? 5.25 : 7.2;
+        const fxDefault = fxDefForSite(S.site);
+        window._prcRaw = {};
         S.prc.siteSynced = S.site;
         S.prc.fxRmb = fxDefault;
+        S.prc.fbmPerKg = S.site === 'CA' ? 105 : 90;
+        S.prc.fbmRegRmb = S.site === 'CA' ? 20 : 18;
         S.prc.code = defItem.code;
         S.prc.sku = defItem.pickSku;
         S.prc.cgRmb = Number(defItem.cgPriceRmb || 0);
@@ -1584,6 +1652,7 @@
         const sInfo0 = S.site === 'CA' ? defItem.ca : defItem.us;
         S.prc.logVal = calcPrcLog(S.prc.weightG, S.prc.mode || 'sea', sInfo0);
         S.prc.fbaVal = calcPrcFba(S.prc.weightG, sInfo0);
+        S.prc.fbmShipRmb = calcFbmShipRmb(S.prc.weightG);
         S.prc.price = (sInfo0 && sInfo0.price > 5) ? Number(sInfo0.price) : (S.site === 'CA' ? 27.99 : 19.99);
       }
 
@@ -1601,8 +1670,9 @@
       const sInfo = S.site === 'CA' ? sel.ca : sel.us;
       const multiCnt = cat.filter(function (x) { return x.variantCount > 1; }).length;
       const newCnt = cat.filter(function (x) { return x.isNew; }).length;
+      const isFbm = S.prc.fulfill === 'fbm';
 
-      // Top Control & Global Rate Bar
+      // Top Control & Global Rate Bar (FX USD=6.7, CAD=4.8 + FBA & FBM global rates!)
       const topBar = '<div class="card c-pad stack">'
         + '<div class="row-b"><div class="pills">'
         + '<button class="pill ' + (S.prc.scope === 'all' ? 'on' : '') + '" onclick="S.prc.scope=\'all\';render()">全部编号 (' + cat.length + ')</button>'
@@ -1611,22 +1681,24 @@
         + '<button class="pill ' + (S.prc.scope === 'unlisted' ? 'on' : '') + '" onclick="S.prc.scope=\'unlisted\';render()">🌱 未上架/筹备款</button>'
         + '</div><div class="row-w">'
         + '<button class="btn btn-sm" onclick="S.prc.sort=(S.prc.sort===\'num_asc\'?\'num_desc\':\'num_asc\');render()">' + (S.prc.sort === 'num_asc' ? '🔢 编号从小到大 (001→148)' : '🆕 最新编号在前 (148→001)') + '</button>'
-        + '<input class="ctl" style="width:190px;padding:4px 8px" value="' + esc(S.prc.q) + '" oninput="S.prc.q=this.value;render()" placeholder="搜编号/中文名，如 116 / 青蛙..." />'
-        + '<button class="btn btn-sm btn-p" onclick="expPricingCsv()">⬇ 导出测算CSV</button>'
+        + '<input data-fk="prc_q" class="ctl" style="width:190px;padding:4px 8px" value="' + esc(S.prc.q) + '" oninput="onSearchInp(function(){S.prc.q=event.target.value})" oncompositionend="window._ime=false;S.prc.q=this.value;render()" placeholder="搜编号/中文名，如 116 / 青蛙..." />'
+        + '<button class="btn btn-sm btn-p" onclick="expPricingCsv()">⬇ 导出FBA+FBM测算CSV</button>'
         + '</div></div>'
-        + '<div class="row-w" style="gap:10px;padding-top:8px;border-top:1px solid var(--line);font-size:12px">'
-        + '<span class="b">全局测算参数(' + curLabel + ')：</span>'
-        + '<label class="sub row-w" style="gap:4px">汇率<input class="ctl tnum" style="width:58px;padding:3px 6px" type="number" step="0.05" value="' + S.prc.fxRmb + '" oninput="setPrcNum(\'fxRmb\',this.value)" /></label>'
-        + '<label class="sub row-w" style="gap:4px">海运¥/kg<input class="ctl tnum" style="width:54px;padding:3px 6px" type="number" step="1" value="' + S.prc.seaPerKg + '" oninput="setPrcNum(\'seaPerKg\',this.value)" /></label>'
-        + '<label class="sub row-w" style="gap:4px">空运¥/kg<input class="ctl tnum" style="width:54px;padding:3px 6px" type="number" step="1" value="' + S.prc.airPerKg + '" oninput="setPrcNum(\'airPerKg\',this.value)" /></label>'
-        + '<label class="sub row-w" style="gap:4px">佣金%<input class="ctl tnum" style="width:50px;padding:3px 6px" type="number" step="0.5" value="' + S.prc.commPct + '" oninput="setPrcNum(\'commPct\',this.value)" /></label>'
-        + '<label class="sub row-w" style="gap:4px">广告TACoS%<input class="ctl tnum" style="width:50px;padding:3px 6px" type="number" step="1" value="' + S.prc.tacosPct + '" oninput="setPrcNum(\'tacosPct\',this.value)" /></label>'
-        + '<label class="sub row-w" style="gap:4px">退货%<input class="ctl tnum" style="width:50px;padding:3px 6px" type="number" step="0.5" value="' + S.prc.retPct + '" oninput="setPrcNum(\'retPct\',this.value)" /></label>'
-        + '<label class="sub row-w" style="gap:4px">Coupon%<input class="ctl tnum" style="width:50px;padding:3px 6px" type="number" step="1" value="' + S.prc.couponPct + '" oninput="setPrcNum(\'couponPct\',this.value)" /></label>'
+        + '<div class="row-w" style="gap:9px;padding-top:8px;border-top:1px solid var(--line);font-size:12px">'
+        + '<span class="b">全局参数(' + curLabel + ')：</span>'
+        + '<label class="sub row-w" style="gap:4px">汇率<input data-fk="prc_fx" class="ctl tnum" style="width:52px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('fxRmb')) + '" oninput="setPrcNum(\'fxRmb\',this.value)" onblur="blurPrcNum(\'fxRmb\')" /></label>'
+        + '<label class="sub row-w" style="gap:4px">海运¥/kg<input data-fk="prc_sea" class="ctl tnum" style="width:48px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('seaPerKg')) + '" oninput="setPrcNum(\'seaPerKg\',this.value)" onblur="blurPrcNum(\'seaPerKg\')" /></label>'
+        + '<label class="sub row-w" style="gap:4px">空运¥/kg<input data-fk="prc_air" class="ctl tnum" style="width:48px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('airPerKg')) + '" oninput="setPrcNum(\'airPerKg\',this.value)" onblur="blurPrcNum(\'airPerKg\')" /></label>'
+        + '<label class="sub row-w" style="gap:4px">FBM¥/kg<input data-fk="prc_fbm_kg" class="ctl tnum" style="width:48px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('fbmPerKg')) + '" oninput="setPrcNum(\'fbmPerKg\',this.value)" onblur="blurPrcNum(\'fbmPerKg\')" /></label>'
+        + '<label class="sub row-w" style="gap:4px">FBM挂号¥<input data-fk="prc_fbm_reg" class="ctl tnum" style="width:46px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('fbmRegRmb')) + '" oninput="setPrcNum(\'fbmRegRmb\',this.value)" onblur="blurPrcNum(\'fbmRegRmb\')" /></label>'
+        + '<label class="sub row-w" style="gap:4px">佣金%<input data-fk="prc_comm" class="ctl tnum" style="width:46px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('commPct')) + '" oninput="setPrcNum(\'commPct\',this.value)" onblur="blurPrcNum(\'commPct\')" /></label>'
+        + '<label class="sub row-w" style="gap:4px">TACoS%<input data-fk="prc_tacos" class="ctl tnum" style="width:46px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('tacosPct')) + '" oninput="setPrcNum(\'tacosPct\',this.value)" onblur="blurPrcNum(\'tacosPct\')" /></label>'
+        + '<label class="sub row-w" style="gap:4px">退货%<input data-fk="prc_ret" class="ctl tnum" style="width:44px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('retPct')) + '" oninput="setPrcNum(\'retPct\',this.value)" onblur="blurPrcNum(\'retPct\')" /></label>'
+        + '<label class="sub row-w" style="gap:4px">Coupon%<input data-fk="prc_coup" class="ctl tnum" style="width:44px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('couponPct')) + '" oninput="setPrcNum(\'couponPct\',this.value)" onblur="blurPrcNum(\'couponPct\')" /></label>'
         + '</div></div>';
 
       // Left Column: Numeric-Sorted Product List
-      const leftList = '<div class="card alist" style="max-height:660px"><div class="ascroll">'
+      const leftList = '<div class="card alist" style="max-height:740px"><div class="ascroll">'
         + (fil.map(function (it) {
           const on = it.code === sel.code;
           const si = S.site === 'CA' ? it.ca : it.us;
@@ -1641,13 +1713,18 @@
             + '</div></div>';
         }).join('') || '<div class="empty">无匹配产品编号</div>') + '</div></div>';
 
-      // Right Column: Selected Model Simulator
-      const fx = Math.max(1, Number(S.prc.fxRmb) || 7.2);
+      // Right Column: Both FBA & FBM Math computed simultaneously for instant side-by-side comparison!
+      const fx = Math.max(1, Number(S.prc.fxRmb) || fxDefForSite(S.site));
       const price = Math.max(0.01, Number(S.prc.price) || 0);
       const cgRmb = Math.max(0, Number(S.prc.cgRmb) || 0);
       const pur = cgRmb / fx;
       const log = Math.max(0, Number(S.prc.logVal) || 0);
       const fba = Math.max(0, Number(S.prc.fbaVal) || 0);
+      const fbmShipRmb = Math.max(0, Number(S.prc.fbmShipRmb) || 0);
+      const fbmPackRmb = Math.max(0, Number(S.prc.fbmPackRmb) || 0);
+      const fbmShipUsd = fbmShipRmb / fx;
+      const fbmPackUsd = fbmPackRmb / fx;
+
       const commPct = Math.max(0, Number(S.prc.commPct) || 0);
       const tacosPct = Math.max(0, Number(S.prc.tacosPct) || 0);
       const retPct = Math.max(0, Number(S.prc.retPct) || 0);
@@ -1657,33 +1734,57 @@
       const adFee = price * tacosPct / 100;
       const retFee = price * retPct / 100;
       const couponFee = price * couponPct / 100;
-      const fixedCost = pur + log + fba;
       const varRate = (commPct + tacosPct + retPct + couponPct) / 100;
-      const netProfit = price - fixedCost - commFee - adFee - retFee - couponFee;
-      const netMargin = price > 0 ? (netProfit / price * 100) : 0;
-      const breakEvenPrice = (1 - varRate) > 0.05 ? (fixedCost / (1 - varRate)) : 0;
-      const maxAcos = price > 0 ? Math.max(0, ((price - fixedCost - commFee - retFee - couponFee) / price) * 100) : 0;
+
+      // FBA metrics
+      const fixedFba = pur + log + fba;
+      const fbaNet = price - fixedFba - commFee - adFee - retFee - couponFee;
+      const fbaMargin = price > 0 ? (fbaNet / price * 100) : 0;
+      const fbaBE = (1 - varRate) > 0.05 ? (fixedFba / (1 - varRate)) : 0;
+      const fbaMaxAcos = price > 0 ? Math.max(0, ((price - fixedFba - commFee - retFee - couponFee) / price) * 100) : 0;
+
+      // FBM metrics (No head freight, No FBA fee; has direct international shipping + packaging!)
+      const fixedFbm = pur + fbmShipUsd + fbmPackUsd;
+      const fbmNet = price - fixedFbm - commFee - adFee - retFee - couponFee;
+      const fbmMargin = price > 0 ? (fbmNet / price * 100) : 0;
+      const fbmBE = (1 - varRate) > 0.05 ? (fixedFbm / (1 - varRate)) : 0;
+      const fbmMaxAcos = price > 0 ? Math.max(0, ((price - fixedFbm - commFee - retFee - couponFee) / price) * 100) : 0;
+
+      const fixedCost = isFbm ? fixedFbm : fixedFba;
+      const netProfit = isFbm ? fbmNet : fbaNet;
+      const netMargin = isFbm ? fbmMargin : fbaMargin;
+      const breakEvenPrice = isFbm ? fbmBE : fbaBE;
+      const maxAcos = isFbm ? fbmMaxAcos : fbaMaxAcos;
 
       const selAsin = (sInfo && sInfo.asin) || (sel.us && sel.us.asin) || '';
       const selHasImg = (sInfo && sInfo.hasImg) || (sel.us && sel.us.hasImg);
 
-      // Multi-suffix selector bar (shows all suffixes under this model number, highlighting the highest/_ZUHE pick!)
       const variantsHtml = '<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">'
         + '<div class="sub b" style="margin-bottom:6px">该编号【' + esc(sel.code) + '】在领星共有 ' + sel.variantCount + ' 个后缀（默认自动取最高价/_ZUHE，点芯片可切换对比）：</div>'
         + '<div class="row-w" style="gap:6px">'
-        + (sel.variants || []).map(function (v, idx) {
+        + (sel.variants || []).map(function (v) {
           const isCur = v.sku === S.prc.sku;
           const isBest = v.sku === sel.pickSku;
           return '<button class="pill ' + (isCur ? 'on-ac' : '') + '" onclick="selectPricingModel(\'' + sel.code + '\',\'' + jsq(v.sku) + '\')">'
             + (isCur ? '✓ ' : '') + '<b>' + esc(v.sku) + '</b> <span class="pcnt">¥' + v.cgPrice.toFixed(2) + ' · ' + (v.weightG || '-') + 'g' + (isBest ? ' · 最高/主取' : '') + '</span></button>';
         }).join('') + '</div></div>';
 
+      // FBA vs FBM Side-by-Side Comparison Strip
+      const diffFbaVsFbm = fbaNet - fbmNet;
+      const cmpStrip = '<div class="g2">'
+        + '<div class="stat-box" style="cursor:pointer;border:2px solid ' + (!isFbm ? 'var(--ac)' : 'var(--line)') + ';background:' + (!isFbm ? 'var(--ac-soft)' : 'var(--subtle)') + '" onclick="S.prc.fulfill=\'fba\';render()">'
+        + '<div class="row-b"><span class="b" style="font-size:13px">📦 FBA 配送测算 ' + (!isFbm ? '<span class="tag tag-ac">当前查看</span>' : '') + '</span><span class="sub">头程 ' + fM(log, sym) + ' + FBA ' + fM(fba, sym) + '</span></div>'
+        + '<div class="row-b" style="margin-top:6px"><span class="v tnum ' + (fbaMargin >= 20 ? 'tok' : fbaMargin >= 10 ? 'tw' : 'td') + '">' + fM(fbaNet, sym) + ' <span style="font-size:13px">(' + fbaMargin.toFixed(1) + '%)</span></span><span class="sub tnum">底价 ' + fM(fbaBE, sym) + '</span></div></div>'
+        + '<div class="stat-box" style="cursor:pointer;border:2px solid ' + (isFbm ? 'var(--ac)' : 'var(--line)') + ';background:' + (isFbm ? 'var(--ac-soft)' : 'var(--subtle)') + '" onclick="S.prc.fulfill=\'fbm\';render()">'
+        + '<div class="row-b"><span class="b" style="font-size:13px">✈️ FBM 自发货测算 ' + (isFbm ? '<span class="tag tag-ac">当前查看</span>' : '') + '</span><span class="sub">直发 ¥' + fbmShipRmb.toFixed(1) + ' + 包材 ¥' + fbmPackRmb.toFixed(1) + ' (' + fM(fbmShipUsd + fbmPackUsd, sym) + ')</span></div>'
+        + '<div class="row-b" style="margin-top:6px"><span class="v tnum ' + (fbmMargin >= 20 ? 'tok' : fbmMargin >= 10 ? 'tw' : 'td') + '">' + fM(fbmNet, sym) + ' <span style="font-size:13px">(' + fbmMargin.toFixed(1) + '%)</span></span><span class="sub tnum">底价 ' + fM(fbmBE, sym) + ' · ' + (diffFbaVsFbm >= 0 ? ('FBA多赚 ' + fM(diffFbaVsFbm, sym)) : ('FBM多赚 ' + fM(-diffFbaVsFbm, sym))) + '</span></div></div>'
+        + '</div>';
+
       const quickPrices = S.site === 'CA' ? [19.99, 24.99, 27.99, 29.99, 34.99, 39.99] : [14.99, 16.99, 18.99, 19.99, 22.99, 24.99, 29.99];
-      const segs = [
-        ['采购', pur, '#3B82F6'], ['头程', log, '#6366F1'], ['FBA', fba, '#8B5CF6'],
-        ['佣金', commFee, '#F59E0B'], ['广告', adFee, '#EF4444'], ['退货/券', retFee + couponFee, '#94A3B8'],
-        ['净利', Math.max(0, netProfit), '#067647']
-      ];
+      const segs = isFbm
+        ? [['采购', pur, '#3B82F6'], ['FBM直发运费', fbmShipUsd, '#6366F1'], ['包装费', fbmPackUsd, '#8B5CF6'], ['佣金', commFee, '#F59E0B'], ['广告', adFee, '#EF4444'], ['退货/券', retFee + couponFee, '#94A3B8'], ['净利', Math.max(0, netProfit), '#067647']]
+        : [['采购', pur, '#3B82F6'], ['头程', log, '#6366F1'], ['FBA费', fba, '#8B5CF6'], ['佣金', commFee, '#F59E0B'], ['广告', adFee, '#EF4444'], ['退货/券', retFee + couponFee, '#94A3B8'], ['净利', Math.max(0, netProfit), '#067647']];
+
       const barHtml = '<div style="display:flex;height:13px;border-radius:7px;overflow:hidden;background:#EFECE4;margin:6px 0 5px">'
         + segs.map(function (s) {
           const pct = price > 0 ? Math.max(0, Math.min(100, s[1] / price * 100)) : 0;
@@ -1692,6 +1793,20 @@
         + '<div class="row-w sub" style="font-size:11px;gap:10px">'
         + segs.map(function (s) { return '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:' + s[2] + ';margin-right:3px"></i>' + s[0] + ' ' + fM(s[1], sym) + '</span>'; }).join('')
         + '</div>';
+
+      const costInputs = isFbm
+        ? ('<div class="g4">'
+          + '<div><div class="sub b" style="margin-bottom:4px">FBM 计划售价 (' + sym + ')</div><input data-fk="prc_price" class="ctl tnum" style="width:100%;font-size:15px;font-weight:800" type="text" inputmode="decimal" value="' + esc(prcDisp('price')) + '" oninput="setPrcNum(\'price\',this.value)" onblur="blurPrcNum(\'price\')" /></div>'
+          + '<div><div class="sub b" style="margin-bottom:4px">采购成本 (¥ → ' + fM(pur, sym) + ')</div><input data-fk="prc_cg" class="ctl tnum" style="width:100%" type="text" inputmode="decimal" value="' + esc(prcDisp('cgRmb')) + '" oninput="setPrcNum(\'cgRmb\',this.value)" onblur="blurPrcNum(\'cgRmb\')" /></div>'
+          + '<div><div class="row-b" style="margin-bottom:4px"><span class="sub b">FBM直发运费(¥ → ' + fM(fbmShipUsd, sym) + ')</span><button class="pill" style="padding:0 5px;font-size:10px" onclick="setPrcNum(\'fbmShipRmb\',calcFbmShipRmb(S.prc.weightG),true)">按重算</button></div><input data-fk="prc_fbm_ship" class="ctl tnum" style="width:100%" type="text" inputmode="decimal" value="' + esc(prcDisp('fbmShipRmb')) + '" oninput="setPrcNum(\'fbmShipRmb\',this.value)" onblur="blurPrcNum(\'fbmShipRmb\')" /></div>'
+          + '<div><div class="sub b" style="margin-bottom:4px">FBM包装/杂费 (¥ → ' + fM(fbmPackUsd, sym) + ')</div><input data-fk="prc_fbm_pack" class="ctl tnum" style="width:100%" type="text" inputmode="decimal" value="' + esc(prcDisp('fbmPackRmb')) + '" oninput="setPrcNum(\'fbmPackRmb\',this.value)" onblur="blurPrcNum(\'fbmPackRmb\')" /></div>'
+          + '</div>')
+        : ('<div class="g4">'
+          + '<div><div class="sub b" style="margin-bottom:4px">FBA 计划售价 (' + sym + ')</div><input data-fk="prc_price" class="ctl tnum" style="width:100%;font-size:15px;font-weight:800" type="text" inputmode="decimal" value="' + esc(prcDisp('price')) + '" oninput="setPrcNum(\'price\',this.value)" onblur="blurPrcNum(\'price\')" /></div>'
+          + '<div><div class="sub b" style="margin-bottom:4px">采购成本 (¥ → ' + fM(pur, sym) + ')</div><input data-fk="prc_cg" class="ctl tnum" style="width:100%" type="text" inputmode="decimal" value="' + esc(prcDisp('cgRmb')) + '" oninput="setPrcNum(\'cgRmb\',this.value)" onblur="blurPrcNum(\'cgRmb\')" /></div>'
+          + '<div><div class="row-b" style="margin-bottom:4px"><span class="sub b">头程 (' + sym + ')</span><span class="row-w" style="gap:3px"><button class="pill ' + (S.prc.mode === 'sea' ? 'on-ac' : '') + '" style="padding:0 5px;font-size:10px" onclick="setPrcLogMode(\'sea\')">海运</button><button class="pill ' + (S.prc.mode === 'air' ? 'on-ac' : '') + '" style="padding:0 5px;font-size:10px" onclick="setPrcLogMode(\'air\')">空运</button>' + (sInfo && sInfo.log > 0 ? '<button class="pill ' + (S.prc.mode === 'real' ? 'on-ac' : '') + '" style="padding:0 5px;font-size:10px" onclick="setPrcLogMode(\'real\')">实测</button>' : '') + '</span></div><input data-fk="prc_log" class="ctl tnum" style="width:100%" type="text" inputmode="decimal" value="' + esc(prcDisp('logVal')) + '" oninput="setPrcNum(\'logVal\',this.value)" onblur="blurPrcNum(\'logVal\')" /></div>'
+          + '<div><div class="sub b" style="margin-bottom:4px">FBA 配送费 (' + sym + (sInfo && sInfo.fba > 0 ? ' · 实测' : ' · 按重估') + ')</div><input data-fk="prc_fba" class="ctl tnum" style="width:100%" type="text" inputmode="decimal" value="' + esc(prcDisp('fbaVal')) + '" oninput="setPrcNum(\'fbaVal\',this.value)" onblur="blurPrcNum(\'fbaVal\')" /></div>'
+          + '</div>');
 
       const targets = [15, 20, 25, 30, 35, 40];
       const rightPanel = '<div class="stack">'
@@ -1703,23 +1818,19 @@
         + '<button class="btn btn-sm btn-ghost" onclick="selectPricingModel(\'' + sel.code + '\')">↺ 重置默认最高价</button></div>'
         + variantsHtml + '</div>'
         + '<div class="card c-pad stack">'
+        + cmpStrip
         + '<div class="g4">'
-        + '<div class="stat-box"><div class="l">预计单件净利</div><div class="v tnum ' + (netProfit >= 4 ? 'tok' : netProfit > 0 ? 'tw' : 'td') + '">' + fM(netProfit, sym) + '</div></div>'
-        + '<div class="stat-box"><div class="l">预计净利率</div><div class="v tnum ' + (netMargin >= 20 ? 'tok' : netMargin >= 10 ? 'tw' : 'td') + '">' + netMargin.toFixed(1) + '%</div></div>'
+        + '<div class="stat-box"><div class="l">' + (isFbm ? 'FBM' : 'FBA') + ' 预计单件净利</div><div class="v tnum ' + (netProfit >= 4 ? 'tok' : netProfit > 0 ? 'tw' : 'td') + '">' + fM(netProfit, sym) + '</div></div>'
+        + '<div class="stat-box"><div class="l">' + (isFbm ? 'FBM' : 'FBA') + ' 预计净利率</div><div class="v tnum ' + (netMargin >= 20 ? 'tok' : netMargin >= 10 ? 'tw' : 'td') + '">' + netMargin.toFixed(1) + '%</div></div>'
         + '<div class="stat-box"><div class="l">0% 盈亏平衡底价</div><div class="v tnum td">' + (breakEvenPrice > 0 ? fM(breakEvenPrice, sym) : '-') + '</div></div>'
         + '<div class="stat-box"><div class="l">最大可承受 ACoS</div><div class="v tnum tt">' + maxAcos.toFixed(1) + '%</div></div>'
         + '</div>'
-        + '<div class="g4">'
-        + '<div><div class="sub b" style="margin-bottom:4px">计划售价 (' + sym + ')</div><input class="ctl tnum" style="width:100%;font-size:15px;font-weight:800" type="number" step="0.5" value="' + price + '" oninput="setPrcNum(\'price\',this.value)" /></div>'
-        + '<div><div class="sub b" style="margin-bottom:4px">采购成本 (¥RMB → ' + fM(pur, sym) + ')</div><input class="ctl tnum" style="width:100%" type="number" step="0.5" value="' + cgRmb + '" oninput="setPrcNum(\'cgRmb\',this.value)" /></div>'
-        + '<div><div class="row-b" style="margin-bottom:4px"><span class="sub b">头程 (' + sym + ')</span><span class="row-w" style="gap:3px"><button class="pill ' + (S.prc.mode === 'sea' ? 'on-ac' : '') + '" style="padding:0 5px;font-size:10px" onclick="setPrcLogMode(\'sea\')">海运</button><button class="pill ' + (S.prc.mode === 'air' ? 'on-ac' : '') + '" style="padding:0 5px;font-size:10px" onclick="setPrcLogMode(\'air\')">空运</button>' + (sInfo && sInfo.log > 0 ? '<button class="pill ' + (S.prc.mode === 'real' ? 'on-ac' : '') + '" style="padding:0 5px;font-size:10px" onclick="setPrcLogMode(\'real\')">实测</button>' : '') + '</span></div><input class="ctl tnum" style="width:100%" type="number" step="0.05" value="' + log + '" oninput="setPrcNum(\'logVal\',this.value)" /></div>'
-        + '<div><div class="sub b" style="margin-bottom:4px">FBA 配送费 (' + sym + (sInfo && sInfo.fba > 0 ? ' · 实测' : ' · 按重估') + ')</div><input class="ctl tnum" style="width:100%" type="number" step="0.1" value="' + fba + '" oninput="setPrcNum(\'fbaVal\',this.value)" /></div>'
-        + '</div>'
+        + costInputs
         + '<div class="row-w" style="gap:5px"><span class="sub">快捷试价：</span>' + quickPrices.map(function (qp) {
-          return '<button class="pill ' + (Math.abs(price - qp) < 0.05 ? 'on-ac' : '') + '" style="padding:2px 8px;font-size:11.5px" onclick="setPrcNum(\'price\',' + qp + ')">' + sym + qp + '</button>';
+          return '<button class="pill ' + (Math.abs(price - qp) < 0.05 ? 'on-ac' : '') + '" style="padding:2px 8px;font-size:11.5px" onclick="setPrcNum(\'price\',' + qp + ',true)">' + sym + qp + '</button>';
         }).join('') + '</div>'
         + barHtml
-        + '<div class="tw"><table class="ct"><thead><tr><th>目标净利率</th><th>理论底价</th><th>建议 .99 定价</th><th>对应单件净利</th><th>vs 现售价</th><th>套用</th></tr></thead><tbody>'
+        + '<div class="tw"><table class="ct"><thead><tr><th>目标净利率 (' + (isFbm ? 'FBM' : 'FBA') + ')</th><th>理论底价</th><th>建议 .99 定价</th><th>对应单件净利</th><th>vs 现售价</th><th>套用</th></tr></thead><tbody>'
         + targets.map(function (tg) {
           const denom = 1 - varRate - tg / 100;
           if (denom <= 0.03) return '<tr><td class="b">' + tg + '%</td><td colspan="5" class="sub">当前费用占比过高无法达到</td></tr>';
@@ -1732,27 +1843,28 @@
             cmp = diff > 0.5 ? ('<span class="tag tag-wn">需提价 +' + fM(diff, sym) + '</span>') : diff < -0.5 ? ('<span class="tag tag-ok">低于现价 ' + fM(diff, sym) + '</span>') : '<span class="tag tag-ac">接近现价</span>';
           }
           return '<tr><td class="b tnum">' + tg + '%</td><td class="tnum sub">' + fM(exactP, sym) + '</td><td class="tnum b tt">' + fM(niceP, sym) + '</td><td class="tnum tok b">' + fM(niceNet, sym) + '</td><td>' + cmp + '</td>'
-            + '<td><button class="btn btn-sm" onclick="setPrcNum(\'price\',' + niceP.toFixed(2) + ')">套用</button></td></tr>';
+            + '<td><button class="btn btn-sm" onclick="setPrcNum(\'price\',' + niceP.toFixed(2) + ',true)">套用</button></td></tr>';
         }).join('') + '</tbody></table></div></div></div>';
 
-      // Bottom Full-Width Batch Pricing Matrix (Numeric Order!)
+      // Bottom Full-Width Batch Pricing Matrix (Numeric Order · FBA + FBM!)
       const batchRows = fil.map(function (it) { return { it: it, m: calcRowPricing(it) }; });
       window._prcBatchRows = batchRows;
-      const batchTbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📋 全量产品定价测算速查表（按数字编号排序 · 共 ' + batchRows.length + ' 款 · 多后缀已自动取最高价/_ZUHE）</h2><span class="sub">按顶部全局参数（' + (S.prc.mode === 'air' ? '空运' : '海运') + ' / 汇率' + S.prc.fxRmb + ' / TACoS ' + S.prc.tacosPct + '%）实时重算</span></div>'
-        + '<div class="tw" style="max-height:460px"><table class="ct"><thead><tr><th>编号</th><th>取值后缀 (最高价)</th><th>中文品名 / 季节</th><th>最高采购(¥)</th><th>毛重(g)</th><th>FBA费</th><th>现售价 / 现净利率</th><th>20%净利建议价</th><th>25%净利建议价</th><th>30%净利建议价</th></tr></thead><tbody>'
+      const batchTbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📋 全量产品定价测算速查表（按数字编号排序 · 共 ' + batchRows.length + ' 款 · 多后缀自动取 _ZUHE 最高价）</h2><span class="sub">汇率 ' + S.prc.fxRmb + ' · ' + (S.prc.mode === 'air' ? '空运' : '海运') + ' · FBM ¥' + S.prc.fbmPerKg + '/kg+¥' + S.prc.fbmRegRmb + ' · TACoS ' + S.prc.tacosPct + '%</span></div>'
+        + '<div class="tw" style="max-height:460px"><table class="ct"><thead><tr><th>编号</th><th>取值后缀 (最高价)</th><th>中文品名 / 季节</th><th>最高采购(¥)</th><th>毛重 / FBM运费</th><th>FBA费</th><th>现售价 / 净利率</th><th>FBA 20%</th><th>FBA 25%</th><th>FBA 30%</th><th>FBM 25%</th></tr></thead><tbody>'
         + batchRows.map(function (r) {
           const it = r.it, m = r.m;
           return '<tr style="cursor:pointer" onclick="selectPricingModel(\'' + it.code + '\')">'
             + '<td class="b tnum">' + esc(it.code) + '</td>'
-            + '<td><span class="b">' + esc(it.pickSku) + '</span>' + (it.variantCount > 1 ? (' <span class="tag tag-ac">' + it.variantCount + '后缀取最高</span>') : '') + '</td>'
-            + '<td style="max-width:240px"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(it.cnName) + '</div><div class="sub">' + esc(it.seasonName) + '</div></td>'
+            + '<td><span class="b">' + esc(it.pickSku) + '</span>' + (it.variantCount > 1 ? (' <span class="tag tag-ac">' + it.variantCount + '后缀</span>') : '') + '</td>'
+            + '<td style="max-width:220px"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(it.cnName) + '</div><div class="sub">' + esc(it.seasonName) + '</div></td>'
             + '<td class="tnum b td">¥' + it.cgPriceRmb.toFixed(2) + '<div class="sub">' + fM(m.pur, sym) + '</div></td>'
-            + '<td class="tnum">' + it.weightG + 'g<div class="sub">头程 ' + fM(m.log, sym) + '</div></td>'
+            + '<td class="tnum">' + it.weightG + 'g<div class="sub">FBM ¥' + m.fbmShipRmb.toFixed(1) + '</div></td>'
             + '<td class="tnum">' + fM(m.fba, sym) + '</td>'
             + '<td class="tnum">' + (m.curP > 0 ? ('<b>' + fM(m.curP, sym) + '</b><div class="' + (m.curMargin >= 20 ? 'tok' : m.curMargin >= 10 ? 'tw' : 'td') + '">' + m.curMargin.toFixed(1) + '%</div>') : '<span class="tag tag-in">未售新品</span>') + '</td>'
             + '<td class="tnum b">' + fM(m.p20, sym) + '</td>'
             + '<td class="tnum b tt">' + fM(m.p25, sym) + '</td>'
-            + '<td class="tnum b tok">' + fM(m.p30, sym) + '</td></tr>';
+            + '<td class="tnum b tok">' + fM(m.p30, sym) + '</td>'
+            + '<td class="tnum b" style="color:#6366F1">' + fM(m.fbm25, sym) + '</td></tr>';
         }).join('') + '</tbody></table></div></div>';
 
       return '<div class="stack">' + topBar + '<div class="md">' + leftList + rightPanel + '</div>' + batchTbl + '</div>';
@@ -1774,19 +1886,28 @@
     function closeDrawer() { document.getElementById('drawer').classList.remove('open'); }
     function rDrawer() {
       const p = findP(S.dKey); if (!p) return;
+      const body = document.getElementById('dBody');
+      const ae = document.activeElement;
+      const fk = (ae && ae.getAttribute) ? ae.getAttribute('data-fk') : null;
+      let ss = null, se = null;
+      if (fk) { try { ss = ae.selectionStart; se = ae.selectionEnd; } catch (e) {} }
       document.getElementById('dTitle').textContent = p.msku + ' · ' + p.store + ' · ' + p.seasonName;
       const fba = p.unitFba || (p.site === 'CA' ? 6.2 : 4.2), adU = p.w.d30.vol > 0 ? (p.spend / p.w.d30.vol) : 0;
       const seaN = p.price > 0 ? (p.price * 0.85 - fba - Number(S.sCost) - Number(S.sSea) - adU) : 0;
       const airN = p.price > 0 ? (p.price * 0.85 - fba - Number(S.sCost) - Number(S.sAir) - adU) : 0;
       const seaG = p.price > 0 ? (seaN / p.price * 100) : 0, airG = p.price > 0 ? (airN / p.price * 100) : 0;
       const pc = calcPacing(p);
-      document.getElementById('dBody').innerHTML = '<div class="stack">'
+      body.innerHTML = '<div class="stack">'
         + '<div class="row-w" style="align-items:flex-start;gap:14px"><div style="cursor:zoom-in;text-align:center" onclick="openLb(\'' + p.asin + '\')">' + imgT(p.asin, 110, !p.hasMainImg) + '<div class="sub tt b" style="margin-top:4px">' + (p.hasMainImg ? '放大主图' : '暂缺主图') + '</div></div>'
         + '<div style="flex:1;min-width:0"><div class="b" style="font-size:15.5px">' + esc(p.msku) + ' <span class="tag tag-ac">' + esc(p.store) + '</span></div><div class="sub" style="margin-top:4px">' + esc(p.title) + '</div><div class="sub" style="margin-top:5px">ASIN: <b>' + esc(p.asin) + '</b> · ' + esc(p.principal + ' · ' + p.seasonName + ' · ' + p.fw.tag) + '</div>'
         + '<div class="row-w" style="margin-top:9px"><button class="btn btn-sm btn-p" onclick="closeDrawer();jumpAsin(\'' + p.site + ':' + p.asin + '\')">🎯 看广告</button><button class="btn btn-sm" onclick="closeDrawer();S.tab=\'pricing\';selectPricingModel(\'' + jsq(p.model) + '\')">🧮 定价测算</button><button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'常规复盘\',\'' + jsq(p.msku + ' 专项跟进') + '\')">+记入复盘</button><a class="btn btn-sm" href="' + esc(p.amazonUrl) + '" target="_blank">Amazon ↗</a></div></div></div>'
         + '<div class="card c-pad"><div class="b" style="margin-bottom:8px">💰 7 / 14 / 30 天领星订单利润</div><div class="g3 tnum">' + [['d7', '近7天'], ['d14', '近14天'], ['d30', '近30天']].map(function (x) { const w = p.w[x[0]]; return '<div class="stat-box"><div class="l">' + x[1] + ' · ' + w.vol + '件</div><div class="v ' + (w.om >= 22 ? 'tok' : 'tw') + '">' + w.om + '% <span class="sub">(' + fM0(w.op, p.sym) + ')</span></div></div>'; }).join('') + '</div></div>'
         + '<div class="card c-pad"><div class="row-b"><div class="b">🚢 未来 50 天控速</div><span class="tag ' + (pc.gap ? 'tag-dg' : 'tag-ac') + '">' + esc(pc.plbl) + '</span></div><div class="sub" style="margin-top:5px">可售 <b>' + p.avail + '</b> · 在途 <b>' + p.inb + '</b>' + (pc.etaMD ? (' (' + pc.etaMD + ' 到 +' + pc.etaQ + ')') : '') + ' · 日销 <b>' + pc.vel + '/天</b>' + (pc.gap ? (' · <b class="td">控速≤' + pc.safeV + '/天</b>') : '') + '</div></div>'
-        + '<div class="card c-pad"><div class="b" style="margin-bottom:8px">🧮 海运 vs 空运净利测算</div><div class="g3" style="margin-bottom:8px"><label class="sub">采购(' + p.sym + ')<input class="ctl" style="width:100%;margin-top:3px" type="number" step="0.1" value="' + S.sCost + '" oninput="S.sCost=this.value;rDrawer()" /></label><label class="sub">海运(' + p.sym + ')<input class="ctl" style="width:100%;margin-top:3px" type="number" step="0.1" value="' + S.sSea + '" oninput="S.sSea=this.value;rDrawer()" /></label><label class="sub">空运(' + p.sym + ')<input class="ctl" style="width:100%;margin-top:3px" type="number" step="0.1" value="' + S.sAir + '" oninput="S.sAir=this.value;rDrawer()" /></label></div><div class="g2"><div class="stat-box"><div class="l">🚢 海运净利</div><div class="v tnum ' + (seaG >= 20 ? 'tok' : 'tw') + '">' + seaG.toFixed(1) + '% (' + fM(seaN, p.sym) + ')</div></div><div class="stat-box"><div class="l">✈️ 空运净利</div><div class="v tnum ' + (airG >= 15 ? 'tt' : 'td') + '">' + airG.toFixed(1) + '% (' + fM(airN, p.sym) + ')</div></div></div></div></div>';
+        + '<div class="card c-pad"><div class="b" style="margin-bottom:8px">🧮 海运 vs 空运净利测算</div><div class="g3" style="margin-bottom:8px"><label class="sub">采购(' + p.sym + ')<input data-fk="dr_cost" class="ctl" style="width:100%;margin-top:3px" type="text" inputmode="decimal" value="' + esc(S.sCost) + '" oninput="S.sCost=this.value;rDrawer()" /></label><label class="sub">海运(' + p.sym + ')<input data-fk="dr_sea" class="ctl" style="width:100%;margin-top:3px" type="text" inputmode="decimal" value="' + esc(S.sSea) + '" oninput="S.sSea=this.value;rDrawer()" /></label><label class="sub">空运(' + p.sym + ')<input data-fk="dr_air" class="ctl" style="width:100%;margin-top:3px" type="text" inputmode="decimal" value="' + esc(S.sAir) + '" oninput="S.sAir=this.value;rDrawer()" /></label></div><div class="g2"><div class="stat-box"><div class="l">🚢 海运净利</div><div class="v tnum ' + (seaG >= 20 ? 'tok' : 'tw') + '">' + seaG.toFixed(1) + '% (' + fM(seaN, p.sym) + ')</div></div><div class="stat-box"><div class="l">✈️ 空运净利</div><div class="v tnum ' + (airG >= 15 ? 'tt' : 'td') + '">' + airG.toFixed(1) + '% (' + fM(airN, p.sym) + ')</div></div></div></div></div>';
+      if (fk && body.querySelector) {
+        const nxt = body.querySelector('[data-fk="' + fk + '"]');
+        if (nxt) { nxt.focus(); if (ss !== null && nxt.setSelectionRange) { try { nxt.setSelectionRange(ss, se); } catch (e) {} } }
+      }
     }
 
     // ACTIONS
@@ -1886,6 +2007,8 @@
     const gs = document.getElementById('gSearch');
     if (gs) { gs.addEventListener('input', function (e) { renderGSearch(e.target.value); }); gs.addEventListener('focus', function (e) { if (e.target.value.trim()) renderGSearch(e.target.value); }); }
     document.addEventListener('click', function (e) { if (!e.target || !e.target.closest || !e.target.closest('.gsearch-wrap')) { const dd = document.getElementById('gSearchDD'); if (dd) dd.classList.remove('open'); } });
+    document.addEventListener('compositionstart', function () { window._ime = true; });
+    document.addEventListener('compositionend', function () { window._ime = false; });
     document.addEventListener('keydown', function (e) {
       if (e.key === '/' && document.activeElement && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'SELECT') { e.preventDefault(); if (gs) gs.focus(); }
       else if (e.key === 'Escape') { closeDrawer(); const lb = document.getElementById('lb'); if (lb) lb.classList.remove('open'); const dd = document.getElementById('gSearchDD'); if (dd) dd.classList.remove('open'); }
