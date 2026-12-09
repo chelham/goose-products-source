@@ -13,6 +13,9 @@ if %errorlevel% neq 0 (
   exit /b 1
 )
 
+echo Stopping old GooseOps server on port 3456 ...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr :3456 ^| findstr LISTENING') do taskkill /PID %%a /F >nul 2>nul
+
 node server/updater.mjs
 if %errorlevel% neq 0 (
   echo.
@@ -22,6 +25,8 @@ if %errorlevel% neq 0 (
 )
 
 echo.
-echo Update complete! Please close any old black GooseOps window, then press any key to launch the new version...
+echo Update complete! Restarting GooseOps 4.5 server automatically...
+timeout /t 1 /nobreak >nul
+start "" cmd /c "timeout /t 3 /nobreak >nul && start http://localhost:3456"
+node server/index.mjs
 pause
-call "/¨GooseOps.bat"

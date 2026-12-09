@@ -183,35 +183,43 @@ export class GooseDataService {
       return existing.list;
     }
     const bySku = new Map();
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     for (const prefix of ['HM', 'IG100']) {
       for (let offset = 0; offset < 1200; offset += 200) {
-        try {
-          const res = await this.client.action('products_list', {
-            is_aux: 0,
-            offset,
-            length: 200,
-            product_type: [1, 2],
-            search_field: 'sku',
-            search_value: prefix,
-          });
-          const list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
-          for (const x of list) {
-            if (!x?.sku) continue;
-            bySku.set(String(x.sku).trim().toUpperCase(), x);
+        let list = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            if (offset > 0 || attempt > 0) await wait(350);
+            const res = await this.client.action('products_list', {
+              is_aux: 0,
+              offset,
+              length: 200,
+              product_type: [1, 2],
+              search_field: 'sku',
+              search_value: prefix,
+            });
+            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            break;
+          } catch (err) {
+            console.warn(`[fetchLocalProducts] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
+            if (attempt === 1) list = [];
           }
-          if (list.length < 200) break;
-        } catch (err) {
-          console.warn(`[fetchLocalProducts] prefix=${prefix} offset=${offset} failed:`, err.message);
-          break;
         }
+        if (!list || !list.length) break;
+        for (const x of list) {
+          if (!x?.sku) continue;
+          bySku.set(String(x.sku).trim().toUpperCase(), x);
+        }
+        if (list.length < 200) break;
       }
     }
     const all = [...bySku.values()];
     if (all.length > 0) {
       this.cache.localProductsCache = { fetchedAtMs: Date.now(), list: all };
       writeCacheFile(this.cache);
+      return all;
     }
-    return all;
+    return Array.isArray(existing?.list) ? existing.list : [];
   }
 
   async fetchRawSnapshot({ sid, profileId, currency = 'USD', days = 30, forceRefresh = false }) {
@@ -1072,6 +1080,7 @@ export class GooseDataService {
       .sort((a, b) => a.sortNum - b.sortNum);
 
     return {
+      serverVersion: '4.5',
       fx: 0.73,
       baseDate,
       generatedAt: today.toISOString(),

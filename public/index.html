@@ -1561,7 +1561,15 @@
 
     function rPricing(d) {
       const cat = (DATA && DATA.pricingCatalog) || [];
-      if (!cat.length) return '<div class="card c-pad empty"><b>暂无领星本地产品成本目录</b>请先点击右上角「🔄 实时刷新领星」同步本地产品表</div>';
+      if (!cat.length) {
+        const isOldServer = !DATA || !DATA.serverVersion;
+        return '<div class="card c-pad empty" style="max-width:660px;margin:20px auto;text-align:left">'
+          + '<div class="b" style="font-size:15.5px;margin-bottom:8px">' + (isOldServer ? '⚠️ 检测到本机后台还是旧版本进程（端口 3456 尚未重启）' : '暂无领星本地产品成本目录') + '</div>'
+          + (isOldServer
+            ? '<div class="sub" style="line-height:1.8">网页已更新到 GooseOps 4.5，但后台 Node 服务还在跑旧版本，所以没返回「本地产品成本表」。<br/><b>解决方法（5秒搞定）：</b><br/>1. 关掉之前打开的黑色命令行窗口；<br/>2. 重新双击文件夹里的 <b>启动GooseOps.bat</b>（新版会自动清理旧进程并启动 4.5 后台）；<br/>3. 刷新本网页即可看到全部 151 款按编号排序的领星成本与 _ZUHE 最高价！</div>'
+            : '<div class="sub">请点击右上角「🔄 实时刷新领星」拉取最新本地产品管理表。</div>')
+          + '</div>';
+      }
       const sym = d.sym || '$';
       const curLabel = S.site === 'CA' ? 'CAD' : 'USD';
       if (S.prc.siteSynced !== S.site || !S.prc.code || !cat.some(function (x) { return x.code === S.prc.code; })) {
