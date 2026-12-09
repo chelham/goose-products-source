@@ -4,5 +4,6 @@ node_modules/
 data/cache.json
 data/user-config.json
 data/ops-store.json
+data/ops-v4.json
 .DS_Store
 *.log
