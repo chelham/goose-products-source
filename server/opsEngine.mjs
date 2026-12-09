@@ -828,14 +828,14 @@ export function buildRootNegatorAndExpansion({ terms = [], products = [], config
     }
 
     // Keep truly irrelevant roots:
-    // (1) Incompatible season root with ANY spend > 0 & (0 orders or high ACoS)
-    // (2) Goose high-risk irrelevant root with 0 orders
-    // (3) Non-core 0-order waste root with spends >= 2.5 (or >=2 terms)
+    // (1) Incompatible season root: ANY appearance (even $0 / 1 click) with 0 orders or high ACoS!
+    // (2) Product attribute / category / size mismatch root: ANY appearance with 0 orders (even $0 spend)!
+    // (3) Non-core 0-order waste root with spends >= 1.5 or >= 2 clicks
     const irrelevantRoots = [...rootMap.values()]
       .filter((r) => {
-        if (r.priority === 3) return r.spends > 0 && (r.orders === 0 || (r.sales > 0 && (r.spends / r.sales) * 100 > 30));
-        if (r.priority === 2) return r.orders === 0 && r.spends >= 0.5;
-        return r.orders === 0 && !r.root.includes(' ') && (r.spends >= 2.5 || (r.termCount >= 2 && r.spends >= 1.5));
+        if (r.priority === 3) return r.orders === 0 || (r.sales > 0 && (r.spends / r.sales) * 100 > 30);
+        if (r.priority === 2) return r.orders === 0;
+        return r.orders === 0 && !r.root.includes(' ') && (r.spends >= 1.5 || r.clicks >= 2);
       })
       .map((r) => ({
         ...r,
@@ -843,8 +843,8 @@ export function buildRootNegatorAndExpansion({ terms = [], products = [], config
         sales: round(r.sales, 2),
         hitModels: [...r.hitModels].slice(0, 4),
       }))
-      .sort((a, b) => b.priority - a.priority || b.spends - a.spends)
-      .slice(0, 40);
+      .sort((a, b) => b.priority - a.priority || b.spends - a.spends || b.termCount - a.termCount)
+      .slice(0, 45);
 
     // Also attach proactive preset incompatible seasonal roots so user can 1-click copy even for quiet seasons!
     const presetConflictRoots = [];
@@ -893,7 +893,7 @@ export function buildRootNegatorAndExpansion({ terms = [], products = [], config
     if (!expMap.has(key)) {
       expMap.set(key, {
         query: t.query,
-        kind, // 'head' (高转化大词) | 'long_tail' (高转化长尾词)
+        kind,
         wordCount: words.length,
         site,
         currency,
@@ -943,6 +943,237 @@ export function buildRootNegatorAndExpansion({ terms = [], products = [], config
     rootNegateByType,
     expansionPool: { headTerms, longTailTerms },
   };
+}
+
+// Per-SKU Linked Root Negator (Zero-Spend Threshold for Obvious Attribute/Season/Size/Theme Mismatch) + Per-SKU High-CVR Expansion!
+const ATTR_MISMATCH_RULES = [
+  ['宠物/动物不符', ['dog', 'dogs', 'puppy', 'cat', 'cats', 'kitten', 'pet', 'pets', 'duck', 'ducks', 'chicken', 'flamingo', 'squirrel', 'gnome', 'gnomes', 'skeleton', 'gargoyle', 'bear', 'doll', 'barbie']],
+  ['人群/人穿不符', ['baby', 'toddler', 'kid', 'kids', 'child', 'children', 'men', 'mens', 'women', 'womens', 'adult', 'human', 'girl', 'girls', 'boy', 'boys', 'infant', 'newborn']],
+  ['尺码/场景不符', ['mini', 'desk', 'desktop', 'tabletop', 'small', 'tiny', '7inch', '7in', '17inch', '17in', '15inch', '14inch', '7 inch', '17 inch', 'desk goose', 'mini goose']],
+  ['品类/本体不符', ['statue', 'concrete', 'cement', 'plastic', 'resin', 'ceramic', 'metal', 'mold', 'inflatable', 'plush', 'stuffed', 'pillow', 'blanket', 'towel', 'rug', 'mat', 'flag', 'mug', 'cup', 'lamp', 'sign', 'sticker', 'decal', 'car', 'cymbal', 'ornament', 'figurine', 'planter', 'mailbox', 'doorstop', 'keychain', 'socks', 'shoes', 'slippers', 'real']],
+];
+
+const THEME_MISMATCH_GROUPS = [
+  ['节日/季节不符', [
+    'christmas', 'xmas', 'santa', 'snowman', 'grinch', 'reindeer', 'elf', 'gingerbread', 'nutcracker', 'mistletoe',
+    'winter', 'snowflake', 'valentine', 'valentines', 'cupid', 'galentine',
+    'patrick', 'patricks', 'shamrock', 'clover', 'leprechaun', 'irish',
+    'easter', 'bunny', 'rabbit', 'spring', 'summer', 'beach', 'bikini', 'hawaiian', 'luau', 'tropical', 'surfing', 'nautical', 'sailor',
+    'patriotic', 'july', 'fourth', 'independence', 'memorial', 'veteran',
+    'halloween', 'witch', 'ghost', 'pumpkin', 'vampire', 'spooky', 'frankenstein',
+    'thanksgiving', 'turkey', 'pilgrim', 'harvest', 'fall', 'autumn', 'scarecrow',
+    'new year', 'new years', 'nye', 'mardi gras', 'carnival',
+  ]],
+  ['主题/款式不符', [
+    'birthday', 'graduation', 'wedding', 'bride', 'groom',
+    'raincoat', 'umbrella', 'fur', 'wig', 'wigs', 'bow', 'bows', 'ribbon',
+    'cheerleader', 'football', 'baseball', 'soccer', 'basketball', 'golf',
+    'nurse', 'doctor', 'chef', 'cowboy', 'western', 'pirate', 'fishing', 'camping',
+    'pajama', 'pajamas', 'bathrobe', 'robe', 'tutu', 'apron', 'tuxedo', 'overalls',
+  ]],
+];
+
+function addWithStems(set, raw) {
+  const s = String(raw || '').toLowerCase().trim();
+  if (!s) return;
+  set.add(s);
+  if (s.endsWith('s') && s.length > 3) set.add(s.slice(0, -1));
+  else if (s.length >= 3 && !s.endsWith('s')) set.add(`${s}s`);
+  if (s.endsWith('es') && s.length > 4) set.add(s.slice(0, -2));
+}
+
+export function buildSkuLinkedAds({ terms = [], products = [], config, site = 'US', currency = 'USD' }) {
+  const seasons = config.seasons || [];
+  const seasonById = new Map(seasons.map((s) => [s.id, s]));
+  const prodByAsin = new Map(products.map((p) => [p.asin, p]));
+
+  // Build global attribute mismatch map + config negativeRoots
+  const attrMap = new Map();
+  for (const [cat, words] of ATTR_MISMATCH_RULES) {
+    for (const w of words) attrMap.set(w.toLowerCase(), { cat, pri: 2 });
+  }
+  for (const [cat, words] of THEME_MISMATCH_GROUPS) {
+    for (const w of words) {
+      if (!attrMap.has(w.toLowerCase())) attrMap.set(w.toLowerCase(), { cat, pri: 2 });
+    }
+  }
+  for (const r of config.negativeRoots || []) {
+    if (r?.root && !attrMap.has(r.root.toLowerCase())) attrMap.set(r.root.toLowerCase(), { cat: r.category || '品类无关', pri: 2 });
+  }
+
+  // Group search terms by attributed ASIN
+  const termsByAsin = new Map();
+  for (const t of terms) {
+    if (t.isAsinQuery || !t.query) continue;
+    const asins = new Set([...(t.attributedAsins || []), ...(t.linkedProduct?.asin ? [t.linkedProduct.asin] : [])]);
+    for (const asin of asins) {
+      if (!prodByAsin.has(asin)) continue;
+      if (!termsByAsin.has(asin)) termsByAsin.set(asin, []);
+      termsByAsin.get(asin).push(t);
+    }
+  }
+
+  const byAsinMap = new Map();
+
+  for (const p of products) {
+    const pTerms = termsByAsin.get(p.asin) || [];
+    const s = seasonById.get(p.seasonId) || null;
+
+    // Own protected words = core goose words + this season's keywords + THIS SKU's own title tokens (with plural stems)!
+    const ownSet = new Set(CORE_GOOSE_WORDS);
+    if (s) {
+      for (const kw of [...(s.titleKeywords || []), ...(s.crossSeasonRoots || [])]) {
+        addWithStems(ownSet, kw);
+        String(kw).toLowerCase().split(/\s+/).forEach((w) => addWithStems(ownSet, w));
+      }
+    }
+    const titleStr = String(p.title || '').toLowerCase();
+    titleStr
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+      .forEach((w) => addWithStems(ownSet, w));
+    // Compound word protections (e.g. "rain" in title protects "raincoat", "valentine" protects "valentines")
+    if (/rain/.test(titleStr)) { ownSet.add('rain'); ownSet.add('raincoat'); ownSet.add('umbrella'); }
+    if (/valentine|heart|love|cupid/.test(titleStr)) { ownSet.add('valentine'); ownSet.add('valentines'); ownSet.add('heart'); ownSet.add('hearts'); }
+    if (/christmas|xmas|santa|snowman|tree|grinch/.test(titleStr)) { ownSet.add('christmas'); ownSet.add('xmas'); ownSet.add('winter'); ownSet.add('holiday'); }
+    if (/easter|bunny|egg/.test(titleStr)) { ownSet.add('easter'); ownSet.add('spring'); ownSet.add('bunny'); ownSet.add('rabbit'); }
+    if (/patrick|shamrock|clover|leprechaun|irish/.test(titleStr)) { ownSet.add('patrick'); ownSet.add('patricks'); ownSet.add('shamrock'); ownSet.add('irish'); ownSet.add('spring'); }
+    if (/new\s*year/.test(titleStr)) { ownSet.add('new year'); ownSet.add('new years'); ownSet.add('nye'); }
+    if (/mardi\s*gras/.test(titleStr)) { ownSet.add('mardi gras'); ownSet.add('carnival'); }
+    if (/winter|snow|fur|coat|scarf|sweater/.test(titleStr)) { ownSet.add('winter'); ownSet.add('coat'); ownSet.add('fur'); ownSet.add('snow'); }
+    if (/spring|floral|flower|garden/.test(titleStr)) { ownSet.add('spring'); }
+    if (/summer|beach|sun|swim|bikini|tropical|hawaiian/.test(titleStr)) { ownSet.add('summer'); }
+    if (/fall|autumn|pumpkin|maple|harvest|thanksgiving|turkey/.test(titleStr)) { ownSet.add('fall'); ownSet.add('autumn'); }
+    if (/bow|ribbon/.test(titleStr)) { ownSet.add('bow'); ownSet.add('bows'); ownSet.add('ribbon'); }
+    if (/wig|hair/.test(titleStr)) { ownSet.add('wig'); ownSet.add('wigs'); }
+
+    // Incompatible season roots for this SKU (also applies to evergreen SKUs if a seasonal holiday root isn't in the SKU's own title!)
+    const conflictMap = new Map();
+    const presetConflictRoots = [];
+    for (const other of seasons) {
+      if (other.isEvergreen) continue;
+      const isConflict = s && !s.isEvergreen ? isSeasonConflict(s, other) : true;
+      if (!isConflict) continue;
+      for (const root of other.crossSeasonRoots || []) {
+        const rl = root.toLowerCase();
+        if (ownSet.has(rl)) continue;
+        conflictMap.set(rl, other.name);
+        if (s && !s.isEvergreen) {
+          presetConflictRoots.push({ root, fromSeason: other.name, burnedSpend: 0 });
+        }
+      }
+    }
+
+    const rootMap = new Map();
+    const expMap = new Map();
+
+    for (const t of pTerms) {
+      const qLower = String(t.query || '').toLowerCase();
+      const tokens = qLower
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2 && !STOP_WORDS.has(w) && !/^\d+$/.test(w));
+      const grams = new Set(tokens);
+      for (let i = 0; i < tokens.length - 1; i++) grams.add(`${tokens[i]} ${tokens[i + 1]}`);
+
+      for (const gram of grams) {
+        if (ownSet.has(gram)) continue;
+        if (gram.includes(' ') && gram.split(' ').every((w) => ownSet.has(w))) continue;
+        const cSea = conflictMap.get(gram) || null;
+        const attrInfo = attrMap.get(gram) || null;
+        // Don't flag statue/concrete/plastic if user explicitly typed outfit/clothes/costume
+        if (attrInfo && ['statue', 'concrete', 'cement', 'plastic'].includes(gram) && /(outfit|clothes|costume|dress)/i.test(qLower)) continue;
+        // Don't flag 'mailbox'/'car'/'cymbal' on non-goose mailbox/car SKUs (their ownSet already protects title words)
+
+        if (!rootMap.has(gram)) {
+          rootMap.set(gram, {
+            root: gram,
+            reasonType: cSea ? `跨季不符(${cSea})` : attrInfo ? `属性不符(${attrInfo.cat})` : '0单废词根',
+            priority: cSea ? 3 : attrInfo ? 2 : 1,
+            spends: 0,
+            clicks: 0,
+            orders: 0,
+            sales: 0,
+            termCount: 0,
+            sampleQueries: [],
+          });
+        }
+        const e = rootMap.get(gram);
+        e.spends += t.spends;
+        e.clicks += t.clicks;
+        e.orders += t.orders;
+        e.sales += t.sales;
+        e.termCount += 1;
+        if (e.sampleQueries.length < 3 && !e.sampleQueries.includes(t.query)) e.sampleQueries.push(t.query);
+      }
+
+      // Per-SKU High-CVR Expansion terms (orders >= 1 & cvr >= 9% & profitable, or orders >= 2)
+      if (t.bucket !== 'cross_season' && !t.isStrictConflict && t.orders >= 1 && t.cvr >= 9 && t.acos <= (t.breakEvenAcos || 35) * 1.1) {
+        const qk = qLower.trim();
+        const wc = qk.split(/\s+/).filter(Boolean).length;
+        if (!expMap.has(qk)) {
+          expMap.set(qk, {
+            query: t.query,
+            kind: wc <= 3 ? 'head' : 'long_tail',
+            wordCount: wc,
+            alreadyExact: Boolean(t.alreadyExact),
+            spends: 0,
+            clicks: 0,
+            orders: 0,
+            sales: 0,
+            suggestedBid: t.suggestedBid,
+            fromSelf: true,
+          });
+        }
+        const ex = expMap.get(qk);
+        ex.spends += t.spends;
+        ex.clicks += t.clicks;
+        ex.orders += t.orders;
+        ex.sales += t.sales;
+        ex.alreadyExact = ex.alreadyExact || Boolean(t.alreadyExact);
+      }
+    }
+
+    // Include ALL priority 3 (cross-season/holiday) & priority 2 (attribute/size/category/theme mismatch) EVEN AT $0 SPEND!
+    // Only skip if the root is genuinely a proven profitable winner (orders >= 2 && acos <= 20%)
+    const negRoots = [...rootMap.values()]
+      .filter((r) => {
+        const acos = r.sales > 0 ? (r.spends / r.sales) * 100 : 999;
+        if (r.priority === 3) return !(r.orders >= 2 && acos <= 20);
+        if (r.priority === 2) return !(r.orders >= 2 && acos <= 20);
+        return r.orders === 0 && !r.root.includes(' ') && (r.spends >= 1.5 || r.clicks >= 2);
+      })
+      .map((r) => ({ ...r, spends: round(r.spends, 2), sales: round(r.sales, 2) }))
+      .sort((a, b) => b.priority - a.priority || b.spends - a.spends || b.termCount - a.termCount)
+      .slice(0, 30);
+
+    // Annotate burned spend onto presetConflictRoots
+    for (const pr of presetConflictRoots) {
+      const hit = negRoots.find((r) => r.root === pr.root.toLowerCase());
+      if (hit) pr.burnedSpend = hit.spends;
+    }
+    presetConflictRoots.sort((a, b) => b.burnedSpend - a.burnedSpend);
+
+    const expList = [...expMap.values()].map((e) => ({
+      ...e,
+      spends: round(e.spends, 2),
+      sales: round(e.sales, 2),
+      cvr: e.clicks > 0 ? round((e.orders / e.clicks) * 100, 1) : 0,
+      acos: e.sales > 0 ? round((e.spends / e.sales) * 100, 1) : 0,
+      cpc: e.clicks > 0 ? round(e.spends / e.clicks, 2) : 0,
+      suggestedBid: round(e.suggestedBid, 2),
+    }));
+
+    byAsinMap.set(p.asin, {
+      negRoots,
+      presetConflictRoots: presetConflictRoots.slice(0, 24),
+      expHead: expList.filter((e) => e.kind === 'head').sort((a, b) => (a.alreadyExact ? 1 : 0) - (b.alreadyExact ? 1 : 0) || b.orders - a.orders).slice(0, 20),
+      expLt: expList.filter((e) => e.kind === 'long_tail').sort((a, b) => (a.alreadyExact ? 1 : 0) - (b.alreadyExact ? 1 : 0) || b.orders - a.orders).slice(0, 25),
+    });
+  }
+
+  return byAsinMap;
 }
 
 function detectSeasonIdLoose(text = '') {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GooseOps 4.2 · 美加鹅服提效工作台 (窗口期/四季控速 + 7/14/30天利润异常)</title>
+  <title>GooseOps 4.5 · 美加鹅服提效工作台 (SKU联动否词拓词 + 多SKU复盘 + 新品定价测算)</title>
   <meta name="description" content="美加双站门廊鹅服运营工作台：今日聚焦、每日复盘前置、广告SVG可视化与先选品定位异常活动、50天每日库存数字矩阵、Giga+InGozen双店铺新品图片进度与7/14/30天订单利润定级。" />
   <style>
     :root {
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="logo">G</div>
         <div>
-          <div class="brand-t">GooseOps 4.0</div>
+          <div class="brand-t">GooseOps 4.5</div>
           <div class="brand-s">Giga + InGozen 双店</div>
         </div>
       </div>
@@ -442,12 +442,14 @@
     const S = {
       site: 'US', owner: 'all', tab: 'today',
       ops: sGet('goose_v4_ops', { tasks: [], lp: {}, shipTd: {}, done: {} }),
-      // Daily (Fronted + Visual Picker!)
-      dSub: 'todo', dCat: '广告调优', dPickKey: '', dPickSea: 'all', dPickQ: '', dPickOpen: false,
+      // Daily (Fronted + Visual Multi-SKU Picker!)
+      dSub: 'todo', dCat: '广告调优', dPickKeys: [], dPickSea: 'all', dPickQ: '', dPickOpen: false,
       revKey: '', revSea: 'all', revQ: '', revOnlyLogged: false,
-      // Ads (Product-first + SVG Viz!)
+      // Ads (Product-first + SVG Viz + SKU-Linked NegRoots & Expansion!)
       adView: 'product', // product | roots | expand | campaigns
       adSea: 'all', adOnlyAbn: true, adSort: 'abn', adQ: '', selAsin: '', aTTab: 'neg',
+      skuAdTab: 'campaigns', // campaigns | neg_roots | expand | terms
+      skuRootPicked: {}, skuExpBorrow: true, skuExpOnlyNew: false,
       adWin: 'd7', adFil: 'inefficient',
       selRootSea: '', rootPicked: {},
       expKind: 'head', expOnlyNew: true, expSea: 'all',
@@ -460,6 +462,8 @@
       // Profit & Profit Anomaly (7/14/30d)
       prScope: 'future', prWin: 'd7', prGrd: 'all', prSort: 'profit', prQ: '',
       anWin: 'd7', anScope: 'focus', anType: 'all', anQ: '', tProfWin: 'd7',
+      // New Product Pricing Calculator (Same-Letter Max Lingxing Cost!)
+      prc: { code: '', siteSynced: '', skuKey: '', pickOpen: false, pickQ: '', price: 24.99, purMode: 'site', purVal: 0, purRmb: 0, fxRmb: 7.2, logVal: 0, fbaVal: 0, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
       // Drawer
       dKey: null, sCost: 0, sSea: 0, sAir: 0
     };
@@ -608,10 +612,38 @@
             rt.presetConflictRoots.forEach(function (p) { if (!e.pm[p.root]) e.pm[p.root] = Object.assign({}, p, { burnedSpend: 0 }); e.pm[p.root].burnedSpend += p.burnedSpend * m; });
           });
         });
+        const cMap = {};
+        [us.costByLetter || [], ca.costByLetter || []].forEach(function (arr, idx) {
+          const m = idx === 1 ? fx : 1;
+          arr.forEach(function (g) {
+            if (!cMap[g.code]) cMap[g.code] = { code: g.code, count: 0, maxPur: 0, maxPurMsku: '', maxLog: 0, maxLogMsku: '', maxFba: 0, maxFbaMsku: '', maxTotalCost: 0, maxTotalMsku: '', minPrice: 9999, maxPrice: 0, priceSum: 0, priceCnt: 0, items: [] };
+            const e = cMap[g.code];
+            e.count += g.count;
+            const pur = Math.round(g.maxPur * m * 100) / 100;
+            const log = Math.round(g.maxLog * m * 100) / 100;
+            const fba = Math.round(g.maxFba * m * 100) / 100;
+            const tot = Math.round(g.maxTotalCost * m * 100) / 100;
+            if (pur > e.maxPur) { e.maxPur = pur; e.maxPurMsku = g.maxPurMsku + (idx === 1 ? ' (CA折USD)' : ''); }
+            if (log > e.maxLog) { e.maxLog = log; e.maxLogMsku = g.maxLogMsku + (idx === 1 ? ' (CA折USD)' : ''); }
+            if (fba > e.maxFba) { e.maxFba = fba; e.maxFbaMsku = g.maxFbaMsku + (idx === 1 ? ' (CA折USD)' : ''); }
+            if (tot > e.maxTotalCost) { e.maxTotalCost = tot; e.maxTotalMsku = g.maxTotalMsku; }
+            if (g.minPrice > 0) e.minPrice = Math.min(e.minPrice, Math.round(g.minPrice * m * 100) / 100);
+            if (g.maxPrice > 0) e.maxPrice = Math.max(e.maxPrice, Math.round(g.maxPrice * m * 100) / 100);
+            if (g.avgPrice > 0) { e.priceSum += g.avgPrice * m * g.count; e.priceCnt += g.count; }
+            (g.items || []).forEach(function (it) {
+              e.items.push({ msku: it.msku + (idx === 1 ? ' [CA]' : ''), asin: it.asin, seasonName: it.seasonName, pur: Math.round(it.pur * m * 100) / 100, log: Math.round(it.log * m * 100) / 100, fba: Math.round(it.fba * m * 100) / 100, price: Math.round(it.price * m * 100) / 100, om30: it.om30 });
+            });
+          });
+        });
+        const mergedCostByLetter = Object.keys(cMap).map(function (k) {
+          const e = cMap[k];
+          return { code: e.code, count: e.count, maxPur: e.maxPur, maxPurMsku: e.maxPurMsku, maxLog: e.maxLog, maxLogMsku: e.maxLogMsku, maxFba: e.maxFba, maxFbaMsku: e.maxFbaMsku, maxTotalCost: e.maxTotalCost, maxTotalMsku: e.maxTotalMsku, minPrice: e.minPrice < 9999 ? e.minPrice : 0, maxPrice: e.maxPrice, avgPrice: e.priceCnt > 0 ? Math.round(e.priceSum / e.priceCnt * 100) / 100 : 0, items: e.items.sort(function (a, b) { return (b.pur + b.log) - (a.pur + a.log); }).slice(0, 25) };
+        }).sort(function (a, b) { return b.count - a.count || b.maxPur - a.maxPur; });
         base = {
           shop: { alias: '美加合并 (Giga+InGozen)', country: 'ALL', currency: 'USD' }, sym: '$', dr: us.dr, seasons: us.seasons,
           products: us.products.concat(ca.products),
           shipments: us.shipments.concat(ca.shipments).sort(function (a, b) { return a.dEta - b.dEta; }),
+          costByLetter: mergedCostByLetter,
           ads: {
             campaigns: us.ads.campaigns.concat(ca.ads.campaigns).sort(function (a, b) { return b.w.d30.spends - a.w.d30.spends; }),
             byAsin: us.ads.byAsin.concat(ca.ads.byAsin).sort(function (a, b) { return b.spend - a.spend; }),
@@ -627,6 +659,7 @@
         shop: base.shop, sym: base.sym, dr: base.dr, seasons: base.seasons,
         products: base.products.filter(function (p) { return okO(p.principal); }),
         shipments: base.shipments,
+        costByLetter: base.costByLetter || [],
         ads: {
           campaigns: base.ads.campaigns.filter(function (c) { return okO(c.owner); }),
           byAsin: base.ads.byAsin.filter(function (a) { return okO(a.owner); }),
@@ -670,8 +703,8 @@
       const futureNew = pRows.filter(function (x) { return x.p.store === 'Giga' && x.p.fw.f27; });
       const sGrade = futureNew.filter(function (x) { return x.p.grade.code === 'S'; });
       const openTasks = S.ops.tasks.filter(function (t) {
-        if (S.site !== 'ALL' && t.site !== S.site) return false;
-        if (S.owner !== 'all' && t.owner && t.owner !== S.owner) return false;
+        if (S.site !== 'ALL' && t.site !== S.site && !(t.items && t.items.some(function (it) { return it.site === S.site; }))) return false;
+        if (S.owner !== 'all' && t.owner && t.owner !== S.owner && !(t.items && t.items.some(function (it) { return it.owner === S.owner; }))) return false;
         return t.status !== 'done';
       });
       const wasteRoots = d.ads.roots.filter(function (r) { return r.irrelevantRoots.length > 0; });
@@ -694,7 +727,8 @@
         { id: 'pacing', ic: '🚢', t: '断货控速', c: sig.paceUrg.length, u: sig.paceUrg.length > 0 },
         { id: 'listing', ic: '🎨', t: '新品图片', c: sig.imgSprint.length, u: sig.imgSprint.length > 0 },
         { id: 'anomaly', ic: '⚠️', t: '利润异常', c: pAn7, u: pAn7 > 0 },
-        { id: 'profit', ic: '💰', t: '新品定级', c: sig.sGrade.length, u: false }
+        { id: 'profit', ic: '💰', t: '新品定级', c: sig.sGrade.length, u: false },
+        { id: 'pricing', ic: '🧮', t: '新品定价测算', c: (d.costByLetter || []).length, u: false }
       ];
       document.getElementById('sideNav').innerHTML = items.map(function (it) {
         if (it.grp) return '<div class="nav-grp">' + it.grp + '</div>';
@@ -706,12 +740,13 @@
 
     const PAGE_META = {
       today: ['今日聚焦', '聚焦未来窗口期 + 四季常青产品：控速预警、7/14/30天利润异常、双店抢图新品、广告异常产品'],
-      daily: ['每日事项与 SKU 复盘', '零下拉框：点分类药丸 + 搜编号点主图卡片即绑定，右侧直接看操作前后基线对比'],
-      ads: ['广告提效中心', '顶部 3 图直观诊断大盘，先定位产品再看异常活动与广告组'],
+      daily: ['每日事项与多 SKU 联动复盘', '一个举动可多选多个 SKU 同步拍下基线，零下拉框，右侧按单品追踪操作前后变化'],
+      ads: ['广告提效中心（选品联动否词根 & 拓词）', '选定 SKU 即联动异常活动、全属性不符否定词根（不限花费）与高转化拓词'],
       pacing: ['断货控速（50天逐日递减）', '按季节分类 · 编号从小到大排序 · 实时FBA可售 + 仅未接收真在途'],
       listing: ['新品图片 & Listing 进度', '定位 Giga + InGozen 双店铺：无主图 SKU 全部视为未来新品，剔除万圣/秋季老品'],
       anomaly: ['利润异常监控（7 / 14 / 30 天订单利润）', '默认聚焦未来窗口期 + 四季常青产品，自动标记订单亏损、低毛利(<15%)与7天毛利骤降'],
-      profit: ['新品定级与备货（7/14/30天订单利润）', '未来窗口期所有产品（含历年老款）统一按领星订单利润定级']
+      profit: ['新品定级与备货（7/14/30天订单利润）', '未来窗口期所有产品（含历年老款）统一按领星订单利润定级'],
+      pricing: ['新品定价与利润测算（同字母系列成本取最高）', '按产品字母后缀/系列（如 _ZUHE / _R / _GR）自动取领星最高采购/头程/FBA成本测算保底毛利']
     };
 
     function render() {
@@ -732,6 +767,7 @@
         else if (S.tab === 'pacing') root.innerHTML = rPacing(d, sig);
         else if (S.tab === 'listing') root.innerHTML = rListing(d, sig);
         else if (S.tab === 'anomaly') root.innerHTML = rAnomaly(d, sig);
+        else if (S.tab === 'pricing') root.innerHTML = rPricing(d, sig);
         else root.innerHTML = rProfit(d, sig);
       } catch (e) {
         document.getElementById('app').innerHTML = '<div class="card c-pad td">渲染异常：' + esc(e && e.message ? e.message : e) + '</div>';
@@ -805,12 +841,44 @@
       return '<div class="stack">' + brief + '<div class="g2">' + sPace + sProf + '</div><div class="g2">' + sAds + sImg + '</div></div>';
     }
 
-    // ==================== 1. DAILY OPS & REVIEW (FRONTED, ZERO 200-ITEM DROPDOWNS!) ====================
+    // ==================== 1. DAILY OPS & MULTI-SKU LINKED REVIEW (ZERO 200-ITEM DROPDOWNS!) ====================
+    function taskMatchesSku(t, p) {
+      if (t.items && t.items.length) {
+        return t.items.some(function (it) { return it.asin === p.asin && it.site === p.site; });
+      }
+      return t.asin === p.asin && t.site === p.site;
+    }
+    function taskItemForSku(t, p) {
+      if (t.items && t.items.length) {
+        return t.items.find(function (it) { return it.asin === p.asin && it.site === p.site; }) || null;
+      }
+      return (t.asin === p.asin && t.site === p.site) ? { base: t.base } : null;
+    }
+    function togDailyPick(k) {
+      const idx = S.dPickKeys.indexOf(k);
+      if (idx >= 0) S.dPickKeys.splice(idx, 1);
+      else S.dPickKeys.push(k);
+      S.revKey = k;
+      render();
+    }
+    function pickAllDailyFiltered() {
+      const d = getData(); if (!d) return;
+      const pq = S.dPickQ.trim().toLowerCase();
+      d.products.forEach(function (p) {
+        if (S.dPickSea !== 'all' && p.seasonId !== S.dPickSea) return;
+        if (pq && (p.msku + ' ' + p.model + ' ' + p.asin + ' ' + p.seasonName).toLowerCase().indexOf(pq) === -1) return;
+        const k = p.store + ':' + p.site + ':' + p.asin;
+        if (S.dPickKeys.indexOf(k) === -1) S.dPickKeys.push(k);
+      });
+      render();
+      toast('已选中当前筛选共 ' + S.dPickKeys.length + ' 款 SKU');
+    }
+
     function rDaily(d) {
       const prods = d.products.slice().sort(function (a, b) { return a.mNum - b.mNum; });
-      const pickedP = S.dPickKey ? findP(S.dPickKey) : null;
+      const pickedList = S.dPickKeys.map(function (k) { return { k: k, p: findP(k) }; }).filter(function (x) { return Boolean(x.p); });
 
-      // Visual SKU picker grid (filtered by season pill + quick model# input)
+      // Visual multi-SKU picker grid (filtered by season pill + quick model# input)
       const pq = S.dPickQ.trim().toLowerCase();
       const pickList = prods.filter(function (p) {
         return (S.dPickSea === 'all' || p.seasonId === S.dPickSea) && (!pq || (p.msku + ' ' + p.model + ' ' + p.asin + ' ' + p.seasonName).toLowerCase().indexOf(pq) !== -1);
@@ -827,23 +895,35 @@
       const composer = '<div class="card c-pad stack">'
         + '<div class="row-b"><div class="row-w"><span class="b">1. 点选分类：</span>'
         + TASK_CATS.map(function (c) { return '<button class="pill ' + (S.dCat === c ? 'on-ac' : '') + '" onclick="S.dCat=\'' + c + '\';render()">' + c + '</button>'; }).join('')
-        + '</div><button class="btn btn-sm ' + (S.dPickOpen ? 'btn-p' : '') + '" onclick="S.dPickOpen=!S.dPickOpen;render()">' + (pickedP ? ('✅ 已选: ' + esc(pickedP.msku) + ' (换款)') : '📦 点选绑定产品 (按季节/编号)') + '</button></div>'
+        + '</div><div class="row-w">'
+        + (pickedList.length ? '<button class="btn btn-sm btn-ghost" onclick="S.dPickKeys=[];render()">清空已选</button>' : '')
+        + '<button class="btn btn-sm ' + (S.dPickOpen || pickedList.length ? 'btn-p' : '') + '" onclick="S.dPickOpen=!S.dPickOpen;render()">'
+        + (pickedList.length ? ('✅ 已多选 ' + pickedList.length + ' 款 SKU (' + (S.dPickOpen ? '收起' : '继续增删') + ')') : '📦 多选绑定 SKU (一个举动可对应多款)')
+        + '</button></div></div>'
         + (S.dPickOpen ? ('<div style="background:var(--subtle);border:1px solid var(--line);border-radius:10px;padding:12px" class="stack">'
-          + '<div class="row-b">' + sBar + '<input class="ctl" style="width:180px" value="' + esc(S.dPickQ) + '" oninput="S.dPickQ=this.value;render()" placeholder="输编号秒滤，如 069 / 134..." /></div>'
-          + '<div class="picker-grid">' + pickList.slice(0, 60).map(function (p) {
+          + '<div class="row-b">' + sBar + '<div class="row-w"><input class="ctl" style="width:170px" value="' + esc(S.dPickQ) + '" oninput="S.dPickQ=this.value;render()" placeholder="输编号秒滤，如 069 / 134..." />'
+          + '<button class="btn btn-sm" onclick="pickAllDailyFiltered()">全选当前筛选(' + pickList.length + ')</button>'
+          + '<button class="btn btn-sm btn-p" onclick="S.dPickOpen=false;render()">选好了 ✓</button></div></div>'
+          + '<div class="picker-grid">' + pickList.slice(0, 80).map(function (p) {
             const k = p.store + ':' + p.site + ':' + p.asin;
-            return '<button class="pk-card ' + (S.dPickKey === k ? 'on' : '') + '" onclick="S.dPickKey=\'' + k + '\';S.dPickOpen=false;S.revKey=\'' + k + '\';render()">' + imgT(p.asin, 34, !p.hasMainImg)
+            const isSel = S.dPickKeys.indexOf(k) !== -1;
+            return '<button class="pk-card ' + (isSel ? 'on' : '') + '" onclick="togDailyPick(\'' + k + '\')">'
+              + '<span style="font-weight:800;font-size:13px;color:' + (isSel ? 'var(--ac)' : 'var(--ink-3)') + '">' + (isSel ? '☑' : '☐') + '</span>'
+              + imgT(p.asin, 34, !p.hasMainImg)
               + '<div style="min-width:0;flex:1"><div class="b" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(p.msku) + '</div><div class="sub" style="font-size:11px">' + esc(p.seasonName + (p.store === 'InGozen' ? ' · IG' : '')) + '</div></div></button>';
           }).join('') + '</div></div>') : '')
+        + (pickedList.length ? ('<div class="row-w" style="gap:6px"><span class="sub b">本次操作联动 ' + pickedList.length + ' 款：</span>'
+          + pickedList.map(function (x) {
+            return '<span class="tag tag-ac">' + esc(x.p.msku) + ' <a href="javascript:void(0)" style="color:inherit;margin-left:4px;font-weight:800" onclick="togDailyPick(\'' + x.k + '\')">×</a></span>';
+          }).join('') + '</div>') : '')
         + '<div class="row-w" style="gap:8px">'
-        + (pickedP ? '<span class="tag tag-ac">' + esc(pickedP.msku) + ' <a href="javascript:void(0)" style="color:inherit;margin-left:4px" onclick="S.dPickKey=\'\';render()">×</a></span>' : '')
-        + '<input id="tTitle" class="ctl" style="flex:1;min-width:220px" placeholder="输入操作事项（如：否掉 winter 词根 / 提价 $2 控速），回车直接保存并拍下 SKU 基线..." onkeydown="if(event.key===\'Enter\') addTask()" />'
-        + '<button class="btn btn-p" onclick="addTask()">+ 保存事项</button></div></div>';
+        + '<input id="tTitle" class="ctl" style="flex:1;min-width:220px" placeholder="输入今日举动（如：春季款统一否掉 winter 词根 / 情人节5款统一提价 $2），回车同时为已选全部 SKU 拍下基线..." onkeydown="if(event.key===\'Enter\') addTask()" />'
+        + '<button class="btn btn-p" onclick="addTask()">+ 保存事项' + (pickedList.length > 1 ? (' (' + pickedList.length + '款)') : '') + '</button></div></div>';
 
       // Tasks list
       const tasks = S.ops.tasks.filter(function (t) {
-        if (S.site !== 'ALL' && t.site !== S.site) return false;
-        if (S.owner !== 'all' && t.owner && t.owner !== S.owner) return false;
+        if (S.site !== 'ALL' && t.site !== S.site && !(t.items && t.items.some(function (it) { return it.site === S.site; }))) return false;
+        if (S.owner !== 'all' && t.owner && t.owner !== S.owner && !(t.items && t.items.some(function (it) { return it.owner === S.owner; }))) return false;
         if (S.dSub === 'todo' && t.status === 'done') return false;
         if (S.dSub === 'done' && t.status !== 'done') return false;
         return true;
@@ -854,17 +934,23 @@
         + '<button class="pill ' + (S.dSub === 'all' ? 'on' : '') + '" onclick="S.dSub=\'all\';render()">全部(' + tasks.length + ')</button>'
         + '</div></div><div class="q-list">'
         + (tasks.map(function (t) {
-          const rKey = (t.store || 'Giga') + ':' + t.site + ':' + t.asin;
+          const items = (t.items && t.items.length) ? t.items : (t.asin ? [{ key: (t.store || 'Giga') + ':' + t.site + ':' + t.asin, msku: t.msku, store: t.store || 'Giga', site: t.site, asin: t.asin }] : []);
+          const chips = items.length ? ('<div class="row-w" style="gap:5px;margin-top:5px">'
+            + (items.length > 1 ? '<span class="tag tag-in">联动 ' + items.length + ' 款</span>' : '')
+            + items.map(function (it) {
+              const rk = it.key || ((it.store || 'Giga') + ':' + it.site + ':' + it.asin);
+              return '<a href="javascript:void(0)" class="tag tag-ac" style="text-decoration:none" onclick="S.revKey=\'' + rk + '\';render()">' + esc(it.msku || it.asin) + ' →</a>';
+            }).join('') + '</div>') : '';
           return '<div class="q-item ' + (t.status === 'done' ? 'done' : '') + '">'
-            + '<div class="q-main"><input type="checkbox" ' + (t.status === 'done' ? 'checked' : '') + ' onchange="togTask(\'' + t.id + '\',this.checked)" style="width:16px;height:16px;cursor:pointer" />'
-            + '<div style="min-width:0"><div class="q-title">' + esc(t.title) + '</div><div class="q-meta">' + esc(t.date + ' · ' + t.cat) + (t.msku ? (' · <a href="javascript:void(0)" class="tt b" onclick="S.revKey=\'' + rKey + '\';render()">' + esc(t.msku) + ' 复盘→</a>') : '') + '</div></div></div>'
+            + '<div class="q-main"><input type="checkbox" ' + (t.status === 'done' ? 'checked' : '') + ' onchange="togTask(\'' + t.id + '\',this.checked)" style="width:16px;height:16px;cursor:pointer;margin-top:2px" />'
+            + '<div style="min-width:0"><div class="q-title">' + esc(t.title) + '</div><div class="q-meta">' + esc(t.date + ' · ' + t.cat) + '</div>' + chips + '</div></div>'
             + '<button class="btn btn-sm btn-ghost" onclick="delTask(\'' + t.id + '\')">删</button></div>';
-        }).join('') || '<div class="empty"><b>暂无待办</b>在上方直接选品+输一句话回车保存</div>') + '</div></div>';
+        }).join('') || '<div class="empty"><b>暂无待办</b>在上方多选 SKU + 输一句话回车即可同步建档</div>') + '</div></div>';
 
       // Right: Visual SKU Review Selector (Zero <select>!) + Timeline
       const rq = S.revQ.trim().toLowerCase();
       const revCandidates = prods.map(function (p) {
-        const logs = S.ops.tasks.filter(function (t) { return t.asin === p.asin && t.site === p.site; });
+        const logs = S.ops.tasks.filter(function (t) { return taskMatchesSku(t, p); });
         return { p: p, logs: logs, k: p.store + ':' + p.site + ':' + p.asin };
       }).filter(function (x) {
         if (S.revOnlyLogged && !x.logs.length) return false;
@@ -875,7 +961,7 @@
       const sel = revCandidates.find(function (x) { return x.k === S.revKey; }) || revCandidates[0];
       if (sel) S.revKey = sel.k;
 
-      const rightPane = '<div class="card"><div class="c-head"><h2>📊 SKU 复盘对比（无下拉 · 编号秒搜）</h2><div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.revOnlyLogged ? 'checked' : '') + ' onchange="S.revOnlyLogged=this.checked;render()"/> 仅看有记录</label><input class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.revQ) + '" oninput="S.revQ=this.value;render()" placeholder="搜编号如 032..." /></div></div>'
+      const rightPane = '<div class="card"><div class="c-head"><h2>📊 单品复盘对比（自动汇总所有联动举动）</h2><div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.revOnlyLogged ? 'checked' : '') + ' onchange="S.revOnlyLogged=this.checked;render()"/> 仅看有记录</label><input class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.revQ) + '" oninput="S.revQ=this.value;render()" placeholder="搜编号如 032..." /></div></div>'
         + '<div class="c-pad stack">'
         + '<div class="picker-grid" style="max-height:120px">' + revCandidates.slice(0, 24).map(function (x) {
           return '<button class="pk-card ' + (sel && sel.k === x.k ? 'on' : '') + '" onclick="S.revKey=\'' + x.k + '\';render()">' + imgT(x.p.asin, 30, !x.p.hasMainImg)
@@ -884,10 +970,13 @@
         + (sel ? ('<div style="border-top:1px solid var(--line);padding-top:12px">'
           + '<div class="row-b" style="margin-bottom:10px"><div class="row-w" style="gap:10px">' + imgT(sel.p.asin, 46, !sel.p.hasMainImg) + '<div><div class="b">' + esc(sel.p.msku) + '</div><div class="sub">' + esc(mLine(sel.p)) + ' · 加权日销 ' + sel.p.vel + ' · 7d订单毛利 ' + sel.p.w.d7.om + '%</div></div></div><button class="btn btn-sm btn-soft" onclick="openDrawer(\'' + sel.k + '\')">360°</button></div>'
           + (sel.logs.length ? sel.logs.map(function (t) {
-            return '<div style="padding:11px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px"><div class="row-b"><span class="b">' + esc(t.title) + '</span><span class="sub">' + esc(t.date + ' · ' + t.cat) + '</span></div>'
-              + (t.base ? '<div class="g4" style="margin-top:8px"><div class="stat-box"><div class="l">日销</div><div class="v tnum">' + t.base.vel + '→' + sel.p.vel + '</div></div><div class="stat-box"><div class="l">CVR</div><div class="v tnum">' + t.base.cvr + '%→' + sel.p.w.d7.cvr + '%</div></div><div class="stat-box"><div class="l">7d订单毛利</div><div class="v tnum">' + t.base.om + '%→' + sel.p.w.d7.om + '%</div></div><div class="stat-box"><div class="l">可售</div><div class="v tnum">' + t.base.avail + '→' + sel.p.avail + '</div></div></div>' : '')
+            const it = taskItemForSku(t, sel.p);
+            const base = (it && it.base) ? it.base : t.base;
+            const multiCnt = (t.items && t.items.length > 1) ? t.items.length : 0;
+            return '<div style="padding:11px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px"><div class="row-b"><span class="b">' + esc(t.title) + (multiCnt ? (' <span class="tag tag-in">联动' + multiCnt + '款</span>') : '') + '</span><span class="sub">' + esc(t.date + ' · ' + t.cat) + '</span></div>'
+              + (base ? '<div class="g4" style="margin-top:8px"><div class="stat-box"><div class="l">日销</div><div class="v tnum">' + base.vel + '→' + sel.p.vel + '</div></div><div class="stat-box"><div class="l">CVR</div><div class="v tnum">' + base.cvr + '%→' + sel.p.w.d7.cvr + '%</div></div><div class="stat-box"><div class="l">7d订单毛利</div><div class="v tnum">' + base.om + '%→' + sel.p.w.d7.om + '%</div></div><div class="stat-box"><div class="l">可售</div><div class="v tnum">' + base.avail + '→' + sel.p.avail + '</div></div></div>' : '')
               + '<input class="ctl" style="width:100%;margin-top:8px" value="' + esc(t.rev || '') + '" placeholder="填写复盘结果..." onchange="updTaskRev(\'' + t.id + '\',this.value)" /></div>';
-          }).join('') : '<div class="empty" style="padding:20px"><b>该 SKU 暂无操作日志</b>点上方「点选绑定产品」选中它即可记录</div>') + '</div>') : '<div class="empty">无匹配 SKU</div>')
+          }).join('') : '<div class="empty" style="padding:20px"><b>该 SKU 暂无操作日志</b>点上方「多选绑定 SKU」勾选它（可同时多选其他款）即可记录</div>') + '</div>') : '<div class="empty">无匹配 SKU</div>')
         + '</div></div>';
 
       return '<div class="stack">' + composer + '<div class="g2">' + leftList + rightPane + '</div></div>';
@@ -998,39 +1087,126 @@
 
         const left = list.map(function (a) {
           const k = a.site + ':' + a.asin, bad = a.acos > a.be;
+          const nRCnt = (a.negRoots || []).length;
+          const eCnt = (a.expHead || []).length + (a.expLt || []).length;
           return '<div class="ai ' + (sel && k === S.selAsin ? 'on' : '') + '" onclick="S.selAsin=\'' + k + '\';render()">' + imgT(a.asin, 38)
             + '<div style="flex:1;min-width:0"><div class="row-b" style="gap:4px"><span class="b" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(a.msku || a.model) + '</span><span class="tnum b ' + (bad ? 'td' : 'tok') + '" style="font-size:12px">' + fP(a.acos) + '</span></div>'
-            + '<div class="row-b sub" style="margin-top:2px"><span>' + esc(a.sName) + ' · 异常' + (a.abnCamps || 0) + '活动</span><span class="tnum">' + fM0(a.spend, a.sym) + '</span></div></div>'
+            + '<div class="row-b sub" style="margin-top:2px"><span>' + esc(a.sName) + (nRCnt > 0 ? (' · <b class="td">✂️' + nRCnt + '根</b>') : '') + (eCnt > 0 ? (' · <b class="tok">🚀' + eCnt + '</b>') : '') + '</span><span class="tnum">' + fM0(a.spend, a.sym) + '</span></div></div>'
             + '<span class="dot ' + (bad ? 'dot-dg' : 'dot-ok') + '"></span></div>';
         }).join('') || '<div class="empty">当前筛选无产品</div>';
 
         let right = '<div class="card c-pad empty">请从左侧或上方散点图选择一个产品</div>';
         if (sel) {
           const a = sel;
+          const skuKey = a.site + ':' + a.asin;
           const camps = d.ads.campaigns.filter(function (c) { return c.site === a.site && (c.asins || []).indexOf(a.asin) !== -1; })
             .sort(function (x, y) { const sc = function (c) { return c.dg.d7.status === 'inefficient' ? 3 : c.dg.d7.status === 'budget_capped' ? 2 : 1; }; return sc(y) - sc(x) || y.w.d7.spends - x.w.d7.spends; });
+          const nRoots = a.negRoots || [];
+          const pRoots = a.presetRoots || [];
+          if (!S.skuRootPicked[skuKey]) {
+            const init = {};
+            nRoots.forEach(function (r) { init[r.root] = true; });
+            S.skuRootPicked[skuKey] = init;
+          }
+          const spicked = S.skuRootPicked[skuKey];
+          const pickedRootArr = Object.keys(spicked).filter(function (k) { return spicked[k]; });
+          window._copySkuNegRoots = pickedRootArr.join('\n');
+
+          // Per-SKU expansion: own terms + optional same-season proven winners
+          const ownExp = (a.expHead || []).concat(a.expLt || []);
+          const seenQ = {};
+          ownExp.forEach(function (t) { seenQ[String(t.query || '').toLowerCase()] = 1; });
+          const borrowExp = S.skuExpBorrow
+            ? (d.ads.exp.head || []).concat(d.ads.exp.lt || []).filter(function (t) {
+                return t.seasonId === a.sid && !seenQ[String(t.query || '').toLowerCase()];
+              }).slice(0, 20).map(function (t) { return Object.assign({}, t, { fromSelf: false }); })
+            : [];
+          const mergedExp = ownExp.concat(borrowExp).filter(function (t) { return !S.skuExpOnlyNew || !t.alreadyExact; });
+          window._copySkuExp = mergedExp.map(function (t) { return t.query; }).join('\n');
+          window._skuExpRows = mergedExp;
+
           const showN = S.aTTab === 'neg', tl = showN ? a.negs : a.harvs;
           window._copySkuTerms = tl.map(function (t) { return t.q; }).join('\n');
+
+          const skuSubTabs = '<div class="row-b"><div class="pills">'
+            + '<button class="pill ' + (S.skuAdTab === 'campaigns' ? 'on' : '') + '" onclick="S.skuAdTab=\'campaigns\';render()">🛑 活动 &amp; 广告组 <span class="pcnt">' + camps.length + '/' + a.groups.length + '</span></button>'
+            + '<button class="pill ' + (S.skuAdTab === 'neg_roots' ? 'on-dg' : '') + '" onclick="S.skuAdTab=\'neg_roots\';render()">✂️ 该款否定词根 <span class="pcnt">' + nRoots.length + (pRoots.length ? ('+' + pRoots.length + '前置') : '') + '</span></button>'
+            + '<button class="pill ' + (S.skuAdTab === 'expand' ? 'on-ac' : '') + '" onclick="S.skuAdTab=\'expand\';render()">🚀 该款高转化拓词 <span class="pcnt">' + ownExp.length + (borrowExp.length ? ('+' + borrowExp.length + '同季') : '') + '</span></button>'
+            + '<button class="pill ' + (S.skuAdTab === 'terms' ? 'on' : '') + '" onclick="S.skuAdTab=\'terms\';render()">🔍 搜索词明细 <span class="pcnt">' + (a.negs.length + a.harvs.length) + '</span></button>'
+            + '</div></div>';
+
+          let skuBody = '';
+          if (S.skuAdTab === 'neg_roots') {
+            skuBody = '<div class="card c-pad stack">'
+              + '<div class="row-b"><div><div class="b" style="font-size:15px">✂️ 【' + esc(a.msku || a.model) + '】专属否定词根（全属性不符即抓，不限花费）</div>'
+              + '<div class="sub" style="margin-top:3px">自动过滤跨季/节日、主题款式、宠物/人群、尺码(7"/17"/mini/desk)、品类本体不符词根，即使 $0 花费也抓出</div></div>'
+              + '<div class="row-w">'
+              + '<button class="btn btn-dg btn-sm" onclick="copyTxt(window._copySkuNegRoots,\'' + jsq((a.msku || a.model) + ' 否词根(' + pickedRootArr.length + ')') + '\')">📋 复制已选 (' + pickedRootArr.length + ')</button>'
+              + '<button class="btn btn-sm" onclick="expSkuRootsCsv(\'' + skuKey + '\',\'' + jsq(a.msku || a.model) + '\')">⬇ CSV</button>'
+              + '<button class="btn btn-sm btn-soft" onclick="quickLog(\'Giga\',\'' + a.site + '\',\'' + a.asin + '\',\'广告调优\',\'' + jsq((a.msku || a.model) + ' 否定' + pickedRootArr.length + '个词根: ' + pickedRootArr.slice(0, 5).join(', ')) + '\')">+记入复盘</button>'
+              + '</div></div>'
+              + (nRoots.length ? ('<div class="row-w" style="gap:7px">' + nRoots.map(function (r) {
+                const on = Boolean(spicked[r.root]);
+                const pTag = r.priority === 3 ? '跨季' : r.priority === 2 ? '属性不符' : '0单废根';
+                return '<span class="rchip ' + (on ? 'sel' : '') + '" title="触发词：' + esc((r.sampleQueries || []).join(' / ')) + '" onclick="togSkuRoot(\'' + skuKey + '\',\'' + jsq(r.root) + '\')">'
+                  + (on ? '✓ ' : '+ ') + '<b>' + esc(r.root) + '</b> <span class="rc-s">' + pTag + ' · ' + fM(r.spends, a.sym) + '</span></span>';
+              }).join('') + '</div>'
+                + '<div class="tw" style="margin-top:6px"><table class="ct"><thead><tr><th>否定词根</th><th>判定原因</th><th>触发的搜索词示例</th><th>花费 / 点击 / 订单</th></tr></thead><tbody>'
+                + nRoots.map(function (r) {
+                  const tc = r.priority === 3 ? 'tag-dg' : r.priority === 2 ? 'tag-wn' : 'tag-n';
+                  return '<tr><td><b class="td">' + esc(r.root) + '</b></td><td><span class="tag ' + tc + '">' + esc(r.reasonType) + '</span></td><td class="sub">' + esc((r.sampleQueries || []).join(' / ')) + '</td><td class="tnum">' + fM(r.spends, a.sym) + ' / ' + r.clicks + '点 / ' + r.orders + '单</td></tr>';
+                }).join('') + '</tbody></table></div>')
+                : '<div class="empty" style="padding:18px"><b>✅ 该款近期实测搜索词中暂未发现属性/跨季冲突词根</b>可直接勾选下方「前置互斥季节词根」提前防御！</div>')
+              + (pRoots.length ? ('<div style="padding-top:12px;border-top:1px solid var(--line)"><div class="row-b" style="margin-bottom:8px"><span class="b">🛡️ 该款前置互斥季节词根（新品提前防跑偏 · ' + pRoots.length + '个）</span><button class="btn btn-sm btn-ghost" onclick="pickAllSkuPre(\'' + skuKey + '\')">全选前置词根</button></div>'
+                + '<div class="row-w" style="gap:7px">' + pRoots.map(function (r) {
+                  const on = Boolean(spicked[r.root]);
+                  return '<span class="rchip ' + (on ? 'sel-pre' : '') + '" onclick="togSkuRoot(\'' + skuKey + '\',\'' + jsq(r.root) + '\')">' + (on ? '✓ ' : '+ ') + esc(r.root) + ' <span class="rc-s">' + esc(r.fromSeason) + (r.burnedSpend > 0 ? (' · 已烧' + fM0(r.burnedSpend, a.sym)) : '') + '</span></span>';
+                }).join('') + '</div></div>') : '')
+              + '</div>';
+          } else if (S.skuAdTab === 'expand') {
+            skuBody = '<div class="card" style="overflow:hidden"><div class="c-head"><div><h2>🚀 【' + esc(a.msku || a.model) + '】高转化拓词（大词 + 长尾词）</h2><div class="sub">本款已出单高转化词 (' + ownExp.length + ') + 可一键借用同季节【' + esc(a.sName) + '】爆款词</div></div>'
+              + '<div class="row-w">'
+              + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.skuExpBorrow ? 'checked' : '') + ' onchange="S.skuExpBorrow=this.checked;render()"/> 借同季节爆款词</label>'
+              + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.skuExpOnlyNew ? 'checked' : '') + ' onchange="S.skuExpOnlyNew=this.checked;render()"/> 仅未开精准</label>'
+              + '<button class="btn btn-p btn-sm" onclick="copyTxt(window._copySkuExp,\'' + jsq((a.msku || a.model) + ' 拓词(' + mergedExp.length + ')') + '\')">📋 复制 (' + mergedExp.length + ')</button>'
+              + '<button class="btn btn-sm" onclick="expSkuPoolCsv(\'' + jsq(a.msku || a.model) + '\')">⬇ CSV</button>'
+              + '<button class="btn btn-sm btn-soft" onclick="quickLog(\'Giga\',\'' + a.site + '\',\'' + a.asin + '\',\'广告调优\',\'' + jsq((a.msku || a.model) + ' 拓展精准词 ' + mergedExp.length + ' 个') + '\')">+记入复盘</button>'
+              + '</div></div>'
+              + '<div class="tw"><table class="ct"><thead><tr><th>高转化拓词</th><th>类型 / 来源</th><th>订单 / CVR</th><th>ACoS / 建议竞价</th><th>状态</th></tr></thead><tbody>'
+              + (mergedExp.map(function (t) {
+                const isHead = (t.kind === 'head') || (t.wordCount <= 3);
+                return '<tr><td><b>' + esc(t.query) + '</b> <span class="sub">' + (t.wordCount || '') + '词</span></td>'
+                  + '<td><span class="tag ' + (isHead ? 'tag-wn' : 'tag-in') + '">' + (isHead ? '🔥 大词' : '🎯 长尾') + '</span> '
+                  + (t.fromSelf ? '<span class="tag tag-ok">本款已出单</span>' : '<span class="tag tag-ac">✨同季爆款</span>') + '</td>'
+                  + '<td class="tnum"><b>' + t.orders + '单</b> <span class="tok">(' + t.cvr + '%)</span></td>'
+                  + '<td class="tnum"><b class="tok">' + fP(t.acos) + '</b><div class="sub">建议 <b class="tt">' + fM(t.suggestedBid, a.sym) + '</b></div></td>'
+                  + '<td>' + (t.alreadyExact ? '<span class="tag tag-n">已有精准</span>' : '<span class="tag tag-ok">✨ 建精准组</span>') + '</td></tr>';
+              }).join('') || '<tr><td colspan="5" class="empty" style="padding:18px">该款暂无高转化拓词，勾选上方「借同季节爆款词」可借用同季优质词</td></tr>')
+              + '</tbody></table></div></div>';
+          } else if (S.skuAdTab === 'terms') {
+            skuBody = '<div class="card" style="overflow:hidden"><div class="c-head"><div class="pills"><button class="pill ' + (showN ? 'on-dg' : '') + '" onclick="S.aTTab=\'neg\';render()">🚫 待否词 (' + a.negs.length + ')</button><button class="pill ' + (!showN ? 'on-ac' : '') + '" onclick="S.aTTab=\'harv\';render()">🎯 优质投词 (' + a.harvs.length + ')</button></div><button class="btn btn-sm btn-p" onclick="copyTxt(window._copySkuTerms,\'词表\')">📋 复制</button></div><div class="tw"><table class="ct"><thead><tr><th>搜索词</th><th>花费/点</th><th>单/ACoS</th><th>动作</th></tr></thead><tbody>'
+              + (tl.map(function (t) { return '<tr><td><b>' + esc(t.q) + '</b>' + (t.b === 'cross_season' ? ' <span class="tag tag-dg">跨季:' + esc(t.qs) + '</span>' : '') + '</td><td class="tnum">' + fM(t.spn, a.sym) + '/' + t.cl + '点</td><td class="tnum">' + t.ord + '单 · ' + fP(t.acos) + '</td><td><span class="tag ' + (showN ? 'tag-dg' : 'tag-ok') + '">' + esc(t.act) + '</span></td></tr>'; }).join('') || '<tr><td colspan="4" class="empty" style="padding:18px">暂无</td></tr>')
+              + '</tbody></table></div></div>';
+          } else {
+            skuBody = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🛑 该产品的广告活动（7 / 14 / 30天 · ' + camps.length + '个）</h2><div class="seg" style="width:156px"><button class="seg-b ' + (S.adWin === 'd7' ? 'on' : '') + '" onclick="S.adWin=\'d7\';render()">7天</button><button class="seg-b ' + (S.adWin === 'd14' ? 'on' : '') + '" onclick="S.adWin=\'d14\';render()">14天</button><button class="seg-b ' + (S.adWin === 'd30' ? 'on' : '') + '" onclick="S.adWin=\'d30\';render()">30天</button></div></div><div class="tw"><table class="ct"><thead><tr><th>广告活动</th><th>近' + S.adWin.slice(1) + 'd花费/单</th><th>ACoS (7/14/30d)</th><th>直接怎么调</th><th>处理</th></tr></thead><tbody>'
+              + (camps.map(function (c) {
+                const m = c.w[S.adWin], dg = c.dg[S.adWin], dk = 'camp_' + c.id;
+                return '<tr class="' + (isDone(dk) ? 'done' : '') + '"><td style="max-width:220px"><div class="b">' + esc(c.name) + '</div><div class="sub">' + c.sp + ' · 预算 ' + fM0(c.bud, c.sym) + '</div></td>'
+                  + '<td class="tnum"><div class="b">' + fM(m.spends, c.sym) + '</div><div class="sub">' + m.orders + '单 · CVR ' + m.cvr + '%</div></td>'
+                  + '<td class="tnum"><div class="b ' + (m.acos > c.be ? 'td' : 'tok') + '">' + fP(m.acos) + '</div><div class="sub">' + fP(c.w.d7.acos) + '/' + fP(c.w.d14.acos) + '/' + fP(c.w.d30.acos) + '</div></td>'
+                  + '<td style="max-width:200px"><span class="tag ' + (dg.tone === 'danger' ? 'tag-dg' : dg.tone === 'success' ? 'tag-ok' : 'tag-wn') + '">' + esc(dg.tag) + '</span><div class="sub" style="margin-top:3px">' + esc(dg.advice) + '</div></td>'
+                  + '<td><button class="btn btn-sm" onclick="toggleDone(\'' + dk + '\',\'已调\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></td></tr>';
+              }).join('') || '<tr><td colspan="5" class="sub" style="text-align:center;padding:16px">该产品暂无关联独立活动数据，请看下方广告组</td></tr>') + '</tbody></table></div></div>'
+              + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📊 广告组诊断 (' + a.groups.length + ')</h2></div><div class="tw"><table class="ct"><thead><tr><th>广告组</th><th>花费/单</th><th>ACoS</th><th>优化建议</th></tr></thead><tbody>'
+              + a.groups.map(function (g) {
+                return '<tr><td style="max-width:220px"><div class="b">' + esc(g.gn) + '</div><div class="sub">' + g.sp + (g.oob ? ' · ⚡超预算' : '') + '</div></td><td class="tnum"><b>' + fM(g.spn, a.sym) + '</b><div class="sub">' + g.ord + '单 (' + g.cvr + '%)</div></td><td class="tnum b ' + (g.acos > a.be ? 'td' : 'tok') + '">' + fP(g.acos) + '</td><td><span class="tag ' + (g.tone === 'danger' ? 'tag-dg' : g.tone === 'success' ? 'tag-ok' : 'tag-wn') + '">' + esc(g.tag) + '</span><div class="sub" style="margin-top:3px">' + esc(g.adv) + '</div></td></tr>';
+              }).join('') + '</tbody></table></div></div>';
+          }
 
           right = '<div class="stack">'
             + '<div class="card c-pad"><div class="row-b"><div class="row-w" style="gap:12px"><div style="cursor:zoom-in" onclick="openLb(\'' + a.asin + '\')">' + imgT(a.asin, 58) + '</div><div><div class="b" style="font-size:15.5px">' + esc(a.msku || a.model) + ' <span class="tag ' + (a.acos > a.be ? 'tag-dg' : 'tag-ok') + '">ACoS ' + fP(a.acos) + ' / 盈亏 ' + a.be + '%</span></div><div class="sub" style="margin-top:3px">' + esc(a.owner + ' · ' + a.sName + ' · 订单毛利率 ' + a.gm + '% · 30d广告费 ' + fM(a.spend, a.sym)) + '</div></div></div><div class="row-w"><button class="btn btn-sm" onclick="quickLog(\'Giga\',\'' + a.site + '\',\'' + a.asin + '\',\'广告调优\',\'' + jsq(a.msku + ' 广告调优') + '\')">+记入复盘</button><button class="btn btn-sm btn-soft" onclick="openDrawer(\'Giga:' + a.site + ':' + a.asin + '\')">360°</button></div></div>'
             + (a.recs.length ? '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:5px">' + a.recs.map(function (r, i) { return '<div style="font-size:12.5px"><span class="tag ' + (r.tone === 'danger' ? 'tag-dg' : r.tone === 'success' ? 'tag-ok' : 'tag-wn') + '">' + (i + 1) + '. ' + esc(r.tag) + '</span> <span class="muted">' + esc(r.text) + '</span></div>'; }).join('') + '</div>' : '') + '</div>'
-            + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🛑 该产品的广告活动（7 / 14 / 30天 · ' + camps.length + '个）</h2><div class="seg" style="width:156px"><button class="seg-b ' + (S.adWin === 'd7' ? 'on' : '') + '" onclick="S.adWin=\'d7\';render()">7天</button><button class="seg-b ' + (S.adWin === 'd14' ? 'on' : '') + '" onclick="S.adWin=\'d14\';render()">14天</button><button class="seg-b ' + (S.adWin === 'd30' ? 'on' : '') + '" onclick="S.adWin=\'d30\';render()">30天</button></div></div><div class="tw"><table class="ct"><thead><tr><th>广告活动</th><th>近' + S.adWin.slice(1) + 'd花费/单</th><th>ACoS (7/14/30d)</th><th>直接怎么调</th><th>处理</th></tr></thead><tbody>'
-            + (camps.map(function (c) {
-              const m = c.w[S.adWin], dg = c.dg[S.adWin], dk = 'camp_' + c.id;
-              return '<tr class="' + (isDone(dk) ? 'done' : '') + '"><td style="max-width:220px"><div class="b">' + esc(c.name) + '</div><div class="sub">' + c.sp + ' · 预算 ' + fM0(c.bud, c.sym) + '</div></td>'
-                + '<td class="tnum"><div class="b">' + fM(m.spends, c.sym) + '</div><div class="sub">' + m.orders + '单 · CVR ' + m.cvr + '%</div></td>'
-                + '<td class="tnum"><div class="b ' + (m.acos > c.be ? 'td' : 'tok') + '">' + fP(m.acos) + '</div><div class="sub">' + fP(c.w.d7.acos) + '/' + fP(c.w.d14.acos) + '/' + fP(c.w.d30.acos) + '</div></td>'
-                + '<td style="max-width:200px"><span class="tag ' + (dg.tone === 'danger' ? 'tag-dg' : dg.tone === 'success' ? 'tag-ok' : 'tag-wn') + '">' + esc(dg.tag) + '</span><div class="sub" style="margin-top:3px">' + esc(dg.advice) + '</div></td>'
-                + '<td><button class="btn btn-sm" onclick="toggleDone(\'' + dk + '\',\'已调\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></td></tr>';
-            }).join('') || '<tr><td colspan="5" class="sub" style="text-align:center;padding:16px">该产品暂无关联独立活动数据，请看下方广告组</td></tr>') + '</tbody></table></div></div>'
-            + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📊 广告组诊断 (' + a.groups.length + ')</h2></div><div class="tw"><table class="ct"><thead><tr><th>广告组</th><th>花费/单</th><th>ACoS</th><th>优化建议</th></tr></thead><tbody>'
-            + a.groups.map(function (g) {
-              return '<tr><td style="max-width:220px"><div class="b">' + esc(g.gn) + '</div><div class="sub">' + g.sp + (g.oob ? ' · ⚡超预算' : '') + '</div></td><td class="tnum"><b>' + fM(g.spn, a.sym) + '</b><div class="sub">' + g.ord + '单 (' + g.cvr + '%)</div></td><td class="tnum b ' + (g.acos > a.be ? 'td' : 'tok') + '">' + fP(g.acos) + '</td><td><span class="tag ' + (g.tone === 'danger' ? 'tag-dg' : g.tone === 'success' ? 'tag-ok' : 'tag-wn') + '">' + esc(g.tag) + '</span><div class="sub" style="margin-top:3px">' + esc(g.adv) + '</div></td></tr>';
-            }).join('') + '</tbody></table></div></div>'
-            + '<div class="card" style="overflow:hidden"><div class="c-head"><div class="pills"><button class="pill ' + (showN ? 'on-dg' : '') + '" onclick="S.aTTab=\'neg\';render()">🚫 待否词 (' + a.negs.length + ')</button><button class="pill ' + (!showN ? 'on-ac' : '') + '" onclick="S.aTTab=\'harv\';render()">🎯 优质投词 (' + a.harvs.length + ')</button></div><button class="btn btn-sm btn-p" onclick="copyTxt(window._copySkuTerms,\'词表\')">📋 复制</button></div><div class="tw"><table class="ct"><thead><tr><th>搜索词</th><th>花费/点</th><th>单/ACoS</th><th>动作</th></tr></thead><tbody>'
-            + (tl.map(function (t) { return '<tr><td><b>' + esc(t.q) + '</b>' + (t.b === 'cross_season' ? ' <span class="tag tag-dg">跨季:' + esc(t.qs) + '</span>' : '') + '</td><td class="tnum">' + fM(t.spn, a.sym) + '/' + t.cl + '点</td><td class="tnum">' + t.ord + '单 · ' + fP(t.acos) + '</td><td><span class="tag ' + (showN ? 'tag-dg' : 'tag-ok') + '">' + esc(t.act) + '</span></td></tr>'; }).join('') || '<tr><td colspan="4" class="empty" style="padding:18px">暂无</td></tr>')
-            + '</tbody></table></div></div></div>';
+            + skuSubTabs + skuBody + '</div>';
         }
 
         return '<div class="stack">' + subBar + viz
@@ -1288,6 +1464,214 @@
         }).join('') || '<tr><td colspan="6" class="empty">暂无</td></tr>') + '</tbody></table></div></div></div>';
     }
 
+    // ==================== 6. NEW PRODUCT PRICING & PROFIT CALCULATOR (SAME-LETTER MAX LINGXING COST!) ====================
+    function applyPricingLetter(code, keepSku) {
+      const d = getData(); if (!d) return;
+      const list = d.costByLetter || [];
+      const grp = list.find(function (g) { return g.code === code; }) || list[0];
+      if (!grp) return;
+      const fxDefault = S.site === 'CA' ? 5.25 : 7.2;
+      S.prc.code = grp.code;
+      S.prc.siteSynced = S.site;
+      if (!keepSku) S.prc.skuKey = '';
+      S.prc.fxRmb = fxDefault;
+      S.prc.purVal = Number(grp.maxPur || 0);
+      S.prc.purRmb = Math.round(S.prc.purVal * fxDefault * 100) / 100;
+      S.prc.logVal = Number(grp.maxLog || 0);
+      S.prc.fbaVal = Number(grp.maxFba || (S.site === 'CA' ? 6.5 : 4.8));
+      const defP = grp.avgPrice > 8 ? (Math.floor(grp.avgPrice) + 0.99) : (S.site === 'CA' ? 29.99 : 22.99);
+      S.prc.price = Math.round(defP * 100) / 100;
+      render();
+    }
+    function pickPricingSku(key) {
+      const p = findP(key); if (!p) return;
+      S.prc.skuKey = key;
+      S.prc.pickOpen = false;
+      const code = p.letterCode || 'STD';
+      applyPricingLetter(code, true);
+      toast('已匹配同字母系列 [' + code + '] 并带入领星最高成本');
+    }
+    function setPrcNum(field, val) {
+      const n = Number(val);
+      S.prc[field] = isFinite(n) ? n : 0;
+      if (field === 'purRmb' && S.prc.fxRmb > 0) {
+        S.prc.purVal = Math.round((S.prc.purRmb / S.prc.fxRmb) * 100) / 100;
+      } else if (field === 'fxRmb' && S.prc.purMode === 'rmb' && S.prc.fxRmb > 0) {
+        S.prc.purVal = Math.round((S.prc.purRmb / S.prc.fxRmb) * 100) / 100;
+      } else if (field === 'purVal') {
+        S.prc.purRmb = Math.round(S.prc.purVal * (S.prc.fxRmb || 7.2) * 100) / 100;
+      }
+      render();
+    }
+    function rPricing(d) {
+      const groups = d.costByLetter || [];
+      if (!groups.length) return '<div class="card c-pad empty"><b>暂无字母系列成本数据</b>请先点击右上角「🔄 实时刷新领星」同步最新成本</div>';
+      if (!S.prc.code || S.prc.siteSynced !== S.site || !groups.some(function (g) { return g.code === S.prc.code; })) {
+        const defG = groups[0];
+        const fxDefault = S.site === 'CA' ? 5.25 : 7.2;
+        S.prc.code = defG.code;
+        S.prc.siteSynced = S.site;
+        S.prc.fxRmb = fxDefault;
+        S.prc.purVal = Number(defG.maxPur || 0);
+        S.prc.purRmb = Math.round(S.prc.purVal * fxDefault * 100) / 100;
+        S.prc.logVal = Number(defG.maxLog || 0);
+        S.prc.fbaVal = Number(defG.maxFba || (S.site === 'CA' ? 6.5 : 4.8));
+        S.prc.price = defG.avgPrice > 8 ? (Math.floor(defG.avgPrice) + 0.99) : (S.site === 'CA' ? 29.99 : 22.99);
+      }
+      const grp = groups.find(function (g) { return g.code === S.prc.code; }) || groups[0];
+      const sym = d.sym || '$';
+      const curLabel = S.site === 'CA' ? 'CAD' : 'USD';
+      const pickedSku = S.prc.skuKey ? findP(S.prc.skuKey) : null;
+
+      // Core Profit Math (using editable worst-case same-letter max costs)
+      const price = Math.max(0.01, Number(S.prc.price) || 0);
+      const pur = Math.max(0, Number(S.prc.purVal) || 0);
+      const log = Math.max(0, Number(S.prc.logVal) || 0);
+      const fba = Math.max(0, Number(S.prc.fbaVal) || 0);
+      const commPct = Math.max(0, Number(S.prc.commPct) || 0);
+      const tacosPct = Math.max(0, Number(S.prc.tacosPct) || 0);
+      const retPct = Math.max(0, Number(S.prc.retPct) || 0);
+      const couponPct = Math.max(0, Number(S.prc.couponPct) || 0);
+
+      const commFee = price * commPct / 100;
+      const adFee = price * tacosPct / 100;
+      const retFee = price * retPct / 100;
+      const couponFee = price * couponPct / 100;
+      const fixedCost = pur + log + fba;
+      const varRate = (commPct + tacosPct + retPct + couponPct) / 100;
+      const netProfit = price - fixedCost - commFee - adFee - retFee - couponFee;
+      const netMargin = price > 0 ? (netProfit / price * 100) : 0;
+      const breakEvenPrice = (1 - varRate) > 0.05 ? (fixedCost / (1 - varRate)) : 0;
+      const maxAcos = price > 0 ? Math.max(0, ((price - fixedCost - commFee - retFee - couponFee) / price) * 100) : 0;
+
+      // Letter Series Pills + Optional New-Product Quick Picker
+      const pq = (S.prc.pickQ || '').trim().toLowerCase();
+      const skuChoices = d.products.slice().sort(function (a, b) {
+        return (!a.hasMainImg ? 0 : 1) - (!b.hasMainImg ? 0 : 1) || b.mNum - a.mNum;
+      }).filter(function (p) {
+        return !pq || (p.msku + ' ' + p.model + ' ' + (p.letterCode || '') + ' ' + p.seasonName).toLowerCase().indexOf(pq) !== -1;
+      });
+
+      const letterBar = '<div class="card c-pad stack">'
+        + '<div class="row-b"><div><div class="b" style="font-size:15px">🏷️ 第一步：选产品系列 / 字母后缀（自动取领星同字母最高成本）</div>'
+        + '<div class="sub" style="margin-top:2px">点击字母后缀（如 <b>_ZUHE / _R / _GR</b>）或选一款新品自动识别其字母系列，系统按最保守口径带入该系列最高采购 + 最高头程 + 最高 FBA 费</div></div>'
+        + '<div class="row-w">'
+        + (pickedSku ? '<span class="tag tag-ac">已匹配新品：' + esc(pickedSku.msku) + ' → [' + esc(grp.code) + '] <a href="javascript:void(0)" style="color:inherit;margin-left:4px" onclick="S.prc.skuKey=\'\';render()">×</a></span>' : '')
+        + '<button class="btn btn-sm ' + (S.prc.pickOpen ? 'btn-p' : '') + '" onclick="S.prc.pickOpen=!S.prc.pickOpen;render()">📦 选一款新品自动匹配字母</button>'
+        + '</div></div>'
+        + (S.prc.pickOpen ? ('<div style="background:var(--subtle);border:1px solid var(--line);border-radius:10px;padding:12px" class="stack">'
+          + '<div class="row-b"><span class="sub b">无主图新品排在最前，点击即自动提取其字母后缀并载入最高成本：</span><input class="ctl" style="width:200px" value="' + esc(S.prc.pickQ) + '" oninput="S.prc.pickQ=this.value;render()" placeholder="搜编号/字母如 143 / ZUHE..." /></div>'
+          + '<div class="picker-grid">' + skuChoices.slice(0, 48).map(function (p) {
+            return '<button class="pk-card ' + (S.prc.skuKey === (p.store + ':' + p.site + ':' + p.asin) ? 'on' : '') + '" onclick="pickPricingSku(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">'
+              + imgT(p.asin, 32, !p.hasMainImg)
+              + '<div style="min-width:0;flex:1"><div class="b" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(p.msku) + '</div>'
+              + '<div class="sub" style="font-size:11px">字母 <b class="tt">[' + esc(p.letterCode || 'STD') + ']</b> · ' + esc(p.seasonName) + '</div></div></button>';
+          }).join('') + '</div></div>') : '')
+        + '<div class="pills">' + groups.slice(0, 26).map(function (g) {
+          const on = g.code === grp.code;
+          return '<button class="pill ' + (on ? 'on-ac' : '') + '" onclick="applyPricingLetter(\'' + jsq(g.code) + '\')"><b>_' + esc(g.code) + '</b> <span class="pcnt">' + g.count + '款 · 采' + fM(g.maxPur, sym) + '</span></button>';
+        }).join('') + '</div>'
+        + '<div class="g4" style="padding-top:6px;border-top:1px solid var(--line)">'
+        + '<div class="stat-box"><div class="l">同字母最高采购成本</div><div class="v tnum td">' + fM(grp.maxPur, sym) + '</div><div class="sub" style="margin-top:2px;font-size:11px">来自 ' + esc(grp.maxPurMsku || '-') + '</div></div>'
+        + '<div class="stat-box"><div class="l">同字母最高头程物流</div><div class="v tnum tw">' + fM(grp.maxLog, sym) + '</div><div class="sub" style="margin-top:2px;font-size:11px">来自 ' + esc(grp.maxLogMsku || '-') + '</div></div>'
+        + '<div class="stat-box"><div class="l">同字母最高 FBA 配送费</div><div class="v tnum">' + fM(grp.maxFba, sym) + '</div><div class="sub" style="margin-top:2px;font-size:11px">来自 ' + esc(grp.maxFbaMsku || '默认估算') + '</div></div>'
+        + '<div class="stat-box"><div class="l">同字母现有售价带 (' + grp.count + '款)</div><div class="v tnum tt">' + (grp.maxPrice > 0 ? (fM(grp.minPrice, sym) + ' ~ ' + fM(grp.maxPrice, sym)) : '暂无在售价') + '</div><div class="sub" style="margin-top:2px;font-size:11px">均价 ' + (grp.avgPrice > 0 ? fM(grp.avgPrice, sym) : '-') + '</div></div>'
+        + '</div></div>';
+
+      // Left Panel: Interactive Inputs
+      const quickPrices = S.site === 'CA' ? [22.99, 25.99, 29.99, 34.99, 39.99, 44.99] : [16.99, 18.99, 21.99, 24.99, 29.99, 34.99];
+      const leftCalc = '<div class="card c-pad stack">'
+        + '<div class="row-b"><div class="b" style="font-size:15px">⚙️ 第二步：调整计划售价与费用参数（' + curLabel + '）</div><button class="btn btn-sm btn-ghost" onclick="applyPricingLetter(\'' + jsq(grp.code) + '\',true)">↺ 重置为同字母最高成本</button></div>'
+        + '<div><div class="row-b" style="margin-bottom:5px"><span class="b">计划售价 (' + sym + ')</span><div class="row-w" style="gap:4px">'
+        + quickPrices.map(function (qp) { return '<button class="pill ' + (Math.abs(price - qp) < 0.05 ? 'on-ac' : '') + '" style="padding:2px 7px;font-size:11px" onclick="setPrcNum(\'price\',' + qp + ')">' + sym + qp + '</button>'; }).join('')
+        + '</div></div><input class="ctl tnum" style="width:100%;font-size:18px;font-weight:800;padding:8px 12px" type="number" step="0.5" value="' + price + '" oninput="setPrcNum(\'price\',this.value)" /></div>'
+        + '<div class="g2">'
+        + '<div style="background:var(--subtle);padding:10px;border-radius:10px;border:1px solid var(--line)">'
+        + '<div class="row-b" style="margin-bottom:5px"><span class="b" style="font-size:12px">采购成本</span><div class="row-w" style="gap:4px"><button class="pill ' + (S.prc.purMode !== 'rmb' ? 'on' : '') + '" style="padding:1px 6px;font-size:10.5px" onclick="S.prc.purMode=\'site\';render()">' + curLabel + '</button><button class="pill ' + (S.prc.purMode === 'rmb' ? 'on-ac' : '') + '" style="padding:1px 6px;font-size:10.5px" onclick="S.prc.purMode=\'rmb\';render()">¥人民币换算</button></div></div>'
+        + (S.prc.purMode === 'rmb'
+          ? ('<div class="row-w" style="gap:6px"><input class="ctl tnum" style="flex:1" type="number" step="1" value="' + S.prc.purRmb + '" oninput="setPrcNum(\'purRmb\',this.value)" placeholder="¥成本" /><span class="sub">÷汇率</span><input class="ctl tnum" style="width:62px" type="number" step="0.05" value="' + S.prc.fxRmb + '" oninput="setPrcNum(\'fxRmb\',this.value)" /></div><div class="sub" style="margin-top:4px">折合 <b class="tnum">' + fM(pur, sym) + '</b></div>')
+          : ('<input class="ctl tnum" style="width:100%" type="number" step="0.1" value="' + pur + '" oninput="setPrcNum(\'purVal\',this.value)" /><div class="sub" style="margin-top:4px">约 ¥' + (pur * (S.prc.fxRmb || 7.2)).toFixed(1) + ' RMB</div>'))
+        + '</div>'
+        + '<div style="background:var(--subtle);padding:10px;border-radius:10px;border:1px solid var(--line)">'
+        + '<div class="row-b" style="margin-bottom:5px"><span class="b" style="font-size:12px">头程物流 (' + sym + ')</span><div class="row-w" style="gap:4px"><button class="pill" style="padding:1px 6px;font-size:10.5px" onclick="setPrcNum(\'logVal\',' + grp.maxLog + ')">最高海运</button><button class="pill" style="padding:1px 6px;font-size:10.5px" onclick="setPrcNum(\'logVal\',' + (Math.round(Math.max(0.5, grp.maxLog) * 4.5 * 100) / 100) + ')">估空运</button></div></div>'
+        + '<input class="ctl tnum" style="width:100%" type="number" step="0.1" value="' + log + '" oninput="setPrcNum(\'logVal\',this.value)" />'
+        + '<div class="sub" style="margin-top:4px">领星同字母最高 ' + fM(grp.maxLog, sym) + '</div></div>'
+        + '</div>'
+        + '<div class="g3">'
+        + '<label class="sub">FBA 配送费(' + sym + ')<input class="ctl tnum" style="width:100%;margin-top:3px" type="number" step="0.1" value="' + fba + '" oninput="setPrcNum(\'fbaVal\',this.value)" /></label>'
+        + '<label class="sub">平台佣金 %<input class="ctl tnum" style="width:100%;margin-top:3px" type="number" step="0.5" value="' + commPct + '" oninput="setPrcNum(\'commPct\',this.value)" /></label>'
+        + '<label class="sub">预估广告 TACoS %<input class="ctl tnum" style="width:100%;margin-top:3px" type="number" step="1" value="' + tacosPct + '" oninput="setPrcNum(\'tacosPct\',this.value)" /></label>'
+        + '</div>'
+        + '<div class="g2">'
+        + '<label class="sub">预估退货损耗 %<input class="ctl tnum" style="width:100%;margin-top:3px" type="number" step="0.5" value="' + retPct + '" oninput="setPrcNum(\'retPct\',this.value)" /></label>'
+        + '<label class="sub">Coupon / 折扣 %<input class="ctl tnum" style="width:100%;margin-top:3px" type="number" step="1" value="' + couponPct + '" oninput="setPrcNum(\'couponPct\',this.value)" /></label>'
+        + '</div></div>';
+
+      // Right Panel: Live Profit Readout + Stacked Cost Bar + Target-Margin Recommended Price Matrix
+      const segs = [
+        ['采购', pur, '#3B82F6'],
+        ['头程', log, '#6366F1'],
+        ['FBA', fba, '#8B5CF6'],
+        ['佣金', commFee, '#F59E0B'],
+        ['广告', adFee, '#EF4444'],
+        ['退货/券', retFee + couponFee, '#94A3B8'],
+        ['净利', Math.max(0, netProfit), '#067647']
+      ];
+      const barHtml = '<div style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:#EFECE4;margin:8px 0 6px">'
+        + segs.map(function (s) {
+          const pct = price > 0 ? Math.max(0, Math.min(100, s[1] / price * 100)) : 0;
+          return pct > 0.4 ? '<div style="width:' + pct.toFixed(1) + '%;background:' + s[2] + '" title="' + s[0] + ' ' + fM(s[1], sym) + ' (' + pct.toFixed(1) + '%)"></div>' : '';
+        }).join('') + '</div>'
+        + '<div class="row-w sub" style="font-size:11px;gap:10px">'
+        + segs.map(function (s) { return '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:' + s[2] + ';margin-right:3px"></i>' + s[0] + ' ' + fM(s[1], sym) + '</span>'; }).join('')
+        + '</div>';
+
+      const targets = [15, 20, 25, 30, 35, 40];
+      const rightRes = '<div class="card c-pad stack">'
+        + '<div class="row-b"><div class="b" style="font-size:15px">💰 第三步：保底利润测算 &amp; 目标净利率反推售价</div><span class="tag ' + (netMargin >= 22 ? 'tag-ok' : netMargin >= 12 ? 'tag-wn' : 'tag-dg') + '">' + (netMargin >= 22 ? '✅ 利润健康' : netMargin >= 12 ? '⚠️ 利润偏薄' : '🔴 低于安全线') + '</span></div>'
+        + '<div class="g4">'
+        + '<div class="stat-box"><div class="l">保底单件净利</div><div class="v tnum ' + (netProfit >= 4 ? 'tok' : netProfit > 0 ? 'tw' : 'td') + '">' + fM(netProfit, sym) + '</div></div>'
+        + '<div class="stat-box"><div class="l">保底净利率</div><div class="v tnum ' + (netMargin >= 20 ? 'tok' : netMargin >= 10 ? 'tw' : 'td') + '">' + netMargin.toFixed(1) + '%</div></div>'
+        + '<div class="stat-box"><div class="l">盈亏平衡底价(0%)</div><div class="v tnum td">' + (breakEvenPrice > 0 ? fM(breakEvenPrice, sym) : '-') + '</div></div>'
+        + '<div class="stat-box"><div class="l">最大可承受 ACoS</div><div class="v tnum tt">' + maxAcos.toFixed(1) + '%</div></div>'
+        + '</div>'
+        + '<div><div class="sub b">单件售价结构拆解（总计 ' + fM(price, sym) + '）：</div>' + barHtml + '</div>'
+        + '<div class="tw"><table class="ct"><thead><tr><th>目标净利率</th><th>理论底价</th><th>建议 .99 定价</th><th>对应单件净利</th><th>对比同字母价带</th><th>套用</th></tr></thead><tbody>'
+        + targets.map(function (tg) {
+          const denom = 1 - varRate - tg / 100;
+          if (denom <= 0.03) return '<tr><td class="b">' + tg + '%</td><td colspan="5" class="sub">当前费用占比过高无法达到</td></tr>';
+          const exactP = fixedCost / denom;
+          const niceP = Math.ceil(exactP) - 0.01 < exactP ? (Math.ceil(exactP) + 0.99) : (Math.ceil(exactP) - 0.01);
+          const niceNet = niceP * (1 - varRate) - fixedCost;
+          let cmp = '<span class="tag tag-n">无参照</span>';
+          if (grp.maxPrice > 0) {
+            if (niceP < grp.minPrice) cmp = '<span class="tag tag-ok">低于现有区间</span>';
+            else if (niceP <= grp.maxPrice) cmp = '<span class="tag tag-ac">同系列区间内</span>';
+            else cmp = '<span class="tag tag-wn">高于现有最高价</span>';
+          }
+          return '<tr><td class="b tnum">' + tg + '%</td><td class="tnum sub">' + fM(exactP, sym) + '</td><td class="tnum b tt">' + fM(niceP, sym) + '</td><td class="tnum tok b">' + fM(niceNet, sym) + '</td><td>' + cmp + '</td>'
+            + '<td><button class="btn btn-sm" onclick="setPrcNum(\'price\',' + niceP.toFixed(2) + ')">套用</button></td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+
+      // Bottom Audit Table: All existing Lingxing SKUs in this letter series!
+      const auditTbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📋 领星同字母【_' + esc(grp.code) + '】全部 SKU 成本对照表（共 ' + grp.count + ' 款 · 红标为本列最高）</h2><span class="sub">用于核对最高采购/头程/FBA 费来源</span></div>'
+        + '<div class="tw"><table class="ct"><thead><tr><th>MSKU</th><th>季节</th><th>采购成本</th><th>头程物流</th><th>FBA 配送费</th><th>采购+头程</th><th>当前售价</th><th>30d订单毛利率</th></tr></thead><tbody>'
+        + (grp.items || []).map(function (it) {
+          const isMaxP = grp.maxPur > 0 && Math.abs(it.pur - grp.maxPur) < 0.01;
+          const isMaxL = grp.maxLog > 0 && Math.abs(it.log - grp.maxLog) < 0.01;
+          const isMaxF = grp.maxFba > 0 && Math.abs(it.fba - grp.maxFba) < 0.01;
+          return '<tr><td class="b">' + esc(it.msku) + '</td><td class="sub">' + esc(it.seasonName || '-') + '</td>'
+            + '<td class="tnum">' + (isMaxP ? '<b class="td">' + fM(it.pur, sym) + '</b> <span class="tag tag-dg">最高</span>' : fM(it.pur, sym)) + '</td>'
+            + '<td class="tnum">' + (isMaxL ? '<b class="td">' + fM(it.log, sym) + '</b> <span class="tag tag-dg">最高</span>' : fM(it.log, sym)) + '</td>'
+            + '<td class="tnum">' + (isMaxF ? '<b class="td">' + fM(it.fba, sym) + '</b> <span class="tag tag-dg">最高</span>' : fM(it.fba, sym)) + '</td>'
+            + '<td class="tnum b">' + fM(it.pur + it.log, sym) + '</td>'
+            + '<td class="tnum">' + (it.price > 0 ? fM(it.price, sym) : '-') + '</td>'
+            + '<td class="tnum ' + (it.om30 >= 20 ? 'tok' : it.om30 > 0 ? 'tw' : 'sub') + '">' + (it.om30 ? (it.om30 + '%') : '-') + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+
+      return '<div class="stack">' + letterBar + '<div class="g2">' + leftCalc + rightRes + '</div>' + auditTbl + '</div>';
+    }
+
     // ==================== 360° DRAWER ====================
     function findP(key) {
       if (!key || !DATA) return null;
@@ -1305,7 +1689,7 @@
     function rDrawer() {
       const p = findP(S.dKey); if (!p) return;
       document.getElementById('dTitle').textContent = p.msku + ' · ' + p.store + ' · ' + p.seasonName;
-      const fba = p.site === 'CA' ? 6.2 : 4.2, adU = p.w.d30.vol > 0 ? (p.spend / p.w.d30.vol) : 0;
+      const fba = p.unitFba || (p.site === 'CA' ? 6.2 : 4.2), adU = p.w.d30.vol > 0 ? (p.spend / p.w.d30.vol) : 0;
       const seaN = p.price > 0 ? (p.price * 0.85 - fba - Number(S.sCost) - Number(S.sSea) - adU) : 0;
       const airN = p.price > 0 ? (p.price * 0.85 - fba - Number(S.sCost) - Number(S.sAir) - adU) : 0;
       const seaG = p.price > 0 ? (seaN / p.price * 100) : 0, airG = p.price > 0 ? (airN / p.price * 100) : 0;
@@ -1313,7 +1697,7 @@
       document.getElementById('dBody').innerHTML = '<div class="stack">'
         + '<div class="row-w" style="align-items:flex-start;gap:14px"><div style="cursor:zoom-in;text-align:center" onclick="openLb(\'' + p.asin + '\')">' + imgT(p.asin, 110, !p.hasMainImg) + '<div class="sub tt b" style="margin-top:4px">' + (p.hasMainImg ? '放大主图' : '暂缺主图') + '</div></div>'
         + '<div style="flex:1;min-width:0"><div class="b" style="font-size:15.5px">' + esc(p.msku) + ' <span class="tag tag-ac">' + esc(p.store) + '</span></div><div class="sub" style="margin-top:4px">' + esc(p.title) + '</div><div class="sub" style="margin-top:5px">ASIN: <b>' + esc(p.asin) + '</b> · ' + esc(p.principal + ' · ' + p.seasonName + ' · ' + p.fw.tag) + '</div>'
-        + '<div class="row-w" style="margin-top:9px"><button class="btn btn-sm btn-p" onclick="closeDrawer();jumpAsin(\'' + p.site + ':' + p.asin + '\')">🎯 看广告</button><button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'常规复盘\',\'' + jsq(p.msku + ' 专项跟进') + '\')">+记入复盘</button><a class="btn btn-sm" href="' + esc(p.amazonUrl) + '" target="_blank">Amazon ↗</a></div></div></div>'
+        + '<div class="row-w" style="margin-top:9px"><button class="btn btn-sm btn-p" onclick="closeDrawer();jumpAsin(\'' + p.site + ':' + p.asin + '\')">🎯 看广告</button><button class="btn btn-sm" onclick="closeDrawer();S.tab=\'pricing\';pickPricingSku(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">🧮 定价测算</button><button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'常规复盘\',\'' + jsq(p.msku + ' 专项跟进') + '\')">+记入复盘</button><a class="btn btn-sm" href="' + esc(p.amazonUrl) + '" target="_blank">Amazon ↗</a></div></div></div>'
         + '<div class="card c-pad"><div class="b" style="margin-bottom:8px">💰 7 / 14 / 30 天领星订单利润</div><div class="g3 tnum">' + [['d7', '近7天'], ['d14', '近14天'], ['d30', '近30天']].map(function (x) { const w = p.w[x[0]]; return '<div class="stat-box"><div class="l">' + x[1] + ' · ' + w.vol + '件</div><div class="v ' + (w.om >= 22 ? 'tok' : 'tw') + '">' + w.om + '% <span class="sub">(' + fM0(w.op, p.sym) + ')</span></div></div>'; }).join('') + '</div></div>'
         + '<div class="card c-pad"><div class="row-b"><div class="b">🚢 未来 50 天控速</div><span class="tag ' + (pc.gap ? 'tag-dg' : 'tag-ac') + '">' + esc(pc.plbl) + '</span></div><div class="sub" style="margin-top:5px">可售 <b>' + p.avail + '</b> · 在途 <b>' + p.inb + '</b>' + (pc.etaMD ? (' (' + pc.etaMD + ' 到 +' + pc.etaQ + ')') : '') + ' · 日销 <b>' + pc.vel + '/天</b>' + (pc.gap ? (' · <b class="td">控速≤' + pc.safeV + '/天</b>') : '') + '</div></div>'
         + '<div class="card c-pad"><div class="b" style="margin-bottom:8px">🧮 海运 vs 空运净利测算</div><div class="g3" style="margin-bottom:8px"><label class="sub">采购(' + p.sym + ')<input class="ctl" style="width:100%;margin-top:3px" type="number" step="0.1" value="' + S.sCost + '" oninput="S.sCost=this.value;rDrawer()" /></label><label class="sub">海运(' + p.sym + ')<input class="ctl" style="width:100%;margin-top:3px" type="number" step="0.1" value="' + S.sSea + '" oninput="S.sSea=this.value;rDrawer()" /></label><label class="sub">空运(' + p.sym + ')<input class="ctl" style="width:100%;margin-top:3px" type="number" step="0.1" value="' + S.sAir + '" oninput="S.sAir=this.value;rDrawer()" /></label></div><div class="g2"><div class="stat-box"><div class="l">🚢 海运净利</div><div class="v tnum ' + (seaG >= 20 ? 'tok' : 'tw') + '">' + seaG.toFixed(1) + '% (' + fM(seaN, p.sym) + ')</div></div><div class="stat-box"><div class="l">✈️ 空运净利</div><div class="v tnum ' + (airG >= 15 ? 'tt' : 'td') + '">' + airG.toFixed(1) + '% (' + fM(airN, p.sym) + ')</div></div></div></div></div>';
@@ -1328,16 +1712,45 @@
     }
     function quickLog(store, site, asin, cat, title) {
       const p = findP(store + ':' + site + ':' + asin);
-      S.ops.tasks.unshift({ id: 't' + Date.now(), date: todayStr(), store: store, site: site, asin: asin, msku: p ? p.msku : '', owner: p ? p.principal : '', cat: cat, title: title, status: 'todo', rev: '', base: p ? { vel: p.vel, cvr: p.w.d7.cvr || p.cvr, om: p.w.d7.om || p.gm, avail: p.avail } : null });
+      const base = p ? { vel: p.vel, cvr: p.w.d7.cvr || p.cvr, om: p.w.d7.om || p.gm, avail: p.avail } : null;
+      const item = p ? { key: p.store + ':' + p.site + ':' + p.asin, store: p.store, site: p.site, asin: p.asin, msku: p.msku, owner: p.principal, base: base } : null;
+      S.ops.tasks.unshift({ id: 't' + Date.now(), date: todayStr(), store: store, site: site, asin: asin, msku: p ? p.msku : '', owner: p ? p.principal : '', cat: cat, title: title, status: 'todo', rev: '', base: base, items: item ? [item] : [] });
       saveOps(); render(); toast('已记入「每日复盘」并拍下当前基线');
     }
     function addTask() {
       const el = document.getElementById('tTitle');
       const title = (el ? el.value : '').trim();
       if (!title) { toast('请输入今日操作内容'); return; }
-      const p = S.dPickKey ? findP(S.dPickKey) : null;
-      S.ops.tasks.unshift({ id: 't' + Date.now(), date: todayStr(), store: p ? p.store : 'Giga', site: p ? p.site : (S.site === 'ALL' ? 'US' : S.site), asin: p ? p.asin : '', msku: p ? p.msku : '', owner: p ? p.principal : (S.owner === 'all' ? '' : S.owner), cat: S.dCat, title: title, status: 'todo', rev: '', base: p ? { vel: p.vel, cvr: p.w.d7.cvr || p.cvr, om: p.w.d7.om || p.gm, avail: p.avail } : null });
-      saveOps(); render(); toast('已保存事项');
+      const items = (S.dPickKeys || []).map(function (k) {
+        const p = findP(k);
+        if (!p) return null;
+        return {
+          key: p.store + ':' + p.site + ':' + p.asin,
+          store: p.store, site: p.site, asin: p.asin, msku: p.msku, owner: p.principal,
+          base: { vel: p.vel, cvr: p.w.d7.cvr || p.cvr, om: p.w.d7.om || p.gm, avail: p.avail }
+        };
+      }).filter(Boolean);
+      const first = items[0] || null;
+      S.ops.tasks.unshift({
+        id: 't' + Date.now(),
+        date: todayStr(),
+        store: first ? first.store : 'Giga',
+        site: first ? first.site : (S.site === 'ALL' ? 'US' : S.site),
+        asin: items.length === 1 ? first.asin : '',
+        msku: items.length === 1 ? first.msku : (items.length > 1 ? (items.length + '款联动') : ''),
+        owner: first ? first.owner : (S.owner === 'all' ? '' : S.owner),
+        cat: S.dCat,
+        title: title,
+        status: 'todo',
+        rev: '',
+        base: items.length === 1 ? first.base : null,
+        items: items
+      });
+      if (first) S.revKey = first.key;
+      S.dPickKeys = [];
+      S.dPickOpen = false;
+      saveOps(); render();
+      toast(items.length > 1 ? ('已保存事项并同步为 ' + items.length + ' 款 SKU 拍下基线') : '已保存事项');
     }
     function togTask(id, ck) { const t = S.ops.tasks.find(function (x) { return x.id === id; }); if (t) { t.status = ck ? 'done' : 'todo'; saveOps(); render(); } }
     function updTaskRev(id, v) { const t = S.ops.tasks.find(function (x) { return x.id === id; }); if (t) { t.rev = v; saveOps(); toast('已保存复盘结论'); } }
@@ -1349,6 +1762,25 @@
     function copySeasonRoots(sid, withPre) { const sel = getData().ads.roots.find(function (r) { return r.seasonId === sid; }); if (!sel) return; const set = {}; sel.irrelevantRoots.forEach(function (r) { set[r.root] = 1; }); if (withPre) sel.presetConflictRoots.forEach(function (r) { set[r.root] = 1; }); const arr = Object.keys(set); copyTxt(arr.join('\n'), sel.seasonName + ' 否词根(' + arr.length + ')'); }
     function expRootsCsv(sid) { const sel = getData().ads.roots.find(function (r) { return r.seasonId === sid; }); if (!sel) return; const picked = S.rootPicked[sid] || {}; const arr = Object.keys(picked).filter(function (k) { return picked[k]; }); dlCsv('root-negate-' + sid + '.csv', ['Season', 'Root', 'MatchType'], arr.map(function (r) { return [sel.seasonName, r, 'negativePhrase']; })); }
     function expPoolCsv() { const d = getData(); const pool = (S.expKind === 'head' ? d.ads.exp.head : d.ads.exp.lt).filter(function (t) { return (S.expSea === 'all' || t.seasonId === S.expSea) && (!S.expOnlyNew || !t.alreadyExact); }); dlCsv('expand-' + S.expKind + '.csv', ['Site', 'Season', 'Owner', 'Keyword', 'Match', 'Bid', 'Orders', 'CVR', 'ACoS'], pool.map(function (t) { return [t.site, t.seasonName, t.principal, t.query, 'exact', t.suggestedBid, t.orders, t.cvr, t.acos]; })); }
+    function togSkuRoot(skuKey, root) { if (!S.skuRootPicked[skuKey]) S.skuRootPicked[skuKey] = {}; S.skuRootPicked[skuKey][root] = !S.skuRootPicked[skuKey][root]; render(); }
+    function pickAllSkuPre(skuKey) {
+      const a = getData().ads.byAsin.find(function (x) { return (x.site + ':' + x.asin) === skuKey; });
+      if (!a) return;
+      if (!S.skuRootPicked[skuKey]) S.skuRootPicked[skuKey] = {};
+      (a.presetRoots || []).forEach(function (r) { S.skuRootPicked[skuKey][r.root] = true; });
+      render(); toast('已全选该款前置互斥词根');
+    }
+    function expSkuRootsCsv(skuKey, msku) {
+      const picked = S.skuRootPicked[skuKey] || {};
+      const arr = Object.keys(picked).filter(function (k) { return picked[k]; });
+      dlCsv('sku-negate-roots-' + (msku || skuKey) + '.csv', ['MSKU', 'Root', 'MatchType'], arr.map(function (r) { return [msku, r, 'negativePhrase']; }));
+    }
+    function expSkuPoolCsv(msku) {
+      const rows = window._skuExpRows || [];
+      dlCsv('sku-expand-' + (msku || 'sku') + '.csv', ['MSKU', 'Keyword', 'Type', 'Source', 'Match', 'SuggestedBid', 'Orders', 'CVR', 'ACoS'], rows.map(function (t) {
+        return [msku, t.query, (t.wordCount <= 3 ? 'Head' : 'LongTail'), (t.fromSelf ? 'Self' : 'SameSeason'), 'exact', t.suggestedBid, t.orders, t.cvr, t.acos];
+      }));
+    }
 
     function renderGSearch(val) {
       const dd = document.getElementById('gSearchDD');
