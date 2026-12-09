@@ -455,12 +455,12 @@
       expKind: 'head', expOnlyNew: true, expSea: 'all',
       // Pacing (Season tabs + Model # Asc + 50-day exact daily matrix!)
       pSea: 'all', pMode: 'matrix', // matrix | shipments
-      pFil: 'all', pShowClear: false, pSort: 'num', velMode: 'weighted', pQ: '', pExp: {},
+      pFil: 'all', pShowClear: false, pShowZero: false, pSort: 'num', velMode: 'weighted', pQ: '', pExp: {},
       // Listing (Giga + InGozen, No-image = Future New, Zero Halloween/Fall!)
       lShop: 'all', lScope: 'need_img', // need_img | no_img_all | future_all
       lSea: 'all', lShowReady: false, lQ: '',
       // Profit & Profit Anomaly (7/14/30d)
-      prScope: 'future', prWin: 'd7', prGrd: 'all', prSort: 'profit', prQ: '',
+      prScope: 'future', prWin: 'd7', prGrd: 'all', prSort: 'profit', prQ: '', prShowZero: false,
       anWin: 'd7', anScope: 'focus', anType: 'all', anQ: '', tProfWin: 'd7',
       // New Product Pricing Calculator (Numeric Model Order, Multi-Suffix Takes Highest/_ZUHE Cost, FBA + FBM!)
       prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
@@ -1281,9 +1281,16 @@
     }
 
     // ==================== 3. 50-DAY PACING (FULL-WIDTH 50-DAY DAILY NUMBERS MATRIX + ACTIVE SHIPMENTS) ====================
+    function hasSalesOrInbound(p) {
+      return Boolean((p.w && p.w.d30 && p.w.d30.vol > 0) || p.vel > 0 || p.inb > 0);
+    }
     function rPacing(d, sig) {
       const gigaRows = sig.pRows.filter(function (x) { return x.p.store === 'Giga' || x.p.inb > 0; });
-      const baseRows = gigaRows.filter(function (x) { return S.pShowClear || !isEndingLowStock(x.p); });
+      const baseRows = gigaRows.filter(function (x) {
+        if (!S.pShowClear && isEndingLowStock(x.p)) return false;
+        if (!S.pShowZero && !hasSalesOrInbound(x.p)) return false;
+        return true;
+      });
 
       const sCnt = {};
       baseRows.forEach(function (x) { sCnt[x.p.seasonId] = (sCnt[x.p.seasonId] || 0) + 1; });
@@ -1301,6 +1308,7 @@
         + '<button class="btn btn-sm" onclick="S.pSort=(S.pSort===\'num\'?\'urg\':\'num\');render()">' + (S.pSort === 'num' ? '🔢 编号从小到大' : '🔥 断货紧迫优先') + '</button>'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.velMode=this.value;render()"><option value="weighted"' + (S.velMode === 'weighted' ? ' selected' : '') + '>加权日销(50/30/20)</option><option value="d7"' + (S.velMode === 'd7' ? ' selected' : '') + '>7日均</option><option value="d14"' + (S.velMode === 'd14' ? ' selected' : '') + '>14日均</option><option value="d30"' + (S.velMode === 'd30' ? ' selected' : '') + '>30日均</option></select>'
         + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.pShowClear ? 'checked' : '') + ' onchange="S.pShowClear=this.checked;render()"/> 含2月内清货尾款</label>'
+        + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.pShowZero ? 'checked' : '') + ' onchange="S.pShowZero=this.checked;render()"/> 含0销0在途</label>'
         + '<input data-fk="p_q" class="ctl" style="width:145px;padding:4px 8px" value="' + esc(S.pQ) + '" oninput="onSearchInp(function(){S.pQ=event.target.value})" oncompositionend="window._ime=false;S.pQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
 
       if (S.pMode === 'shipments') {
@@ -1454,7 +1462,8 @@
     // ==================== 5. NEW PRODUCT PROFIT (7/14/30d ORDER PROFIT) ====================
     function rProfit(d) {
       const base = d.products.filter(function (p) {
-        if (p.store === 'InGozen' && p.w.d30.vol === 0 && S.prScope !== 'all') return false;
+        if (!S.prShowZero && !hasSalesOrInbound(p)) return false;
+        if (p.store === 'InGozen' && p.w.d30.vol === 0 && p.inb === 0 && S.prScope !== 'all') return false;
         if (S.prScope === 'future') return p.fw.f27;
         if (S.prScope === 'focus') return isFocusCatalog(p);
         return true;
@@ -1475,6 +1484,7 @@
       const ctl = '<div class="row-b"><div class="pills"><button class="pill ' + (S.prScope === 'future' ? 'on-ac' : '') + '" onclick="S.prScope=\'future\';render()">🌸 未来窗口期新品（含历年老款）</button><button class="pill ' + (S.prScope === 'focus' ? 'on-ac' : '') + '" onclick="S.prScope=\'focus\';render()">🌿 窗口期 + 四季</button><button class="pill ' + (S.prScope === 'all' ? 'on' : '') + '" onclick="S.prScope=\'all\';render()">全部款</button></div>'
         + '<div class="row-w"><div class="seg" style="width:176px"><button class="seg-b ' + (wk === 'd7' ? 'on' : '') + '" onclick="S.prWin=\'d7\';render()">7天利润</button><button class="seg-b ' + (wk === 'd14' ? 'on' : '') + '" onclick="S.prWin=\'d14\';render()">14天利润</button><button class="seg-b ' + (wk === 'd30' ? 'on' : '') + '" onclick="S.prWin=\'d30\';render()">30天利润</button></div>'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.prSort=this.value;render()"><option value="profit"' + (S.prSort === 'profit' ? ' selected' : '') + '>按订单毛利额</option><option value="margin"' + (S.prSort === 'margin' ? ' selected' : '') + '>按订单毛利率</option><option value="vol"' + (S.prSort === 'vol' ? ' selected' : '') + '>按销量</option><option value="num"' + (S.prSort === 'num' ? ' selected' : '') + '>按编号升序</option></select>'
+        + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.prShowZero ? 'checked' : '') + ' onchange="S.prShowZero=this.checked;render()"/> 含0销0在途</label>'
         + '<input data-fk="pr_q" class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.prQ) + '" oninput="onSearchInp(function(){S.prQ=event.target.value})" oncompositionend="window._ime=false;S.prQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
 
       return '<div class="stack">' + ctl + gBar + '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr><th>SKU / 未来节日</th><th>近' + wk.slice(1) + 'd订单毛利</th><th>订单毛利率 (7/14/30d)</th><th>转化 / 库存</th><th>定级与备货建议</th><th>测算</th></tr></thead><tbody>'
