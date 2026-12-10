@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GooseOps 4.5 · 美加鹅服提效工作台 (SKU联动否词拓词 + 多SKU复盘 + 新品定价测算)</title>
+  <title>GooseOps 4.6 · 美加鹅服提效工作台（全盘采购库存总览 · FBA+FBM定价测算 · SKU联动否词拓词）</title>
   <meta name="description" content="美加双站门廊鹅服运营工作台：今日聚焦、每日复盘前置、广告SVG可视化与先选品定位异常活动、50天每日库存数字矩阵、Giga+InGozen双店铺新品图片进度与7/14/30天订单利润定级。" />
   <style>
     :root {
@@ -368,7 +368,7 @@
       <div class="brand">
         <div class="logo">G</div>
         <div>
-          <div class="brand-t">GooseOps 4.5</div>
+          <div class="brand-t">GooseOps 4.6</div>
           <div class="brand-s">Giga + InGozen 双店</div>
         </div>
       </div>
@@ -464,6 +464,8 @@
       anWin: 'd7', anScope: 'focus', anType: 'all', anQ: '', tProfWin: 'd7',
       // New Product Pricing Calculator (Numeric Model Order, Multi-Suffix Takes Highest/_ZUHE Cost, FBA + FBM!)
       prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
+      // Full-Chain Inventory & Procurement Ledger
+      inv: { sea: 'all', scope: 'active', sort: 'num', q: '' },
       // Drawer
       dKey: null, sCost: 0, sSea: 0, sAir: 0
     };
@@ -725,6 +727,7 @@
         { grp: '核心业务流' },
         { id: 'ads', ic: '🎯', t: '广告提效', c: sig.abnAsins.length, u: sig.adBad.length > 0 },
         { id: 'pacing', ic: '🚢', t: '断货控速', c: sig.paceUrg.length, u: sig.paceUrg.length > 0 },
+        { id: 'inventory', ic: '📦', t: '全盘库存总览', c: (DATA && DATA.inventoryLedger ? DATA.inventoryLedger.length : 0), u: false },
         { id: 'listing', ic: '🎨', t: '新品图片', c: sig.imgSprint.length, u: sig.imgSprint.length > 0 },
         { id: 'anomaly', ic: '⚠️', t: '利润异常', c: pAn7, u: pAn7 > 0 },
         { id: 'profit', ic: '💰', t: '新品定级', c: sig.sGrade.length, u: false },
@@ -743,6 +746,7 @@
       daily: ['每日事项与多 SKU 联动复盘', '一个举动可多选多个 SKU 同步拍下基线，零下拉框，右侧按单品追踪操作前后变化'],
       ads: ['广告提效中心（选品联动否词根 & 拓词）', '选定 SKU 即联动异常活动、全属性不符否定词根（不限花费）与高转化拓词'],
       pacing: ['断货控速（50天逐日递减）', '按季节分类 · 编号从小到大排序 · 实时FBA可售 + 仅未接收真在途'],
+      inventory: ['全盘采购 & 库存总览（采购 · 到货 · 国内仓 · FBA在途 · FBA在库 · 已销售）', '全链路打通领星采购报表 + 国内惠州仓现货 + 美加4店铺FBA在途/在库/销量，一屏把握全盘库存'],
       listing: ['新品图片 & Listing 进度', '定位 Giga + InGozen 双店铺：无主图 SKU 全部视为未来新品，剔除万圣/秋季老品'],
       anomaly: ['利润异常监控（7 / 14 / 30 天订单利润）', '默认聚焦未来窗口期 + 四季常青产品，自动标记订单亏损、低毛利(<15%)与7天毛利骤降'],
       profit: ['新品定级与备货（7/14/30天订单利润）', '未来窗口期所有产品（含历年老款）统一按领星订单利润定级'],
@@ -780,6 +784,7 @@
         else if (S.tab === 'daily') html = rDaily(d, sig);
         else if (S.tab === 'ads') html = rAds(d, sig);
         else if (S.tab === 'pacing') html = rPacing(d, sig);
+        else if (S.tab === 'inventory') html = rInventory(d, sig);
         else if (S.tab === 'listing') html = rListing(d, sig);
         else if (S.tab === 'anomaly') html = rAnomaly(d, sig);
         else if (S.tab === 'pricing') html = rPricing(d, sig);
@@ -1347,6 +1352,169 @@
               return '<td class="tnum ' + cls + '">' + t.stock + (t.inc > 0 ? ('<div style="font-size:9.5px">+' + t.inc + '</div>') : '') + '</td>';
             }).join('') + '</tr>';
         }).join('') || '<tr><td colspan="51" class="empty">当前季节筛选下暂无 SKU</td></tr>') + '</tbody></table></div></div></div>';
+    }
+
+    // ==================== 3B. FULL-CHAIN INVENTORY & PROCUREMENT LEDGER (采购·到货·国内仓·FBA在途·FBA在库·已销售) ====================
+    function expInvCsv() {
+      const rows = window._invExportRows || [];
+      dlCsv('goose-inventory-ledger-' + S.site + '.csv',
+        ['编号', '主SKU', 'MSKU', '中文品名', '负责人', '季节', '累计采购', '已到货', '工厂待到货', '逾期未到', '国内仓现货', 'FBA在途', 'FBA可售', 'FBA调拨中', '累计已销售', '近30天销量', '近7天销量', '日均销量', '消化率%', '全盘总库存(含待到)', 'FBA含在途可售天', '全盘可售天', '采购总额(RMB)'],
+        rows.map(function (r) {
+          return [r.x.code, r.x.pickSku, r.x.msku, r.x.cnName, r.x.principal, r.x.seasonName, r.x.purQty, r.x.recvQty, r.x.waitQty, r.x.overdueQty, r.x.localTotal, r.inb, r.avail, r.fcRes, r.soldTotal, r.sold30, r.sold7, r.vel, r.sellThrough, r.totalPipe, r.dosFba >= 999 ? '' : r.dosFba, r.dosAll >= 999 ? '' : r.dosAll, r.x.purAmtRmb];
+        })
+      );
+    }
+    function rInventory(d) {
+      const led = (DATA && DATA.inventoryLedger) || [];
+      if (!led.length) {
+        const isOld = !DATA || !DATA.serverVersion || DATA.serverVersion < '4.6';
+        return '<div class="card c-pad empty" style="max-width:660px;margin:20px auto;text-align:left">'
+          + '<div class="b" style="font-size:15.5px;margin-bottom:8px">' + (isOld ? '⚠️ 请重启新版后台（GooseOps 4.6）以加载全盘采购与库存数据' : '暂无全盘库存数据') + '</div>'
+          + '<div class="sub" style="line-height:1.8">' + (isOld ? '双击文件夹里的 <b>一键更新GooseOps.bat</b> 或 <b>启动GooseOps.bat</b>，会自动重启后台并拉取领星采购报表 + 国内仓库存 + 美加 FBA 库存。' : '请点击右上角「🔄 实时刷新领星」同步最新数据。') + '</div></div>';
+      }
+
+      const siteLabel = S.site === 'US' ? '美站 US' : S.site === 'CA' ? '加站 CA' : '美+加合并';
+      const rowsAll = led.filter(function (x) {
+        return S.owner === 'all' || x.principal === S.owner;
+      }).map(function (x) {
+        const u = x.us || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold7: 0, vel: 0 };
+        const ca = x.ca || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold7: 0, vel: 0 };
+        const avail = S.site === 'US' ? u.avail : S.site === 'CA' ? ca.avail : (u.avail + ca.avail);
+        const fcRes = S.site === 'US' ? u.fcRes : S.site === 'CA' ? ca.fcRes : (u.fcRes + ca.fcRes);
+        const inb = S.site === 'US' ? u.inb : S.site === 'CA' ? ca.inb : (u.inb + ca.inb);
+        const soldTotal = S.site === 'US' ? u.soldTotal : S.site === 'CA' ? ca.soldTotal : (u.soldTotal + ca.soldTotal);
+        const sold30 = S.site === 'US' ? u.sold30 : S.site === 'CA' ? ca.sold30 : (u.sold30 + ca.sold30);
+        const sold7 = S.site === 'US' ? u.sold7 : S.site === 'CA' ? ca.sold7 : (u.sold7 + ca.sold7);
+        const vel = Math.round((S.site === 'US' ? u.vel : S.site === 'CA' ? ca.vel : (u.vel + ca.vel)) * 100) / 100;
+        const fbaTotal = avail + fcRes;
+        const totalOnHand = x.localTotal + inb + fbaTotal;
+        const totalPipe = x.waitQty + totalOnHand;
+        const sellThrough = x.purQty > 0 ? Math.min(100, Math.round(soldTotal / x.purQty * 1000) / 10) : 0;
+        const dosFba = vel > 0 ? Math.round((fbaTotal + inb) / vel) : ((fbaTotal + inb) > 0 ? 999 : 0);
+        const dosAll = vel > 0 ? Math.round(totalPipe / vel) : (totalPipe > 0 ? 999 : 0);
+        const isActive = (x.purQty > 0 || totalPipe > 0 || soldTotal > 0 || sold30 > 0);
+        const isLowFba = vel >= 0.3 && dosFba <= 30;
+        const isSlow = totalOnHand >= 150 && (vel < 0.5 || dosAll >= 150);
+        let statusTag = '<span class="tag tag-n">静默/筹备</span>';
+        if (x.overdueQty > 0) statusTag = '<span class="tag tag-dg">🔴 采购逾期 ' + x.overdueQty + '</span>';
+        else if (isLowFba && x.waitQty === 0 && x.localTotal < 30) statusTag = '<span class="tag tag-dg">🚨 需返单(FBA ' + dosFba + '天)</span>';
+        else if (isLowFba && (x.localTotal >= 30 || x.waitQty > 0)) statusTag = '<span class="tag tag-wn">📦 速发FBA(国内有货/待到)</span>';
+        else if (isSlow) statusTag = '<span class="tag tag-wn">⚠️ 压货/慢动销</span>';
+        else if (x.waitQty > 0) statusTag = '<span class="tag tag-in">🏭 工厂生产中</span>';
+        else if (inb > 0) statusTag = '<span class="tag tag-ac">🚢 大货在途</span>';
+        else if (fbaTotal > 0 && vel > 0) statusTag = '<span class="tag tag-ok">✅ 库存健康</span>';
+        return { x: x, u: u, ca: ca, avail: avail, fcRes: fcRes, fbaTotal: fbaTotal, inb: inb, soldTotal: soldTotal, sold30: sold30, sold7: sold7, vel: vel, totalOnHand: totalOnHand, totalPipe: totalPipe, sellThrough: sellThrough, dosFba: dosFba, dosAll: dosAll, isActive: isActive, isLowFba: isLowFba, isSlow: isSlow, statusTag: statusTag };
+      });
+
+      const activeRows = rowsAll.filter(function (r) { return r.isActive; });
+      const sCnt = {};
+      activeRows.forEach(function (r) { sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
+      const seaBar = '<div class="pills">'
+        + '<button class="pill ' + (S.inv.sea === 'all' ? 'on' : '') + '" onclick="S.inv.sea=\'all\';render()">全部季节 (' + activeRows.length + ')</button>'
+        + d.seasons.filter(function (s) { return sCnt[s.id]; }).map(function (s) {
+          return '<button class="pill ' + (S.inv.sea === s.id ? 'on-ac' : '') + '" onclick="S.inv.sea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
+        }).join('') + '</div>';
+
+      const q = (S.inv.q || '').trim().toLowerCase();
+      const fil = rowsAll.filter(function (r) {
+        if (S.inv.scope === 'active' && !r.isActive) return false;
+        if (S.inv.scope === 'wait' && r.x.waitQty <= 0) return false;
+        if (S.inv.scope === 'local' && r.x.localTotal <= 0) return false;
+        if (S.inv.scope === 'inb' && r.inb <= 0) return false;
+        if (S.inv.scope === 'low_fba' && !r.isLowFba) return false;
+        if (S.inv.scope === 'slow' && !r.isSlow) return false;
+        if (S.inv.sea !== 'all' && r.x.seasonId !== S.inv.sea) return false;
+        return !q || (r.x.code + ' ' + r.x.shortNum + ' ' + r.x.pickSku + ' ' + r.x.msku + ' ' + r.x.cnName + ' ' + r.x.seasonName + ' ' + r.x.principal).toLowerCase().indexOf(q) !== -1;
+      }).sort(function (a, b) {
+        if (S.inv.sort === 'wait') return b.x.waitQty - a.x.waitQty || a.x.sortNum - b.x.sortNum;
+        if (S.inv.sort === 'pur') return b.x.purQty - a.x.purQty || a.x.sortNum - b.x.sortNum;
+        if (S.inv.sort === 'pipe') return b.totalPipe - a.totalPipe || a.x.sortNum - b.x.sortNum;
+        if (S.inv.sort === 'local') return b.x.localTotal - a.x.localTotal || a.x.sortNum - b.x.sortNum;
+        if (S.inv.sort === 'sold30') return b.sold30 - a.sold30 || a.x.sortNum - b.x.sortNum;
+        if (S.inv.sort === 'dos') return (a.dosFba || 9999) - (b.dosFba || 9999) || b.vel - a.vel;
+        if (S.inv.sort === 'num_desc') return b.x.sortNum - a.x.sortNum;
+        return a.x.sortNum - b.x.sortNum;
+      });
+      window._invExportRows = fil;
+
+      // Aggregate KPIs for current filtered rows
+      let tPur = 0, tPurAmt = 0, tRecv = 0, tWait = 0, tWaitAmt = 0, tLocal = 0, tLocalCost = 0, tInb = 0, tAvail = 0, tFcRes = 0, tSoldTot = 0, tSold30 = 0;
+      fil.forEach(function (r) {
+        tPur += r.x.purQty; tPurAmt += r.x.purAmtRmb; tRecv += r.x.recvQty; tWait += r.x.waitQty; tWaitAmt += r.x.waitAmtRmb;
+        tLocal += r.x.localTotal; tLocalCost += r.x.localCostRmb; tInb += r.inb; tAvail += r.avail; tFcRes += r.fcRes;
+        tSoldTot += r.soldTotal; tSold30 += r.sold30;
+      });
+      const fWan = function (v) { return v >= 10000 ? ('¥' + (v / 10000).toFixed(1) + '万') : ('¥' + Math.round(v).toLocaleString('en-US')); };
+      const kpiBar = '<div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px">'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🛒 累计采购总量</div><div class="v tnum" style="font-size:18px">' + tPur.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">' + fWan(tPurAmt) + '</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🏭 已到货 / 工厂待到货</div><div class="v tnum" style="font-size:18px"><span class="tok">' + tRecv.toLocaleString('en-US') + '</span> / <span class="tw">' + tWait.toLocaleString('en-US') + '</span></div><div class="sub" style="margin-top:2px">待交货 ' + fWan(tWaitAmt) + '</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🏠 国内仓现货</div><div class="v tnum tt" style="font-size:18px">' + tLocal.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">货值 ' + fWan(tLocalCost) + '</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🚢 FBA 真在途 (' + siteLabel + ')</div><div class="v tnum" style="font-size:18px;color:#2563EB">' + tInb.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">未接收在途货件</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📦 FBA 在库 (' + siteLabel + ')</div><div class="v tnum tok" style="font-size:18px">' + tAvail.toLocaleString('en-US') + '<span class="sub"> 可售</span></div><div class="sub" style="margin-top:2px">调拨/预留 +' + tFcRes.toLocaleString('en-US') + '</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📈 累计已销售 (' + siteLabel + ')</div><div class="v tnum" style="font-size:18px">' + tSoldTot.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">近30天 <b class="tt">' + tSold30.toLocaleString('en-US') + '</b> 件</div></div>'
+        + '</div>';
+
+      const waitCnt = activeRows.filter(function (r) { return r.x.waitQty > 0; }).length;
+      const locCnt = activeRows.filter(function (r) { return r.x.localTotal > 0; }).length;
+      const inbCnt = activeRows.filter(function (r) { return r.inb > 0; }).length;
+      const lowCnt = activeRows.filter(function (r) { return r.isLowFba; }).length;
+      const slowCnt = activeRows.filter(function (r) { return r.isSlow; }).length;
+
+      const ctl = '<div class="row-b"><div class="pills">'
+        + '<button class="pill ' + (S.inv.scope === 'active' ? 'on-ac' : '') + '" onclick="S.inv.scope=\'active\';render()">有效款 (' + activeRows.length + ')</button>'
+        + '<button class="pill ' + (S.inv.scope === 'wait' ? 'on-ac' : '') + '" onclick="S.inv.scope=\'wait\';render()">🏭 工厂待到货 (' + waitCnt + ')</button>'
+        + '<button class="pill ' + (S.inv.scope === 'local' ? 'on-ac' : '') + '" onclick="S.inv.scope=\'local\';render()">🏠 国内仓有货 (' + locCnt + ')</button>'
+        + '<button class="pill ' + (S.inv.scope === 'inb' ? 'on-ac' : '') + '" onclick="S.inv.scope=\'inb\';render()">🚢 FBA在途 (' + inbCnt + ')</button>'
+        + '<button class="pill ' + (S.inv.scope === 'low_fba' ? 'on-dg' : '') + '" onclick="S.inv.scope=\'low_fba\';render()">🚨 FBA低库存≤30天 (' + lowCnt + ')</button>'
+        + '<button class="pill ' + (S.inv.scope === 'slow' ? 'on-dg' : '') + '" onclick="S.inv.scope=\'slow\';render()">⚠️ 慢动销/压货 (' + slowCnt + ')</button>'
+        + '<button class="pill ' + (S.inv.scope === 'all' ? 'on' : '') + '" onclick="S.inv.scope=\'all\';render()">全部含空壳 (' + rowsAll.length + ')</button>'
+        + '</div><div class="row-w">'
+        + '<select class="ctl" style="padding:4px 8px" onchange="S.inv.sort=this.value;render()">'
+        + '<option value="num"' + (S.inv.sort === 'num' ? ' selected' : '') + '>🔢 编号从小到大</option>'
+        + '<option value="num_desc"' + (S.inv.sort === 'num_desc' ? ' selected' : '') + '>🆕 最新编号在前</option>'
+        + '<option value="wait"' + (S.inv.sort === 'wait' ? ' selected' : '') + '>🏭 工厂待到货最多</option>'
+        + '<option value="local"' + (S.inv.sort === 'local' ? ' selected' : '') + '>🏠 国内仓现货最多</option>'
+        + '<option value="pipe"' + (S.inv.sort === 'pipe' ? ' selected' : '') + '>📦 全盘总库存最多</option>'
+        + '<option value="pur"' + (S.inv.sort === 'pur' ? ' selected' : '') + '>🛒 累计采购最多</option>'
+        + '<option value="sold30"' + (S.inv.sort === 'sold30' ? ' selected' : '') + '>🔥 近30天销量最多</option>'
+        + '<option value="dos"' + (S.inv.sort === 'dos' ? ' selected' : '') + '>🚨 FBA可售天数最短</option>'
+        + '</select>'
+        + '<input data-fk="inv_q" class="ctl" style="width:170px;padding:4px 8px" value="' + esc(S.inv.q) + '" oninput="onSearchInp(function(){S.inv.q=event.target.value})" oncompositionend="window._ime=false;S.inv.q=this.value;render()" placeholder="搜编号/MSKU/中文名..." />'
+        + '<button class="btn btn-sm btn-p" onclick="expInvCsv()">⬇ 导出全盘CSV</button>'
+        + '</div></div>';
+
+      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📦 全盘采购 &amp; 库存台账（共 ' + fil.length + ' 款 · 亚马逊口径：' + siteLabel + ' · 采购/国内仓为产品总盘子）</h2><div class="row-w sub" style="font-size:11px;gap:10px"><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#10B981;margin-right:3px"></i>已销售</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#0D7A6F;margin-right:3px"></i>FBA在库</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#3B82F6;margin-right:3px"></i>FBA在途</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#8B5CF6;margin-right:3px"></i>国内仓</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#F59E0B;margin-right:3px"></i>待到货</span></div></div>'
+        + '<div class="tw" style="max-height:70vh"><table class="ct"><thead><tr>'
+        + '<th>产品 / 编号 / 季节</th><th>累计采购</th><th>已到货 / 待到货</th><th>国内仓现货</th><th>FBA 在途</th><th>FBA 在库</th><th>已销售 (累计/30d/7d)</th><th>全盘结构 &amp; 可售天数</th><th>状态</th>'
+        + '</tr></thead><tbody>'
+        + (fil.map(function (r) {
+          const x = r.x;
+          const barTot = Math.max(1, r.soldTotal + r.fbaTotal + r.inb + x.localTotal + x.waitQty);
+          const pct = function (n) { return (n / barTot * 100).toFixed(1); };
+          const bar = '<div style="display:flex;height:7px;border-radius:4px;overflow:hidden;background:#EFECE4;width:130px;margin-top:4px">'
+            + (r.soldTotal > 0 ? '<div style="width:' + pct(r.soldTotal) + '%;background:#10B981" title="已销售 ' + r.soldTotal + '"></div>' : '')
+            + (r.fbaTotal > 0 ? '<div style="width:' + pct(r.fbaTotal) + '%;background:#0D7A6F" title="FBA在库 ' + r.fbaTotal + '"></div>' : '')
+            + (r.inb > 0 ? '<div style="width:' + pct(r.inb) + '%;background:#3B82F6" title="FBA在途 ' + r.inb + '"></div>' : '')
+            + (x.localTotal > 0 ? '<div style="width:' + pct(x.localTotal) + '%;background:#8B5CF6" title="国内仓 ' + x.localTotal + '"></div>' : '')
+            + (x.waitQty > 0 ? '<div style="width:' + pct(x.waitQty) + '%;background:#F59E0B" title="工厂待到货 ' + x.waitQty + '"></div>' : '')
+            + '</div>';
+          const drClick = x.asin ? (' onclick="openDrawer(\'' + x.store + ':' + (S.site === 'CA' ? 'CA' : 'US') + ':' + x.asin + '\')" style="cursor:pointer"') : '';
+          return '<tr>'
+            + '<td style="min-width:230px"><div class="row-w" style="flex-wrap:nowrap;gap:9px"' + drClick + '>' + (x.asin ? imgT(x.asin, 38, !x.hasImg) : '<div class="thp" style="width:38px;height:38px">' + esc(x.shortNum) + '</div>')
+            + '<div style="min-width:0"><div class="b" style="font-size:12.5px">' + esc(x.code) + ' <span class="sub" style="font-weight:500">' + esc(x.msku !== x.pickSku ? x.msku : x.pickSku) + '</span></div>'
+            + '<div class="sub" style="font-size:11px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName) + '</div>'
+            + '<div class="sub" style="font-size:10.5px">' + esc(x.principal + ' · ' + x.seasonName) + '</div></div></div></td>'
+            + '<td class="tnum"><div class="b">' + x.purQty.toLocaleString('en-US') + '</div><div class="sub">' + (x.purAmtRmb > 0 ? fWan(x.purAmtRmb) : '-') + '</div></td>'
+            + '<td class="tnum"><div class="tok b">已到 ' + x.recvQty.toLocaleString('en-US') + '</div>' + (x.waitQty > 0 ? ('<div class="tw b">待到 ' + x.waitQty.toLocaleString('en-US') + '</div>') : '<div class="sub">待到 0</div>') + '</td>'
+            + '<td class="tnum"><div class="b ' + (x.localTotal > 0 ? 'tt' : 'sub') + '">' + x.localAvail.toLocaleString('en-US') + '</div>' + (x.localLock > 0 ? ('<div class="sub">锁 +' + x.localLock + '</div>') : '<div class="sub">' + (x.localCostRmb > 0 ? fWan(x.localCostRmb) : '-') + '</div>') + '</td>'
+            + '<td class="tnum"><div class="b" style="color:' + (r.inb > 0 ? '#2563EB' : 'var(--ink-3)') + '">' + r.inb.toLocaleString('en-US') + '</div>' + (S.site === 'ALL' && (r.u.inb > 0 || r.ca.inb > 0) ? ('<div class="sub">美' + r.u.inb + '/加' + r.ca.inb + '</div>') : '') + '</td>'
+            + '<td class="tnum"><div class="b ' + (r.avail > 0 ? 'tok' : 'sub') + '">' + r.avail.toLocaleString('en-US') + '</div>' + (r.fcRes > 0 ? ('<div class="sub">调拨 +' + r.fcRes + '</div>') : (S.site === 'ALL' && (r.u.avail > 0 || r.ca.avail > 0) ? ('<div class="sub">美' + r.u.avail + '/加' + r.ca.avail + '</div>') : '')) + '</td>'
+            + '<td class="tnum"><div class="b">' + r.soldTotal.toLocaleString('en-US') + ' <span class="sub" style="font-weight:500">(' + r.sellThrough + '%)</span></div><div class="sub">30d <b style="color:var(--ink)">' + r.sold30 + '</b> · 7d ' + r.sold7 + ' · 日销 ' + r.vel + (S.site === 'ALL' && (r.u.soldTotal > 0 || r.ca.soldTotal > 0) ? (' · 美' + r.u.soldTotal + '/加' + r.ca.soldTotal) : '') + '</div></td>'
+            + '<td class="tnum"><div class="b">盘子 ' + r.totalPipe.toLocaleString('en-US') + ' 件</div><div class="sub">FBA ' + (r.dosFba >= 999 ? '∞' : (r.dosFba + '天')) + ' · 全盘 ' + (r.dosAll >= 999 ? '∞' : (r.dosAll + '天')) + '</div>' + bar + '</td>'
+            + '<td style="white-space:nowrap">' + r.statusTag + '</td></tr>';
+        }).join('') || '<tr><td colspan="9" class="empty">当前筛选条件下暂无产品</td></tr>') + '</tbody></table></div></div>';
+
+      return '<div class="stack">' + kpiBar + seaBar + ctl + tbl + '</div>';
     }
 
     // ==================== 4. NEW PRODUCT LISTING / IMAGE (GIGA + INGOZEN, NO-IMAGE = FUTURE NEW!) ====================

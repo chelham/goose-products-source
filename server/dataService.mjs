@@ -222,6 +222,157 @@ export class GooseDataService {
     return Array.isArray(existing?.list) ? existing.list : [];
   }
 
+  async fetchPurchaseReport(forceRefresh = false) {
+    const existing = this.cache.purchaseReportCache;
+    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+      return existing.list;
+    }
+    const endDate = new Date().toISOString().slice(0, 10);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const all = [];
+    for (const prefix of ['HM', 'IG100']) {
+      for (let offset = 0; offset < 1000; offset += 200) {
+        let list = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            if (offset > 0 || attempt > 0) await wait(350);
+            const res = await this.client.action('analytics_show_product_list', {
+              time_type: 1,
+              start_date: '2024-01-01',
+              end_date: endDate,
+              offset,
+              length: 200,
+              search_field: 'sku',
+              search_value: prefix,
+            });
+            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            break;
+          } catch (err) {
+            console.warn(`[fetchPurchaseReport] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
+            if (attempt === 1) list = [];
+          }
+        }
+        if (!list || !list.length) break;
+        for (const r of list) all.push(r);
+        if (list.length < 200) break;
+      }
+    }
+    if (all.length > 0) {
+      this.cache.purchaseReportCache = { fetchedAtMs: Date.now(), list: all };
+      writeCacheFile(this.cache);
+      return all;
+    }
+    return Array.isArray(existing?.list) ? existing.list : [];
+  }
+
+  async fetchLocalWarehouseStock(forceRefresh = false) {
+    const existing = this.cache.localStockCache;
+    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+      return existing.list;
+    }
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const all = [];
+    for (const prefix of ['HM', 'IG100']) {
+      for (let offset = 0; offset < 1000; offset += 200) {
+        let list = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            if (offset > 0 || attempt > 0) await wait(350);
+            const res = await this.client.action('inventory_detail_list', {
+              offset,
+              length: 200,
+              search_field: 'sku',
+              search_value: prefix,
+            });
+            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            break;
+          } catch (err) {
+            console.warn(`[fetchLocalWarehouseStock] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
+            if (attempt === 1) list = [];
+          }
+        }
+        if (!list || !list.length) break;
+        for (const r of list) all.push(r);
+        if (list.length < 200) break;
+      }
+    }
+    if (all.length > 0) {
+      this.cache.localStockCache = { fetchedAtMs: Date.now(), list: all };
+      writeCacheFile(this.cache);
+      return all;
+    }
+    return Array.isArray(existing?.list) ? existing.list : [];
+  }
+
+  async fetchCumulativeSales(shops = [], forceRefresh = false) {
+    const existing = this.cache.cumSalesCache;
+    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 12 * 3600 * 1000 && existing.bySidAsin && existing.bySiteModel) {
+      return existing;
+    }
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const fmt = (d) => d.toISOString().slice(0, 10);
+    // Build non-overlapping <=365-day windows from 2025-01-01 to today
+    const windows = [];
+    let endD = new Date();
+    const minD = new Date('2025-01-01T00:00:00Z');
+    while (endD >= minD) {
+      const startD = new Date(endD.getTime() - 364 * 86400 * 1000);
+      const clamped = startD < minD ? minD : startD;
+      windows.push({ startDate: fmt(clamped), endDate: fmt(endD) });
+      endD = new Date(clamped.getTime() - 86400 * 1000);
+    }
+
+    const bySidAsin = {};
+    const bySiteModel = {};
+    let fetchedRows = 0;
+
+    for (const shop of shops) {
+      if (!shop || !shop.sid) continue;
+      const sid = String(shop.sid);
+      const site = shop.country === 'CA' ? 'CA' : 'US';
+      const currency = shop.currency || (site === 'CA' ? 'CAD' : 'USD');
+      for (const w of windows) {
+        await wait(250);
+        const rows = await this.fetchAllProductPerformance({
+          sid,
+          startDate: w.startDate,
+          endDate: w.endDate,
+          currency,
+        });
+        fetchedRows += rows.length;
+        for (const r of rows) {
+          const vol = Math.round(Number(r.volume || 0));
+          if (vol <= 0) continue;
+          const asin = String(
+            r.asin
+            || (Array.isArray(r.asins) && (r.asins[0]?.asin || r.asins[0]))
+            || (Array.isArray(r.asin_list) && r.asin_list[0])
+            || ''
+          ).trim();
+          if (asin) {
+            const k = `${sid}_${asin}`;
+            bySidAsin[k] = (bySidAsin[k] || 0) + vol;
+          }
+          const mskuStr = String(r.msku_sid_str || '');
+          const modelArr = Array.isArray(r.model) ? r.model.join(' ') : String(r.model || '');
+          const m = `${mskuStr} ${modelArr}`.toUpperCase().match(/(HM\d{4,6}|IG\d{4,6})/);
+          if (m) {
+            const mk = `${site}_${m[1]}`;
+            bySiteModel[mk] = (bySiteModel[mk] || 0) + vol;
+          }
+        }
+      }
+    }
+
+    if (fetchedRows > 0) {
+      const payload = { fetchedAtMs: Date.now(), bySidAsin, bySiteModel };
+      this.cache.cumSalesCache = payload;
+      writeCacheFile(this.cache);
+      return payload;
+    }
+    return existing || { fetchedAtMs: 0, bySidAsin: {}, bySiteModel: {} };
+  }
+
   async fetchRawSnapshot({ sid, profileId, currency = 'USD', days = 30, forceRefresh = false }) {
     const cacheKey = `${sid}_${days}_v4`;
     const existing = this.cache.snapshots?.[cacheKey];
@@ -664,6 +815,9 @@ export class GooseDataService {
     const allListings = await this.fetchAllListings(allSids, forceRefresh);
     const allShipments = await this.fetchOpenShipments(forceRefresh, allSids);
     const localProducts = await this.fetchLocalProducts(forceRefresh);
+    const purchaseReport = await this.fetchPurchaseReport(forceRefresh);
+    const localStock = await this.fetchLocalWarehouseStock(forceRefresh);
+    const cumSales = await this.fetchCumulativeSales(shops, forceRefresh);
     const usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh }) : null;
     const caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh }) : null;
 
@@ -745,7 +899,8 @@ export class GooseDataService {
         const lm = listAgg.get(`${gigaSid}_${p.asin}`);
         const hasMainImg = lm ? lm.hasImg : Boolean(p.image);
         const imgUrl = (lm && lm.imgUrl) || p.image || '';
-        const totVol = lm ? lm.totVol : (p.windows?.d30?.vol || 0);
+        const cumVol = Number(cumSales?.bySidAsin?.[`${gigaSid}_${p.asin}`] || 0);
+        const totVol = Math.max(cumVol, lm ? lm.totVol : 0, p.windows?.d30?.vol || 0);
         const avail = lm ? lm.avail : 0;
         const fcRes = lm ? lm.fcRes : 0;
         const shArr = gigaShipIdx.byAsin.get(p.asin) || [];
@@ -1082,13 +1237,162 @@ export class GooseDataService {
       })
       .sort((a, b) => a.sortNum - b.sortNum);
 
+    // Build Full-Chain Inventory & Procurement Ledger per Product Number:
+    // 累计采购 -> 已到货 / 待到货(工厂) -> 国内仓现货 -> FBA在途 -> FBA在库(可售+调拨) -> 已销售(累计/30d/7d)
+    const purBySku = new Map();
+    for (const r of purchaseReport || []) {
+      const sku = String(r.sku || '').trim().toUpperCase();
+      if (!sku) continue;
+      if (!purBySku.has(sku)) {
+        purBySku.set(sku, {
+          sku, purQty: 0, recvQty: 0, waitQty: 0, overdueQty: 0, retQty: 0,
+          purAmtRmb: 0, waitAmtRmb: 0, cat: String(r.category_name || ''), warehouse: String(r.warehouse_name || ''), buyer: String(r.buyer_name || ''),
+        });
+      }
+      const e = purBySku.get(sku);
+      e.purQty += Math.round(Number(r.purchase_quantity || 0));
+      e.recvQty += Math.round(Number(r.receive_quantity || 0));
+      e.waitQty += Math.round(Number(r.wait_quantity || 0));
+      e.overdueQty += Math.round(Number(r.overdue_quantity || 0));
+      e.retQty += Math.round(Number(r.return_quantity || 0));
+      e.purAmtRmb = r2(e.purAmtRmb + Number(r.purchase_amount || 0));
+      e.waitAmtRmb = r2(e.waitAmtRmb + Number(r.wait_amount || 0));
+      if (!e.cat && r.category_name) e.cat = String(r.category_name);
+      if (!e.warehouse && r.warehouse_name) e.warehouse = String(r.warehouse_name);
+    }
+
+    const locBySku = new Map();
+    for (const r of localStock || []) {
+      const sku = String(r.sku || '').trim().toUpperCase();
+      if (!sku) continue;
+      if (!locBySku.has(sku)) {
+        locBySku.set(sku, { sku, good: 0, lock: 0, pending: 0, costRmb: 0, cat: String(r.category_name || '') });
+      }
+      const e = locBySku.get(sku);
+      e.good += Math.round(Number(r.good_num || 0));
+      e.lock += Math.round(Number(r.good_lock_num || 0));
+      e.pending += Math.round(Number(r.pending_num || 0));
+      e.costRmb = r2(e.costRmb + Number(r.stock_cost || 0));
+    }
+
+    // Aggregate US & CA Amazon metrics per model code across ALL shops (Giga + InGozen)
+    const aggSiteByModel = (pack) => {
+      const map = new Map();
+      for (const p of pack?.products || []) {
+        const m = String(p.model || '').toUpperCase();
+        if (!m) continue;
+        if (!map.has(m)) {
+          map.set(m, {
+            avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0,
+            asin: p.asin, msku: p.msku, store: p.store, hasImg: Boolean(p.hasMainImg),
+            principal: p.principal, seasonId: p.seasonId, seasonName: p.seasonName,
+          });
+        }
+        const e = map.get(m);
+        e.avail += Number(p.avail || 0);
+        e.fcRes += Number(p.fcRes || 0);
+        e.inb += Number(p.inb || 0);
+        e.soldTotal += Number(p.totalVol || 0);
+        e.sold30 += Number(p.w?.d30?.vol || 0);
+        e.sold14 += Number(p.w?.d14?.vol || 0);
+        e.sold7 += Number(p.w?.d7?.vol || 0);
+        e.vel = r2(e.vel + Number(p.vel || 0));
+        if (p.store === 'Giga' && e.store !== 'Giga') { e.asin = p.asin; e.msku = p.msku; e.store = p.store; }
+        if (p.hasMainImg && !e.hasImg) { e.hasImg = true; e.asin = p.asin; }
+        if ((!e.principal || e.principal === '未分配') && p.principal && p.principal !== '未分配') e.principal = p.principal;
+      }
+      return map;
+    };
+    const usModelAgg = aggSiteByModel(usPack);
+    const caModelAgg = aggSiteByModel(caPack);
+
+    const inventoryLedger = pricingCatalog
+      .filter((it) => {
+        const u = usModelAgg.get(it.code);
+        const ca = caModelAgg.get(it.code);
+        if (u || ca || it.prefix === 'IG') return true;
+        const pInfo = purBySku.get(it.pickSku.toUpperCase());
+        return /鹅|goose|porch/i.test(`${it.cnName} ${pInfo?.cat || ''}`);
+      })
+      .map((it) => {
+        const pickUp = it.pickSku.toUpperCase();
+        // Use pickSku's purchase/local-stock when present; if non-combo multi-color model (no ZUHE purchase), sum its variants
+        let pRow = purBySku.get(pickUp);
+        let lRow = locBySku.get(pickUp);
+        let purQty = 0, recvQty = 0, waitQty = 0, overdueQty = 0, retQty = 0, purAmtRmb = 0, waitAmtRmb = 0, warehouse = '', buyer = '';
+        let localAvail = 0, localLock = 0, localCostRmb = 0;
+
+        if (pRow) {
+          ({ purQty, recvQty, waitQty, overdueQty, retQty, purAmtRmb, waitAmtRmb, warehouse, buyer } = pRow);
+        } else if (!it.isZuhe) {
+          for (const v of it.variants || []) {
+            const vr = purBySku.get(v.sku.toUpperCase());
+            if (!vr) continue;
+            purQty += vr.purQty; recvQty += vr.recvQty; waitQty += vr.waitQty; overdueQty += vr.overdueQty; retQty += vr.retQty;
+            purAmtRmb = r2(purAmtRmb + vr.purAmtRmb); waitAmtRmb = r2(waitAmtRmb + vr.waitAmtRmb);
+            if (!warehouse && vr.warehouse) warehouse = vr.warehouse;
+            if (!buyer && vr.buyer) buyer = vr.buyer;
+          }
+        }
+        if (lRow) {
+          localAvail = lRow.good; localLock = lRow.lock; localCostRmb = lRow.costRmb;
+          if (waitQty === 0 && lRow.pending > 0) waitQty = lRow.pending;
+        } else if (!it.isZuhe) {
+          for (const v of it.variants || []) {
+            const lr = locBySku.get(v.sku.toUpperCase());
+            if (!lr) continue;
+            localAvail += lr.good; localLock += lr.lock; localCostRmb = r2(localCostRmb + lr.costRmb);
+          }
+        }
+
+        const u = usModelAgg.get(it.code) || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0 };
+        const ca = caModelAgg.get(it.code) || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0 };
+        const usSoldTotal = Math.max(Number(cumSales?.bySiteModel?.[`US_${it.code}`] || 0), u.soldTotal, u.sold30);
+        const caSoldTotal = Math.max(Number(cumSales?.bySiteModel?.[`CA_${it.code}`] || 0), ca.soldTotal, ca.sold30);
+        const primary = usModelAgg.get(it.code) || caModelAgg.get(it.code) || null;
+        const seasonId = primary?.seasonId || (
+          /圣诞/.test(it.seasonName) ? 'christmas' : /冬季/.test(it.seasonName) ? 'winter' :
+          /情人/.test(it.seasonName) ? 'valentine' : /圣帕/.test(it.seasonName) ? 'st_patrick' :
+          /复活/.test(it.seasonName) ? 'easter' : /春季/.test(it.seasonName) ? 'spring' :
+          /爱国|独立日/.test(it.seasonName) ? 'patriotic' : /夏季/.test(it.seasonName) ? 'summer' :
+          /万圣/.test(it.seasonName) ? 'halloween' : /感恩/.test(it.seasonName) ? 'thanksgiving' :
+          /秋季/.test(it.seasonName) ? 'fall' : /新年/.test(it.seasonName) ? 'new_year' : 'evergreen'
+        );
+
+        return {
+          code: it.code,
+          sortNum: it.sortNum,
+          shortNum: it.shortNum,
+          pickSku: it.pickSku,
+          cnName: it.cnName,
+          cgPriceRmb: it.cgPriceRmb,
+          asin: primary?.asin || '',
+          msku: primary?.msku || it.pickSku,
+          store: primary?.store || 'Giga',
+          hasImg: Boolean(primary?.hasImg),
+          principal: primary?.principal || '未分配',
+          seasonId,
+          seasonName: primary?.seasonName || it.seasonName,
+          warehouse: warehouse || '国内仓',
+          buyer,
+          // Procurement & Domestic Warehouse
+          purQty, recvQty, waitQty, overdueQty, retQty, purAmtRmb, waitAmtRmb,
+          localAvail, localLock, localTotal: localAvail + localLock, localCostRmb,
+          // Amazon US & CA split
+          us: { avail: u.avail, fcRes: u.fcRes, inb: u.inb, soldTotal: usSoldTotal, sold30: u.sold30, sold7: u.sold7, vel: u.vel },
+          ca: { avail: ca.avail, fcRes: ca.fcRes, inb: ca.inb, soldTotal: caSoldTotal, sold30: ca.sold30, sold7: ca.sold7, vel: ca.vel },
+        };
+      })
+      .sort((a, b) => a.sortNum - b.sortNum);
+
     return {
-      serverVersion: '4.5',
+      serverVersion: '4.6',
       fx: 0.73,
       baseDate,
       generatedAt: today.toISOString(),
       fromCache: Boolean(usRaw?.fromCache && caRaw?.fromCache),
       pricingCatalog,
+      inventoryLedger,
       us: usPack,
       ca: caPack,
     };
