@@ -465,7 +465,7 @@
       // New Product Pricing Calculator (Numeric Model Order, Multi-Suffix Takes Highest/_ZUHE Cost, FBA + FBM!)
       prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
       // Full-Chain Inventory & Procurement Ledger
-      inv: { sea: 'all', scope: 'active', sort: 'num', q: '' },
+      inv: { sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false },
       // Drawer
       dKey: null, sCost: 0, sSea: 0, sAir: 0
     };
@@ -1393,20 +1393,26 @@
         const dosFba = vel > 0 ? Math.round((fbaTotal + inb) / vel) : ((fbaTotal + inb) > 0 ? 999 : 0);
         const dosAll = vel > 0 ? Math.round(totalPipe / vel) : (totalPipe > 0 ? 999 : 0);
         const isActive = (x.purQty > 0 || totalPipe > 0 || soldTotal > 0 || sold30 > 0);
+        const isSeasonal = x.seasonId !== 'evergreen';
+        // 采购全部已到货(waitQty===0) + 近30天无动销(sold30===0) + 无补货在途(inb===0) 的季节款默认隐藏（刚到国内仓尚未首销的新款除外）
+        const isNewLocalOnly = (u.soldTotal + ca.soldTotal) === 0 && x.localTotal > 0;
+        const isEndedSeasonal = isSeasonal && x.waitQty === 0 && sold30 === 0 && inb === 0 && !isNewLocalOnly;
         const isLowFba = vel >= 0.3 && dosFba <= 30;
         const isSlow = totalOnHand >= 150 && (vel < 0.5 || dosAll >= 150);
         let statusTag = '<span class="tag tag-n">静默/筹备</span>';
         if (x.overdueQty > 0) statusTag = '<span class="tag tag-dg">🔴 采购逾期 ' + x.overdueQty + '</span>';
+        else if (isEndedSeasonal) statusTag = '<span class="tag tag-n">🍂 过季已清/无补货</span>';
         else if (isLowFba && x.waitQty === 0 && x.localTotal < 30) statusTag = '<span class="tag tag-dg">🚨 需返单(FBA ' + dosFba + '天)</span>';
         else if (isLowFba && (x.localTotal >= 30 || x.waitQty > 0)) statusTag = '<span class="tag tag-wn">📦 速发FBA(国内有货/待到)</span>';
         else if (isSlow) statusTag = '<span class="tag tag-wn">⚠️ 压货/慢动销</span>';
         else if (x.waitQty > 0) statusTag = '<span class="tag tag-in">🏭 工厂生产中</span>';
         else if (inb > 0) statusTag = '<span class="tag tag-ac">🚢 大货在途</span>';
         else if (fbaTotal > 0 && vel > 0) statusTag = '<span class="tag tag-ok">✅ 库存健康</span>';
-        return { x: x, u: u, ca: ca, avail: avail, fcRes: fcRes, fbaTotal: fbaTotal, inb: inb, soldTotal: soldTotal, sold30: sold30, sold7: sold7, vel: vel, totalOnHand: totalOnHand, totalPipe: totalPipe, sellThrough: sellThrough, dosFba: dosFba, dosAll: dosAll, isActive: isActive, isLowFba: isLowFba, isSlow: isSlow, statusTag: statusTag };
+        return { x: x, u: u, ca: ca, avail: avail, fcRes: fcRes, fbaTotal: fbaTotal, inb: inb, soldTotal: soldTotal, sold30: sold30, sold7: sold7, vel: vel, totalOnHand: totalOnHand, totalPipe: totalPipe, sellThrough: sellThrough, dosFba: dosFba, dosAll: dosAll, isActive: isActive, isEndedSeasonal: isEndedSeasonal, isLowFba: isLowFba, isSlow: isSlow, statusTag: statusTag };
       });
 
-      const activeRows = rowsAll.filter(function (r) { return r.isActive; });
+      const endedHiddenCnt = rowsAll.filter(function (r) { return r.isActive && r.isEndedSeasonal; }).length;
+      const activeRows = rowsAll.filter(function (r) { return r.isActive && (S.inv.showEnded || !r.isEndedSeasonal); });
       const sCnt = {};
       activeRows.forEach(function (r) { sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
       const seaBar = '<div class="pills">'
@@ -1417,6 +1423,7 @@
 
       const q = (S.inv.q || '').trim().toLowerCase();
       const fil = rowsAll.filter(function (r) {
+        if (S.inv.scope !== 'all' && !S.inv.showEnded && r.isEndedSeasonal) return false;
         if (S.inv.scope === 'active' && !r.isActive) return false;
         if (S.inv.scope === 'wait' && r.x.waitQty <= 0) return false;
         if (S.inv.scope === 'local' && r.x.localTotal <= 0) return false;
@@ -1469,6 +1476,7 @@
         + '<button class="pill ' + (S.inv.scope === 'slow' ? 'on-dg' : '') + '" onclick="S.inv.scope=\'slow\';render()">⚠️ 慢动销/压货 (' + slowCnt + ')</button>'
         + '<button class="pill ' + (S.inv.scope === 'all' ? 'on' : '') + '" onclick="S.inv.scope=\'all\';render()">全部含空壳 (' + rowsAll.length + ')</button>'
         + '</div><div class="row-w">'
+        + '<label style="font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none" title="显示采购已全到货、近30天0动销且无补货的过季款"><input type="checkbox" ' + (S.inv.showEnded ? 'checked' : '') + ' onchange="S.inv.showEnded=this.checked;render()"/>含已过季无动销(' + endedHiddenCnt + ')</label>'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.inv.sort=this.value;render()">'
         + '<option value="num"' + (S.inv.sort === 'num' ? ' selected' : '') + '>🔢 编号从小到大</option>'
         + '<option value="num_desc"' + (S.inv.sort === 'num_desc' ? ' selected' : '') + '>🆕 最新编号在前</option>'
