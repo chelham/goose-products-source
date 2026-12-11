@@ -483,8 +483,8 @@
       anWin: 'd7', anScope: 'focus', anType: 'all', anQ: '', tProfWin: 'd7',
       // New Product Pricing Calculator (Numeric Model Order, Multi-Suffix Takes Highest/_ZUHE Cost, FBA + FBM!)
       prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
-      // Full-Chain Inventory & Procurement Ledger
-      inv: { sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false, poCode: '', poFilter: 'all' },
+      // Full-Chain Inventory & Procurement Ledger + Pure Logistics Tracking Sub-view
+      inv: { view: 'ledger', sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false, poCode: '', poFilter: 'all', logStage: 'all', logSort: 'date_asc', logSea: 'all', logQ: '', logHideTail: false },
       // Drawer
       dKey: null, sCost: 0, sSea: 0, sAir: 0
     };
@@ -1537,6 +1537,167 @@
       body.innerHTML = '<div class="stack">' + head + miniKpi + filterBar + cards + '</div>';
     }
 
+    function nextPoStage(sn, sku, curStage) {
+      const idx = PO_STAGES.findIndex(function (s) { return s[0] === curStage; });
+      const nxt = PO_STAGES[Math.min(PO_STAGES.length - 1, Math.max(0, idx) + 1)];
+      if (nxt) updPoTrack(sn, sku, { stage: nxt[0] });
+    }
+    function expLogisticsCsv() {
+      const rows = window._logExportRows || [];
+      dlCsv('goose-logistics-tracking-' + todayStr() + '.csv',
+        ['下单日期', '已等天数', '采购单号', '编号', 'SKU', '中文品名', '季节', '仓库', '采购员', '原采购数', '已到货', '待到货', '手动跟进状态', '预计到货日', '距到货天数', '跟单/物流备注'],
+        rows.map(function (r) {
+          const stLbl = r.stInfo[1].replace(/^[^\u4e00-\u9fa5]+/, '');
+          return [r.o.orderDate, r.waitDays == null ? '' : r.waitDays, r.o.sn, r.x.code, r.o.sku, r.x.cnName, r.x.seasonName, r.o.wh, r.o.buyer, r.o.qty, r.o.arrived, r.o.wait, stLbl, r.tr.eta, r.dLeft == null ? '' : r.dLeft, r.tr.note || r.o.remark];
+        })
+      );
+    }
+    function rInvLogistics(d, led, viewBar) {
+      // Flatten ONLY ordered-but-unarrived purchase orders (o.wait > 0), pure logistics — zero sales data!
+      const rawRows = [];
+      (led || []).forEach(function (x) {
+        if (S.owner !== 'all' && x.principal !== S.owner) return;
+        (x.orders || []).forEach(function (o) {
+          if (Number(o.wait || 0) <= 0) return;
+          const tr = getPoTrack(o);
+          const stInfo = poStageInfo(tr.stage);
+          const ageRaw = diffDaysYMD(o.orderDate);
+          const waitDays = ageRaw == null ? null : Math.max(0, -ageRaw);
+          const dLeft = diffDaysYMD(tr.eta);
+          const isTail = o.qty > 0 && o.wait <= 10 && (o.arrived / o.qty) >= 0.9;
+          const isOverdueEta = Boolean(tr.eta && dLeft != null && dLeft < 0);
+          rawRows.push({ x: x, o: o, tr: tr, stInfo: stInfo, waitDays: waitDays, dLeft: dLeft, isTail: isTail, isOverdueEta: isOverdueEta });
+        });
+      });
+
+      const tailCnt = rawRows.filter(function (r) { return r.isTail; }).length;
+      const baseRows = S.inv.logHideTail ? rawRows.filter(function (r) { return !r.isTail; }) : rawRows;
+
+      const sCnt = {};
+      baseRows.forEach(function (r) { sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
+      const seaBar = '<div class="pills">'
+        + '<button class="pill ' + (S.inv.logSea === 'all' ? 'on' : '') + '" onclick="S.inv.logSea=\'all\';render()">全部季节 (' + baseRows.length + '单)</button>'
+        + d.seasons.filter(function (s) { return sCnt[s.id]; }).map(function (s) {
+          return '<button class="pill ' + (S.inv.logSea === s.id ? 'on-ac' : '') + '" onclick="S.inv.logSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
+        }).join('') + '</div>';
+
+      const stCnt = {};
+      PO_STAGES.forEach(function (s) { stCnt[s[0]] = 0; });
+      let needEtaCnt = 0;
+      baseRows.forEach(function (r) {
+        stCnt[r.tr.stage] = (stCnt[r.tr.stage] || 0) + 1;
+        if (!r.tr.eta || r.isOverdueEta) needEtaCnt++;
+      });
+
+      const q = (S.inv.logQ || '').trim().toLowerCase();
+      const fil = baseRows.filter(function (r) {
+        if (S.inv.logSea !== 'all' && r.x.seasonId !== S.inv.logSea) return false;
+        if (S.inv.logStage === 'need_eta') { if (r.tr.eta && !r.isOverdueEta) return false; }
+        else if (S.inv.logStage !== 'all' && r.tr.stage !== S.inv.logStage) return false;
+        return !q || (r.o.orderDate + ' ' + r.o.sn + ' ' + r.o.sku + ' ' + r.x.code + ' ' + r.x.shortNum + ' ' + r.x.cnName + ' ' + r.x.seasonName + ' ' + r.o.wh + ' ' + r.o.buyer + ' ' + r.tr.note + ' ' + r.o.remark).toLowerCase().indexOf(q) !== -1;
+      }).sort(function (a, b) {
+        if (S.inv.logSort === 'date_desc') return (b.o.orderDate || '').localeCompare(a.o.orderDate || '') || b.o.sn.localeCompare(a.o.sn);
+        if (S.inv.logSort === 'eta_asc') return (a.tr.eta || '9999-99-99').localeCompare(b.tr.eta || '9999-99-99') || (a.o.orderDate || '').localeCompare(b.o.orderDate || '');
+        if (S.inv.logSort === 'wait_desc') return b.o.wait - a.o.wait || (a.o.orderDate || '').localeCompare(b.o.orderDate || '');
+        if (S.inv.logSort === 'num_asc') return a.x.sortNum - b.x.sortNum || (a.o.orderDate || '').localeCompare(b.o.orderDate || '');
+        // Default: 下单时间从早到晚 (oldest unarrived orders first!)
+        return (a.o.orderDate || '9999-99-99').localeCompare(b.o.orderDate || '9999-99-99') || a.o.sn.localeCompare(b.o.sn);
+      });
+      window._logExportRows = fil;
+
+      let tWaitQty = 0, tPurQty = 0, tArrQty = 0, over15Cnt = 0, readyOrShippedCnt = 0, etaSetCnt = 0, etaOverCnt = 0;
+      const skuSet = new Set();
+      fil.forEach(function (r) {
+        skuSet.add(r.x.code);
+        tWaitQty += r.o.wait; tPurQty += r.o.qty; tArrQty += r.o.arrived;
+        if (r.waitDays != null && r.waitDays >= 15) over15Cnt++;
+        if (r.tr.stage === 'ready_ship' || r.tr.stage === 'shipped_cn') readyOrShippedCnt++;
+        if (r.tr.eta) etaSetCnt++;
+        if (r.isOverdueEta) etaOverCnt++;
+      });
+
+      const kpiBar = '<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px">'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📋 未到货采购单</div><div class="v tnum" style="font-size:18px">' + fil.length + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">涉及 ' + skuSet.size + ' 款产品</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🏭 待到货总件数</div><div class="v tnum tw" style="font-size:18px">' + tWaitQty.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">已到 ' + tArrQty.toLocaleString('en-US') + ' / 采购 ' + tPurQty.toLocaleString('en-US') + '</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">⏱️ 下单超 15 天未到</div><div class="v tnum ' + (over15Cnt > 0 ? 'td' : 'tok') + '" style="font-size:18px">' + over15Cnt + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">优先催促工厂交期</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🚚 待发货 / 已发国内仓</div><div class="v tnum tt" style="font-size:18px">' + readyOrShippedCnt + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">即将入库可准备发FBA</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📅 预计到货排期</div><div class="v tnum" style="font-size:18px"><span class="tok">' + etaSetCnt + '</span><span class="sub"> 已设</span>' + (etaOverCnt > 0 ? (' / <span class="td">' + etaOverCnt + '超期</span>') : '') + '</div><div class="sub" style="margin-top:2px">未设ETA ' + (fil.length - etaSetCnt) + ' 单</div></div>'
+        + '</div>';
+
+      const stagePills = '<div class="row-b"><div class="pills">'
+        + '<button class="pill ' + (S.inv.logStage === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'all\';render()">全部未到货 (' + baseRows.length + ')</button>'
+        + PO_STAGES.filter(function (s) { return s[0] !== 'arrived' || stCnt[s[0]] > 0; }).map(function (s) {
+          return '<button class="pill ' + (S.inv.logStage === s[0] ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'' + s[0] + '\';render()">' + s[1] + ' <span class="pcnt">' + (stCnt[s[0]] || 0) + '</span></button>';
+        }).join('')
+        + '<button class="pill ' + (S.inv.logStage === 'need_eta' ? 'on-dg' : '') + '" onclick="S.inv.logStage=\'need_eta\';render()">⚠️ 未设ETA/超期 (' + needEtaCnt + ')</button>'
+        + '</div><div class="row-w">'
+        + '<label style="font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none" title="隐藏待到≤10件且已到≥90%的尾差单"><input type="checkbox" ' + (S.inv.logHideTail ? 'checked' : '') + ' onchange="S.inv.logHideTail=this.checked;render()"/>隐藏尾差单(' + tailCnt + ')</label>'
+        + '<select class="ctl" style="padding:4px 8px" onchange="S.inv.logSort=this.value;render()">'
+        + '<option value="date_asc"' + (S.inv.logSort === 'date_asc' ? ' selected' : '') + '>📅 下单时间从早到晚 (默认)</option>'
+        + '<option value="date_desc"' + (S.inv.logSort === 'date_desc' ? ' selected' : '') + '>🆕 下单时间从晚到早</option>'
+        + '<option value="eta_asc"' + (S.inv.logSort === 'eta_asc' ? ' selected' : '') + '>🎯 预计到货最早在前</option>'
+        + '<option value="wait_desc"' + (S.inv.logSort === 'wait_desc' ? ' selected' : '') + '>📦 待到数量最多</option>'
+        + '<option value="num_asc"' + (S.inv.logSort === 'num_asc' ? ' selected' : '') + '>🔢 编号从小到大</option>'
+        + '</select>'
+        + '<input data-fk="inv_log_q" class="ctl" style="width:185px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜下单日/单号/编号/备注..." />'
+        + '<button class="btn btn-sm btn-p" onclick="expLogisticsCsv()">⬇ 导出跟单CSV</button>'
+        + '</div></div>';
+
+      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚚 已下单未到货 · 采购物流跟进表（共 ' + fil.length + ' 单 · 默认按「下单时间从早到晚」排序 · 行内改状态/预计到货即自动保存）</h2><span class="sub">纯采购/物流视图，无销售干扰</span></div>'
+        + '<div class="tw" style="max-height:70vh"><table class="ct"><thead><tr>'
+        + '<th>下单时间 / 采购单号</th><th>产品图 / 编号 / SKU / 季节</th><th>采购 / 已到 / 待到</th><th>手动跟进状态 (即时保存)</th><th>预计到货时间</th><th>工厂 / 物流备注</th>'
+        + '</tr></thead><tbody>'
+        + (fil.map(function (r) {
+          const x = r.x, o = r.o, tr = r.tr;
+          const waitCls = r.waitDays == null ? 'tag-n' : r.waitDays >= 20 ? 'tag-dg' : r.waitDays >= 12 ? 'tag-wn' : 'tag-n';
+          const pctArr = o.qty > 0 ? Math.min(100, Math.round(o.arrived / o.qty * 100)) : 0;
+          const etaTag = tr.eta
+            ? (r.dLeft < 0 ? ('<span class="tag tag-dg">已超期 ' + Math.abs(r.dLeft) + ' 天</span>') : r.dLeft === 0 ? '<span class="tag tag-wn">今日预计到</span>' : ('<span class="tag tag-ac">还有 ' + r.dLeft + ' 天</span>'))
+            : '<span class="sub" style="font-size:11px">未设预计到货</span>';
+          const canNext = tr.stage !== 'arrived';
+          const rowBg = tr.stage === 'arrived' ? 'background:#F4FBF7' : r.isOverdueEta ? 'background:#FFF7F6' : '';
+
+          return '<tr style="' + rowBg + '">'
+            + '<td class="tnum" style="min-width:155px;white-space:nowrap">'
+            + '<div class="row-w" style="gap:6px"><span class="b" style="font-size:13.5px;color:var(--ink)">' + esc(o.orderDate || '-') + '</span>'
+            + (r.waitDays != null ? ('<span class="tag ' + waitCls + '" style="padding:0 5px;font-size:10.5px">已等' + r.waitDays + '天</span>') : '')
+            + '</div>'
+            + '<div class="sub" style="margin-top:3px;font-family:monospace;font-size:11px">' + esc(o.sn) + ' · ' + esc(o.wh) + (o.buyer ? (' · ' + esc(o.buyer)) : '') + '</div>'
+            + '</td>'
+            + '<td style="min-width:235px"><div class="row-w" style="flex-wrap:nowrap;gap:9px">'
+            + skuImgT(x.asin, x.picUrl, 40, x.shortNum, x.code + ' · ' + (x.cnName || x.seasonName))
+            + '<div style="min-width:0;cursor:pointer" onclick="openPoDrawer(\'' + jsq(x.code) + '\')" title="点此查看该款全部历史采购单">'
+            + '<div class="b" style="font-size:12.5px">' + esc(x.code) + ' <span class="sub" style="font-weight:500">' + esc(o.sku) + '</span></div>'
+            + '<div class="sub" style="font-size:11px;max-width:195px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName) + '</div>'
+            + '<div class="sub" style="font-size:10.5px">' + esc(x.seasonName) + (o.price > 0 ? (' · ¥' + Number(o.price).toFixed(2)) : '') + '</div>'
+            + '</div></div></td>'
+            + '<td class="tnum" style="min-width:130px">'
+            + '<div class="row-w" style="gap:6px"><span class="tw b" style="font-size:13.5px">待到 ' + o.wait.toLocaleString('en-US') + '</span>' + (r.isTail ? '<span class="tag tag-n" style="padding:0 4px;font-size:10px">尾差</span>' : '') + '</div>'
+            + '<div class="sub" style="font-size:11px">已到 ' + o.arrived + ' / 采购 ' + o.qty + '</div>'
+            + '<div class="pbar" style="width:92px;margin-top:3px"><div class="pbar-f" style="width:' + pctArr + '%"></div></div>'
+            + '</td>'
+            + '<td style="min-width:185px;white-space:nowrap"><div class="row-w" style="gap:5px;flex-wrap:nowrap">'
+            + '<select class="ctl" style="padding:4px 7px;font-size:12px;font-weight:600" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{stage:this.value})">'
+            + PO_STAGES.map(function (st) { return '<option value="' + st[0] + '"' + (tr.stage === st[0] ? ' selected' : '') + '>' + st[1] + '</option>'; }).join('')
+            + '</select>'
+            + (canNext ? ('<button class="btn btn-sm btn-soft" style="padding:3px 7px;font-size:11px" title="推进到下一阶段" onclick="nextPoStage(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',\'' + jsq(tr.stage) + '\')">推进 →</button>') : '')
+            + '</div></td>'
+            + '<td style="min-width:215px;white-space:nowrap">'
+            + '<div class="row-w" style="gap:4px;flex-wrap:nowrap">'
+            + '<input type="date" class="ctl tnum" style="padding:3px 6px;font-size:12px" value="' + esc(tr.eta) + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{eta:this.value})" />'
+            + '<button class="btn btn-sm btn-ghost" style="padding:2px 5px;font-size:10.5px" onclick="setPoEtaOffset(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',7)">+7</button>'
+            + '<button class="btn btn-sm btn-ghost" style="padding:2px 5px;font-size:10.5px" onclick="setPoEtaOffset(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',15)">+15</button>'
+            + '</div>'
+            + '<div style="margin-top:4px">' + etaTag + '</div>'
+            + '</td>'
+            + '<td style="min-width:190px">'
+            + '<input class="ctl" style="width:100%;padding:4px 7px;font-size:12px" value="' + esc(tr.note) + '" placeholder="' + esc(o.remark || '填工厂排期/快递单号...') + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{note:this.value})" />'
+            + '</td></tr>';
+        }).join('') || '<tr><td colspan="6" class="empty">当前筛选条件下暂无未到货采购单</td></tr>') + '</tbody></table></div></div>';
+
+      return '<div class="stack">' + viewBar + kpiBar + seaBar + stagePills + tbl + '</div>';
+    }
+
     function expInvCsv() {
       const rows = window._invExportRows || [];
       dlCsv('goose-inventory-ledger-' + S.site + '.csv',
@@ -1553,6 +1714,22 @@
         return '<div class="card c-pad empty" style="max-width:660px;margin:20px auto;text-align:left">'
           + '<div class="b" style="font-size:15.5px;margin-bottom:8px">' + (isOld ? '⚠️ 请重启新版后台（GooseOps 4.7）以加载全盘采购单与产品图库' : '暂无全盘库存数据') + '</div>'
           + '<div class="sub" style="line-height:1.8">' + (isOld ? '双击文件夹里的 <b>一键更新GooseOps.bat</b> 或 <b>启动GooseOps.bat</b>，会自动重启后台并拉取领星采购单明细 + 图库 + 国内仓库存 + 美加 FBA 库存。' : '请点击右上角「🔄 实时刷新领星」同步最新数据。') + '</div></div>';
+      }
+
+      const pendingTotalCnt = led.reduce(function (acc, x) {
+        if (S.owner !== 'all' && x.principal !== S.owner) return acc;
+        return acc + (x.orders || []).filter(function (o) { return Number(o.wait || 0) > 0; }).length;
+      }, 0);
+      const viewBar = '<div class="card" style="padding:8px 12px"><div class="row-b">'
+        + '<div class="pills">'
+        + '<button class="pill ' + (S.inv.view !== 'logistics' ? 'on-ac' : '') + '" style="padding:5px 12px;font-size:12.5px" onclick="S.inv.view=\'ledger\';render()">📦 全盘库存总览（采购/到货/国内仓/FBA/销量）</button>'
+        + '<button class="pill ' + (S.inv.view === 'logistics' ? 'on-ac' : '') + '" style="padding:5px 12px;font-size:12.5px" onclick="S.inv.view=\'logistics\';render()">🚚 采购物流跟进 <span class="pcnt">' + pendingTotalCnt + '单未到</span></button>'
+        + '</div>'
+        + '<span class="sub">' + (S.inv.view === 'logistics' ? '聚焦已下单未到货订单 · 下单时间从早到晚 · 无销售干扰' : '全链路库存盘子 · 点击任意 SKU 可查看每笔下单时间') + '</span>'
+        + '</div></div>';
+
+      if (S.inv.view === 'logistics') {
+        return rInvLogistics(d, led, viewBar);
       }
 
       const siteLabel = S.site === 'US' ? '美站 US' : S.site === 'CA' ? '加站 CA' : '美+加合并';
@@ -1728,7 +1905,7 @@
             + '<td style="white-space:nowrap">' + r.statusTag + '</td></tr>';
         }).join('') || '<tr><td colspan="9" class="empty">当前筛选条件下暂无产品</td></tr>') + '</tbody></table></div></div>';
 
-      return '<div class="stack">' + kpiBar + seaBar + ctl + tbl + '</div>';
+      return '<div class="stack">' + viewBar + kpiBar + seaBar + ctl + tbl + '</div>';
     }
 
     // ==================== 4. NEW PRODUCT LISTING / IMAGE (GIGA + INGOZEN, NO-IMAGE = FUTURE NEW!) ====================
