@@ -16,6 +16,7 @@ const READ_ONLY_TOOL_ALLOWLIST = new Set([
   'products_list',
   'analytics_show_product_list',
   'inventory_detail_list',
+  'purchase_order_page_list',
 ]);
 
 let rpcSeq = 1;

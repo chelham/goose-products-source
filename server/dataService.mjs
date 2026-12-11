@@ -304,6 +304,52 @@ export class GooseDataService {
     return Array.isArray(existing?.list) ? existing.list : [];
   }
 
+  async fetchPurchaseOrders(forceRefresh = false) {
+    const existing = this.cache.purchaseOrdersCache;
+    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 4 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+      return existing.list;
+    }
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const bySn = new Map();
+    for (const prefix of ['HM', 'IG100']) {
+      for (let offset = 0; offset < 1200; offset += 200) {
+        let list = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            if (offset > 0 || attempt > 0) await wait(350);
+            const res = await this.client.action('purchase_order_page_list', {
+              offset,
+              length: 200,
+              status: '',
+              search_field: 'sku',
+              search_value: prefix,
+              sort_field: 'create_time',
+              sort_type: 'desc',
+            });
+            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            break;
+          } catch (err) {
+            console.warn(`[fetchPurchaseOrders] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
+            if (attempt === 1) list = [];
+          }
+        }
+        if (!list || !list.length) break;
+        for (const po of list) {
+          if (!po || !po.order_sn || Number(po.status) === -1) continue;
+          if (!bySn.has(po.order_sn)) bySn.set(po.order_sn, po);
+        }
+        if (list.length < 200) break;
+      }
+    }
+    const all = [...bySn.values()];
+    if (all.length > 0) {
+      this.cache.purchaseOrdersCache = { fetchedAtMs: Date.now(), list: all };
+      writeCacheFile(this.cache);
+      return all;
+    }
+    return Array.isArray(existing?.list) ? existing.list : [];
+  }
+
   async fetchCumulativeSales(shops = [], forceRefresh = false) {
     const existing = this.cache.cumSalesCache;
     if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 12 * 3600 * 1000 && existing.bySidAsin && existing.bySiteModel) {
@@ -817,6 +863,7 @@ export class GooseDataService {
     const localProducts = await this.fetchLocalProducts(forceRefresh);
     const purchaseReport = await this.fetchPurchaseReport(forceRefresh);
     const localStock = await this.fetchLocalWarehouseStock(forceRefresh);
+    const purchaseOrders = await this.fetchPurchaseOrders(forceRefresh);
     const cumSales = await this.fetchCumulativeSales(shops, forceRefresh);
     const usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh }) : null;
     const caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh }) : null;
@@ -1198,6 +1245,7 @@ export class GooseDataService {
         w,
         h,
         cnName,
+        picUrl: String(x.pic_url || '').trim(),
         status: x.status_text || '',
       });
     }
@@ -1210,6 +1258,7 @@ export class GooseDataService {
         const maxCg = g.variants[0]?.cgPrice || 0;
         const zuheBest = g.variants.find((v) => v.isZuhe && v.cgPrice >= maxCg * 0.95);
         const pick = zuheBest || g.variants[0];
+        const picUrl = pick.picUrl || (g.variants.find((v) => v.picUrl)?.picUrl || '');
         const usP = usByModel.get(g.code) || null;
         const caP = caByModel.get(g.code) || null;
         const seasonName = (usP && usP.seasonName) || (caP && caP.seasonName) || detectCnSeason(pick.cnName);
@@ -1228,6 +1277,7 @@ export class GooseDataService {
           weightG: pick.weightG || 140,
           dims: pick.len > 0 ? `${pick.len}×${pick.w}×${pick.h}` : '',
           cnName: pick.cnName,
+          picUrl,
           seasonName,
           isNew: g.prefix === 'IG' || g.numVal >= 100110 || !(usP && usP.w?.d30?.vol > 0),
           us: usP ? { asin: usP.asin, msku: usP.msku, store: usP.store, price: usP.price, fba: usP.unitFba, log: usP.unitLog, om30: usP.w?.d30?.om || 0, vol30: usP.w?.d30?.vol || 0, hasImg: usP.hasMainImg } : null,
@@ -1259,6 +1309,54 @@ export class GooseDataService {
       e.waitAmtRmb = r2(e.waitAmtRmb + Number(r.wait_amount || 0));
       if (!e.cat && r.category_name) e.cat = String(r.category_name);
       if (!e.warehouse && r.warehouse_name) e.warehouse = String(r.warehouse_name);
+    }
+
+    // Index per-PO line items by exact SKU and by model code so clicking any SKU shows every order's 下单时间 / 采购单号 / 数量 / 预计到货
+    const poBySku = new Map();
+    const poByModel = new Map();
+    for (const po of purchaseOrders || []) {
+      const sn = String(po.order_sn || '').trim();
+      if (!sn) continue;
+      const orderDate = String(po.order_time || po.create_time || '').slice(0, 10);
+      const st = Number(po.status ?? 0);
+      const stTxt = String(po.status_text || (st === 2 ? '待到货' : st === 9 ? '已完成' : st === 1 ? '待下单' : '采购中'));
+      const buyer = String(po.opt_realname || po.create_realname || '').trim();
+      const wh = String(po.ware_house_name || '').trim();
+      const overdueDays = Math.max(0, Math.round(Number(po.overdue_days || 0)));
+      const poRemark = String(po.remark || '').trim();
+      const items = Array.isArray(po.item_list) ? po.item_list : [];
+      for (const item of items) {
+        const sku = String(item.sku || '').trim();
+        const skuUp = sku.toUpperCase();
+        if (!skuUp) continue;
+        const qty = Math.round(Number(item.quantity_real || item.quantity_plan || 0));
+        const arrived = Math.round(Number(item.quantity_entry || 0));
+        const wait = Math.max(0, Math.round(Number(item.quantity_receive != null ? item.quantity_receive : (qty - arrived))));
+        const rec = {
+          sn,
+          sku,
+          orderDate,
+          status: st,
+          statusText: stTxt,
+          qty,
+          arrived,
+          wait,
+          price: r2(item.price || item.cg_price || 0),
+          eta: String(item.expect_arrive_time || '').slice(0, 10),
+          buyer,
+          wh: String(item.ware_house_name || wh || '国内仓'),
+          overdueDays,
+          remark: String(item.remark || item.item_purchase_remark || poRemark || '').slice(0, 80),
+          picUrl: String(item.pic_url || '').trim(),
+        };
+        if (!poBySku.has(skuUp)) poBySku.set(skuUp, []);
+        poBySku.get(skuUp).push(rec);
+        const mm = skuUp.match(/(HM\d{4,6}|IG\d{4,6})/);
+        if (mm) {
+          if (!poByModel.has(mm[1])) poByModel.set(mm[1], []);
+          poByModel.get(mm[1]).push(rec);
+        }
+      }
     }
 
     const locBySku = new Map();
@@ -1345,6 +1443,15 @@ export class GooseDataService {
           }
         }
 
+        // Collect per-PO order lines matching pickSku (or all model lines if pickSku has none)
+        const exactOrders = poBySku.get(pickUp) || [];
+        const rawOrders = exactOrders.length > 0 ? exactOrders : (poByModel.get(it.code) || []);
+        const orders = rawOrders
+          .slice()
+          .sort((a, b) => (b.wait > 0 ? 1 : 0) - (a.wait > 0 ? 1 : 0) || b.orderDate.localeCompare(a.orderDate) || b.sn.localeCompare(a.sn))
+          .map(({ picUrl: _ignore, ...rest }) => rest);
+        const erpPic = it.picUrl || (rawOrders.find((o) => o.picUrl)?.picUrl || '');
+
         const u = usModelAgg.get(it.code) || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0 };
         const ca = caModelAgg.get(it.code) || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0 };
         const usSoldTotal = Math.max(Number(cumSales?.bySiteModel?.[`US_${it.code}`] || 0), u.soldTotal, u.sold30);
@@ -1365,6 +1472,7 @@ export class GooseDataService {
           shortNum: it.shortNum,
           pickSku: it.pickSku,
           cnName: it.cnName,
+          picUrl: erpPic,
           cgPriceRmb: it.cgPriceRmb,
           asin: primary?.asin || '',
           msku: primary?.msku || it.pickSku,
@@ -1378,6 +1486,7 @@ export class GooseDataService {
           // Procurement & Domestic Warehouse
           purQty, recvQty, waitQty, overdueQty, retQty, purAmtRmb, waitAmtRmb,
           localAvail, localLock, localTotal: localAvail + localLock, localCostRmb,
+          orders,
           // Amazon US & CA split
           us: { avail: u.avail, fcRes: u.fcRes, inb: u.inb, soldTotal: usSoldTotal, sold30: u.sold30, sold7: u.sold7, vel: u.vel },
           ca: { avail: ca.avail, fcRes: ca.fcRes, inb: ca.inb, soldTotal: caSoldTotal, sold30: ca.sold30, sold7: ca.sold7, vel: ca.vel },
@@ -1386,7 +1495,7 @@ export class GooseDataService {
       .sort((a, b) => a.sortNum - b.sortNum);
 
     return {
-      serverVersion: '4.6',
+      serverVersion: '4.7',
       fx: 0.73,
       baseDate,
       generatedAt: today.toISOString(),
