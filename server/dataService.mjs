@@ -925,6 +925,7 @@ export class GooseDataService {
     const packWin = (w) => ({
       vol: w?.vol || 0, amt: r2(w?.amt), op: r2(w?.orderProfit), om: r1(w?.orderMargin),
       cvr: r1(w?.cvr), tacos: r1(w?.tacos), vel: r2(w?.dailyVel),
+      ctr: r2(w?.ctr), nat: r1(w?.natRate), prc: r2(w?.price), impr: w?.impressions || 0,
     });
     const classifyExtra = (title) => {
       const t = String(title || '').toLowerCase();
@@ -973,7 +974,7 @@ export class GooseDataService {
           price: r2(p.metrics?.price), spend: r2(p.metrics?.spend), cvr: r1(p.metrics?.cvr), gm: r1(p.metrics?.grossMargin),
           cost: realPur || 3.5, sea: realLog || 0.6, air: r2(p.supply?.airFreight ?? 5.5),
           unitPur: realPur, unitLog: realLog, unitFba: realFba,
-          grade: p.newGrade || { code: 'B', label: 'B级·观察', tone: 'info', advice: '' },
+          grade: p.newGrade || { code: 'B', label: '🌱 B级·观察测款', tone: 'info', score: 0, bd: null, seedAlert: '', seedText: '', gate30: 'NEW', advice: '' },
           lp: { stage: hasMainImg ? (p.listingStatus?.stage || 'not_started') : 'not_started', mainImgOk: hasMainImg, galleryOk: Boolean(p.listingStatus?.galleryOk), aplusOk: Boolean(p.listingStatus?.aplusOk), videoOk: Boolean(p.listingStatus?.videoOk), seoOk: Boolean(p.listingStatus?.seoOk), note: p.listingStatus?.note || '' },
           pc: { etaD, lbl: '', ships: shArr.map((sh) => ({ id: sh.shipmentId, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta })) },
         };
@@ -1003,7 +1004,7 @@ export class GooseDataService {
           w: { d7: packWin(), d14: packWin(), d30: packWin() },
           vel: 0, avail: info.avail, fcRes: info.fcRes, inb, price: r2(r.price), spend: 0, cvr: 0, gm: 0,
           cost: 3.5, sea: 0.6, air: 5.5, unitPur: 0, unitLog: 0, unitFba: r2(info.fbaFee || 0),
-          grade: { code: 'PREP', label: '筹备新品', tone: 'teal', advice: '无主图/在途新品，优先完成主图与Listing。' },
+          grade: { code: 'PREP', label: '📦 筹备新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', advice: '无主图/在途新品，优先完成主图与Listing，抢占节前100天窗口。' },
           lp: { stage: info.hasImg ? 'images_done' : 'not_started', mainImgOk: info.hasImg, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' },
           pc: { etaD: shArr.length ? Math.min(...shArr.map((x) => x.daysUntilEta)) : null, lbl: '', ships: shArr.map((sh) => ({ id: sh.shipmentId, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta })) },
         });
@@ -1032,7 +1033,7 @@ export class GooseDataService {
             w: { d7: packWin(), d14: packWin(), d30: packWin() },
             vel: 0, avail: info.avail, fcRes: info.fcRes, inb, price: r2(r.price), spend: 0, cvr: 0, gm: 0,
             cost: 3.5, sea: 0.6, air: 5.5, unitPur: 0, unitLog: 0, unitFba: r2(info.fbaFee || 0),
-            grade: { code: 'PREP', label: 'InGozen新品', tone: 'teal', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' },
+            grade: { code: 'PREP', label: '📦 InGozen新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' },
             lp: { stage: info.hasImg ? 'images_done' : 'not_started', mainImgOk: info.hasImg, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' },
             pc: { etaD, lbl: '', ships: shArr.map((sh) => ({ id: sh.shipmentId, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta })) },
           });
@@ -1495,7 +1496,7 @@ export class GooseDataService {
       .sort((a, b) => a.sortNum - b.sortNum);
 
     return {
-      serverVersion: '4.7',
+      serverVersion: '4.8',
       fx: 0.73,
       baseDate,
       generatedAt: today.toISOString(),
