@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GooseOps 4.8 · 美加鹅服提效工作台（100分极速定级 · 全盘采购跟单 · FBA+FBM测算 · 广告联动）</title>
+  <title>GooseOps 4.9 · 美加鹅服提效工作台（100分极速定级 · 全盘采购跟单 · FBA+FBM测算 · 广告联动）</title>
   <meta name="description" content="美加双站门廊鹅服运营工作台：今日聚焦、每日复盘前置、广告SVG可视化与先选品定位异常活动、50天每日库存数字矩阵、Giga+InGozen双店铺新品图片进度与7/14/30天订单利润定级。" />
   <style>
     :root {
@@ -377,7 +377,7 @@
       <div class="brand">
         <div class="logo">G</div>
         <div>
-          <div class="brand-t">GooseOps 4.8</div>
+          <div class="brand-t">GooseOps 4.9</div>
           <div class="brand-s">Giga + InGozen 双店</div>
         </div>
       </div>
@@ -2043,10 +2043,13 @@
         return '<span class="bd-chip ' + cls + '" title="' + lbl + ' ' + val + '/' + max + '">' + lbl + val + '</span>';
       };
       const gateTag = g.gate30 === 'PASS' ? '<span class="tok" style="font-size:10.5px;font-weight:700">✓30d自然达标</span>'
-        : g.gate30 === 'TRAP' ? '<span class="ttrap" style="font-size:10.5px;font-weight:700">🚨30d伪爆拦截</span>'
+        : g.gate30 === 'TRAP' ? '<span class="ttrap" style="font-size:10.5px;font-weight:700">🚨真伪爆拦截</span>'
+        : g.gate30 === 'PROMO' ? '<span class="tw" style="font-size:10.5px;font-weight:700">📣推广打词期</span>'
         : '';
+      const preInfo = g.preAdM ? ('裸毛' + g.preAdM + '%(' + p.sym + (g.unitPre || 0) + ')') : '';
       return '<div class="row-w" style="gap:5px"><span class="score-pill ' + scCls + '">' + g.score + '分</span>' + gateTag + '</div>'
-        + (bd ? ('<div class="bd-chips">' + chip('量', bd.vel, 25) + chip('转', bd.cvr, 25) + chip('点', bd.ctr, 15) + chip('自', bd.org, 20) + chip('价', bd.prc, 15) + '</div>') : '');
+        + (bd ? ('<div class="bd-chips">' + chip('量', bd.vel, 25) + chip('转', bd.cvr, 25) + chip('点', bd.ctr, 15) + chip('自', bd.org, 20) + chip('利', bd.prc, 15) + '</div>') : '')
+        + (preInfo ? ('<div class="sub" style="font-size:10.5px;margin-top:2px">' + esc(preInfo) + '</div>') : '');
     }
     function rProfit(d) {
       const base = d.products.filter(function (p) {
@@ -2078,8 +2081,8 @@
 
       const gBar = '<div class="g6">' + [
         ['S', '🏆 S级·真爆返单', 'tok', '≥75分'],
-        ['A', '⚡ A级·主力放大', 'tw', '55-74分'],
-        ['TRAP', '🚨 伪爆款预警', 'ttrap', '高量低利/烧广告'],
+        ['A', '⚡ A级·主力/爬坡', 'tw', '55-74分'],
+        ['TRAP', '🚨 真·伪爆款', 'ttrap', '结构薄利/旺季失灵'],
         ['B', '🌱 B级·观察测款', 'tt', '35-54分/冷启'],
         ['C', '⚠️ C级·警戒止损', 'td', '<35分禁补货'],
         ['PREP', '📦 在途筹备', 'muted', '未入仓']
@@ -2088,9 +2091,9 @@
       }).join('') + '</div>';
 
       const rubric = '<div class="rubric-bar">'
-        + '<div><b>📐 14天100分实证标尺</b>（2026秋冬51款回测100%命中S级）：'
-        + '<b>量</b>动销(25) + <b>转</b>CVR(25) + <b>点</b>广告CTR(15) + <b>自</b>自然单/TACoS(20) + <b>价</b>定价权(15) ｜ '
-        + '<span class="ttrap b">🚨 伪爆款门控</span>：30天自然单&lt;30%且TACoS&gt;26%（或毛利率&lt;10%）自动拦截</div>'
+        + '<div><b>📐 14天100分标尺（v4.9 含成本&amp;旺季周期校准）</b>：'
+        + '<b>量</b>动销(25) + <b>转</b>CVR(25) + <b>点</b>CTR(15) + <b>自</b>自然单/TACoS(20) + <b>利</b>广告前裸毛利空间(15，≥40%或≥$7满分) ｜ '
+        + '<span class="ttrap b">🚨 伪爆款</span>仅抓「结构薄利(裸毛&lt;22%且&lt;$3.5)」或「距旺季≤2.5个月自然流仍失灵」；<b>距旺季&gt;2.5个月推广打词期不误杀</b></div>'
         + (seedCnt > 0 ? ('<button class="pill ' + (S.prGrd === 'SEED' ? 'on-ac' : '') + '" onclick="S.prGrd=(S.prGrd===\'SEED\'?\'all\':\'SEED\');render()">⚡ 7天S级种子 <span class="pcnt">' + seedCnt + '</span></button>') : '')
         + '</div>';
 
@@ -2107,14 +2110,15 @@
           const tCls = gradeToneCls(p.grade.tone);
           const seedTag = p.grade.seedAlert === 'S_SEED' ? ' <span class="tag tag-ok">⚡7天S种子</span>'
             : p.grade.seedAlert === 'DEAD_RISK' ? ' <span class="tag tag-dg">🔴7天死款预警</span>' : '';
+          const promoBadge = p.grade.promoTag ? (' <span class="tag tag-wn">' + esc(p.grade.promoTag) + '</span>') : '';
           const ctrVal = w.ctr != null ? w.ctr : 0;
           const natVal = w.nat != null ? w.nat : 0;
-          return '<tr><td><div class="row-w" style="flex-wrap:nowrap;gap:9px;cursor:pointer" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 42, !p.hasMainImg) + '<div><div class="b">' + esc(p.msku) + seedTag + (an ? (' <span class="tag tag-dg">' + esc(an.tag) + '</span>') : '') + '</div><div class="sub">' + esc(mLine(p)) + ' · ' + esc(p.fw.tag) + '</div></div></div></td>'
+          return '<tr><td><div class="row-w" style="flex-wrap:nowrap;gap:9px;cursor:pointer" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 42, !p.hasMainImg) + '<div><div class="b">' + esc(p.msku) + seedTag + promoBadge + (an && !p.grade.promoTag ? (' <span class="tag tag-dg">' + esc(an.tag) + '</span>') : '') + '</div><div class="sub">' + esc(mLine(p)) + ' · ' + esc(p.fw.tag) + '</div></div></div></td>'
             + '<td>' + renderScoreCell(p) + '</td>'
             + '<td class="tnum"><div class="b ' + (w.op >= 0 ? 'tok' : 'td') + '">' + fM(w.op, p.sym) + '</div><div class="sub">' + w.vol + '件 · ' + fM0(w.amt, p.sym) + '</div></td>'
             + '<td class="tnum"><div class="b ' + (w.om >= 22 ? 'tok' : w.om >= 10 ? 'tw' : 'td') + '">' + w.om.toFixed(1) + '% ' + arr + '</div><div class="sub">' + p.w.d7.om + '% / ' + p.w.d14.om + '% / ' + p.w.d30.om + '%</div></td>'
             + '<td class="tnum"><div>CVR <b class="' + (w.cvr >= 9.5 ? 'tok' : w.cvr < 5 ? 'td' : '') + '">' + w.cvr + '%</b> · CTR <b class="' + (ctrVal >= 2 ? 'tok' : ctrVal > 0 && ctrVal < 1.1 ? 'td' : '') + '">' + ctrVal + '%</b></div><div class="sub">自然 <b class="' + (natVal >= 40 ? 'tok' : natVal < 25 && w.vol >= 5 ? 'td' : '') + '">' + natVal + '%</b> · TACoS ' + w.tacos + '% · 库 ' + p.avail + '/' + p.inb + '</div></td>'
-            + '<td style="max-width:250px"><span class="tag ' + tCls + '">' + esc(p.grade.label) + '</span><div class="sub" style="margin-top:3px">' + esc(p.grade.advice) + '</div></td>'
+            + '<td style="max-width:255px"><span class="tag ' + tCls + '">' + esc(p.grade.label) + '</span><div class="sub" style="margin-top:3px">' + esc(p.grade.advice) + '</div></td>'
             + '<td><button class="btn btn-sm btn-soft" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">主图&amp;评分</button></td></tr>';
         }).join('') || '<tr><td colspan="7" class="empty">当前筛选条件下暂无产品</td></tr>') + '</tbody></table></div></div></div>';
     }
@@ -2537,13 +2541,13 @@
       const bd = g.bd;
       const gradeCard = '<div class="card c-pad">'
         + '<div class="row-b"><div class="b">🎯 14天100分极速定级' + (g.score != null ? (' · <span class="' + (g.code === 'TRAP' ? 'ttrap' : g.score >= 75 ? 'tok' : g.score >= 55 ? 'tw' : 'td') + '">' + g.score + '分</span>') : '') + '</div><span class="tag ' + gradeToneCls(g.tone) + '">' + esc(g.label || '') + '</span></div>'
-        + (g.seedText ? ('<div style="margin-top:6px"><span class="tag ' + (g.seedAlert === 'S_SEED' ? 'tag-ok' : 'tag-dg') + '">' + esc(g.seedText) + '</span></div>') : '')
+        + ((g.seedText || g.promoTag) ? ('<div class="row-w" style="margin-top:6px;gap:6px">' + (g.seedText ? ('<span class="tag ' + (g.seedAlert === 'S_SEED' ? 'tag-ok' : 'tag-dg') + '">' + esc(g.seedText) + '</span>') : '') + (g.promoTag ? ('<span class="tag tag-wn">' + esc(g.promoTag) + '</span>') : '') + '</div>') : '')
         + (bd ? ('<div class="g5 tnum" style="margin-top:8px">' + [
           ['动销', bd.vel, 25, p.w.d14.vol + '件'],
           ['CVR', bd.cvr, 25, p.w.d14.cvr + '%'],
           ['CTR', bd.ctr, 15, (p.w.d14.ctr || 0) + '%'],
           ['自然/广', bd.org, 20, (p.w.d14.nat || 0) + '%'],
-          ['定价权', bd.prc, 15, p.sym + (p.w.d14.prc || p.price || 0)]
+          ['裸毛利', bd.prc, 15, (g.preAdM || 0) + '%·' + p.sym + (g.unitPre || 0)]
         ].map(function (it) {
           return '<div class="stat-box" style="padding:6px 8px"><div class="l">' + it[0] + ' (' + it[3] + ')</div><div class="v" style="font-size:13.5px">' + it[1] + '<span class="sub">/' + it[2] + '</span></div></div>';
         }).join('') + '</div>') : '')

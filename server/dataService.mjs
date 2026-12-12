@@ -924,6 +924,7 @@ export class GooseDataService {
     const r1 = (n) => Math.round(Number(n || 0) * 10) / 10;
     const packWin = (w) => ({
       vol: w?.vol || 0, amt: r2(w?.amt), op: r2(w?.orderProfit), om: r1(w?.orderMargin),
+      preM: r1(w?.preAdMargin), uPre: r2(w?.unitPreAd),
       cvr: r1(w?.cvr), tacos: r1(w?.tacos), vel: r2(w?.dailyVel),
       ctr: r2(w?.ctr), nat: r1(w?.natRate), prc: r2(w?.price), impr: w?.impressions || 0,
     });
@@ -1496,7 +1497,7 @@ export class GooseDataService {
       .sort((a, b) => a.sortNum - b.sortNum);
 
     return {
-      serverVersion: '4.8',
+      serverVersion: '4.9',
       fx: 0.73,
       baseDate,
       generatedAt: today.toISOString(),
