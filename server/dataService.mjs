@@ -1497,7 +1497,7 @@ export class GooseDataService {
       .sort((a, b) => a.sortNum - b.sortNum);
 
     return {
-      serverVersion: '4.9',
+      serverVersion: '5.0',
       fx: 0.73,
       baseDate,
       generatedAt: today.toISOString(),

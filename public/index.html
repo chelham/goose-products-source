@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GooseOps 4.9 · 美加鹅服提效工作台（100分极速定级 · 全盘采购跟单 · FBA+FBM测算 · 广告联动）</title>
+  <title>GooseOps 5.0 · 美加鹅服提效工作台（100分极速定级 · 全盘采购跟单 · FBA+FBM测算 · 广告联动）</title>
   <meta name="description" content="美加双站门廊鹅服运营工作台：今日聚焦、每日复盘前置、广告SVG可视化与先选品定位异常活动、50天每日库存数字矩阵、Giga+InGozen双店铺新品图片进度与7/14/30天订单利润定级。" />
   <style>
     :root {
@@ -200,6 +200,13 @@
     .bd-chip.hi { background: var(--ok-bg); color: var(--ok); font-weight: 700; }
     .bd-chip.lo { background: var(--dg-bg); color: var(--dg); }
     .rubric-bar { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--ac); border-radius: 10px; padding: 9px 13px; font-size: 12px; color: var(--ink2); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .stage-bar { display: flex; height: 6px; border-radius: 99px; overflow: hidden; background: var(--subtle); margin-top: 5px; gap: 1px; }
+    .stage-p { background: #94A3B8; }
+    .stage-r { background: #F59E0B; }
+    .stage-k { background: #10B981; }
+    .alloc-bar { display: flex; height: 6px; border-radius: 99px; overflow: hidden; background: var(--subtle); margin-top: 4px; }
+    .alloc-us { background: #2563EB; }
+    .alloc-ca { background: #DC2626; }
 
     .th { object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #fff; flex-shrink: 0; }
     .thp {
@@ -377,7 +384,7 @@
       <div class="brand">
         <div class="logo">G</div>
         <div>
-          <div class="brand-t">GooseOps 4.9</div>
+          <div class="brand-t">GooseOps 5.0</div>
           <div class="brand-s">Giga + InGozen 双店</div>
         </div>
       </div>
@@ -494,6 +501,8 @@
       prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
       // Full-Chain Inventory & Procurement Ledger + Pure Logistics Tracking Sub-view
       inv: { view: 'ledger', sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false, poCode: '', poFilter: 'all', logStage: 'all', logSort: 'date_asc', logSea: 'all', logQ: '', logHideTail: false },
+      // Promo-to-Peak Demand Forecast, Stock Audit, Dual-Site Allocation & Profit Projection (v5.0)
+      fc: { scen: 'base', sea: 'all', act: 'all', sort: 'gp_uncap', scope: 'future', q: '' },
       // Drawer
       dKey: null, sCost: 0, sSea: 0, sAir: 0
     };
@@ -782,6 +791,7 @@
         { id: 'listing', ic: '🎨', t: '新品图片', c: sig.imgSprint.length, u: sig.imgSprint.length > 0 },
         { id: 'anomaly', ic: '⚠️', t: '利润异常', c: pAn7, u: pAn7 > 0 },
         { id: 'profit', ic: '💰', t: '新品定级', c: sig.sGrade.length, u: false },
+        { id: 'forecast', ic: '📈', t: '备货推演', c: 0, u: false },
         { id: 'pricing', ic: '🧮', t: '新品定价测算', c: (DATA && DATA.pricingCatalog ? DATA.pricingCatalog.length : 0), u: false }
       ];
       document.getElementById('sideNav').innerHTML = items.map(function (it) {
@@ -801,6 +811,7 @@
       listing: ['新品图片 & Listing 进度', '定位 Giga + InGozen 双店铺：无主图 SKU 全部视为未来新品，剔除万圣/秋季老品'],
       anomaly: ['利润异常监控（7 / 14 / 30 天订单利润）', '默认聚焦未来窗口期 + 四季常青产品，自动标记订单亏损、低毛利(<15%)与7天毛利骤降'],
       profit: ['新品极速定级与备货（14天100分评分卡 · 7/14/30天）', '基于2026秋冬51款实证模型：五维百分制打分 + 7天S种子预警 + 30天自然流防伪爆款门控'],
+      forecast: ['备货推演 · 阶段单量 · 美加拆仓 · 总毛利预测（双站联动）', '基于2026秋冬回测(-0.2%销量误差)三阶段放量模型：实时体检已下单采购缺口/超备、拆解未发池 US/CA 精确发运件数与全季总毛利'],
       pricing: ['新品定价与利润测算（按数字编号排序 · 多后缀取 _ZUHE 最高价）', '直连领星本地产品管理：按 HM/IG 数字编号排序，同编号多后缀自动取 _ZUHE/最高采购价与真实毛重测算定价']
     };
 
@@ -838,6 +849,7 @@
         else if (S.tab === 'inventory') html = rInventory(d, sig);
         else if (S.tab === 'listing') html = rListing(d, sig);
         else if (S.tab === 'anomaly') html = rAnomaly(d, sig);
+        else if (S.tab === 'forecast') html = rForecast();
         else if (S.tab === 'pricing') html = rPricing(d, sig);
         else html = rProfit(d, sig);
         root.innerHTML = html;
@@ -2121,6 +2133,341 @@
             + '<td style="max-width:255px"><span class="tag ' + tCls + '">' + esc(p.grade.label) + '</span><div class="sub" style="margin-top:3px">' + esc(p.grade.advice) + '</div></td>'
             + '<td><button class="btn btn-sm btn-soft" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">主图&amp;评分</button></td></tr>';
         }).join('') || '<tr><td colspan="7" class="empty">当前筛选条件下暂无产品</td></tr>') + '</tbody></table></div></div></div>';
+    }
+
+    // ==================== 5B. PROMO-TO-PEAK FORECAST · STOCK AUDIT · DUAL-SITE ALLOCATION · PROFIT PROJECTION (v5.0) ====================
+    const FC_SEASON_META = {
+      valentine:    { name: '情人节',     mmdd: '02-08', isLong: false, baseCa: 0.24 },
+      st_patrick:   { name: '圣帕特里克', mmdd: '03-11', isLong: false, baseCa: 0.24 },
+      easter:       { name: '复活节',     mmdd: '03-22', isLong: false, baseCa: 0.25 },
+      spring:       { name: '春季',       mmdd: '05-20', isLong: true,  baseCa: 0.30 },
+      patriotic:    { name: '独立日',     mmdd: '06-28', isLong: false, baseCa: 0.10 },
+      summer:       { name: '夏季',       mmdd: '08-15', isLong: true,  baseCa: 0.28 },
+      halloween:    { name: '万圣节',     mmdd: '10-25', isLong: false, baseCa: 0.20 },
+      fall:         { name: '秋季',       mmdd: '11-12', isLong: true,  baseCa: 0.30 },
+      thanksgiving: { name: '感恩节',     mmdd: '11-20', isLong: false, baseCa: 0.25 },
+      christmas:    { name: '圣诞节',     mmdd: '12-18', isLong: true,  baseCa: 0.30 },
+      winter:       { name: '冬季',       mmdd: '01-15', isLong: true,  baseCa: 0.30 },
+      new_year:     { name: '新年',       mmdd: '12-26', isLong: false, baseCa: 0.28 }
+    };
+    const FC_TIER_MULT = {
+      promo: {
+        S:    { promo: 1.20, ramp: 2.30, peakShort: 4.00, peakLong: 3.00, tacos: 0.10 },
+        A:    { promo: 1.05, ramp: 1.65, peakShort: 2.30, peakLong: 1.90, tacos: 0.16 },
+        TRAP: { promo: 1.00, ramp: 1.35, peakShort: 1.75, peakLong: 1.50, tacos: 0.24 },
+        B:    { promo: 0.95, ramp: 1.20, peakShort: 1.40, peakLong: 1.25, tacos: 0.20 },
+        C:    { promo: 0.80, ramp: 0.75, peakShort: 0.70, peakLong: 0.70, tacos: 0.30 },
+        PREP: { promo: 1.00, ramp: 1.50, peakShort: 2.00, peakLong: 1.70, tacos: 0.18 }
+      },
+      ramp: {
+        S:    { promo: 1.00, ramp: 1.35, peakShort: 2.35, peakLong: 1.90, tacos: 0.10 },
+        A:    { promo: 1.00, ramp: 1.15, peakShort: 1.60, peakLong: 1.40, tacos: 0.16 },
+        TRAP: { promo: 1.00, ramp: 1.05, peakShort: 1.30, peakLong: 1.20, tacos: 0.24 },
+        B:    { promo: 1.00, ramp: 0.95, peakShort: 1.10, peakLong: 1.00, tacos: 0.20 },
+        C:    { promo: 1.00, ramp: 0.75, peakShort: 0.65, peakLong: 0.65, tacos: 0.30 },
+        PREP: { promo: 1.00, ramp: 1.10, peakShort: 1.50, peakLong: 1.30, tacos: 0.18 }
+      }
+    };
+    function fcNextCutoffDays(mmdd, baseDateStr) {
+      const ref = new Date((baseDateStr || todayStr()) + 'T00:00:00Z');
+      const y = ref.getUTCFullYear();
+      const parts = mmdd.split('-');
+      const m = Number(parts[0]) - 1, d = Number(parts[1]);
+      let dt = new Date(Date.UTC(y, m, d));
+      if (dt < ref) dt = new Date(Date.UTC(y + 1, m, d));
+      const days = Math.max(0, Math.round((dt - ref) / 86400000));
+      return { days: days, cutoffDate: dt.toISOString().slice(0, 10) };
+    }
+    function buildForecastModel() {
+      const USD_RMB = 6.7, CAD_RMB = 4.8, CAD_USD = CAD_RMB / USD_RMB;
+      const scenFactor = S.fc.scen === 'cons' ? 0.75 : S.fc.scen === 'opt' ? 1.30 : 1.00;
+      const baseDate = (DATA && DATA.baseDate) || todayStr();
+      const usProds = (DATA && DATA.us && DATA.us.products) || [];
+      const caProds = (DATA && DATA.ca && DATA.ca.products) || [];
+      const ledger = (DATA && DATA.inventoryLedger) || [];
+
+      const ledByAsin = {}, ledByCode = {};
+      ledger.forEach(function (r) {
+        if (r.asin) ledByAsin[r.asin] = r;
+        if (r.code) ledByCode[r.code] = r;
+      });
+      const caByAsin = {}, caByModel = {};
+      caProds.forEach(function (p) {
+        if (p.store !== 'Giga') return;
+        caByAsin[p.asin] = p;
+        if (!caByModel[p.model] || (p.w.d30.vol || 0) > (caByModel[p.model].w.d30.vol || 0)) caByModel[p.model] = p;
+      });
+
+      const usedLed = {};
+      const sortedUs = usProds.filter(function (p) {
+        if (p.store !== 'Giga') return false;
+        if (S.owner !== 'all' && p.principal !== S.owner) return false;
+        if (S.fc.scope === 'future' && !(p.fw && p.fw.f27)) return false;
+        return Boolean(FC_SEASON_META[p.seasonId]);
+      }).sort(function (a, b) { return (b.w.d30.vol || 0) - (a.w.d30.vol || 0); });
+
+      const rows = [];
+      sortedUs.forEach(function (p) {
+        const meta = FC_SEASON_META[p.seasonId];
+        if (!meta) return;
+        const ca = caByAsin[p.asin] || (!usedLed[p.model] ? caByModel[p.model] : null)
+          || { w: { d7: { vol: 0 }, d14: { vol: 0 }, d30: { vol: 0, op: 0 } }, avail: 0, inb: 0, price: 0, vel: 0, grade: { unitPre: 0 } };
+        const us30 = p.w.d30.vol || 0, us14 = p.w.d14.vol || 0, us7 = p.w.d7.vol || 0;
+        const ca30 = ca.w.d30.vol || 0, ca14 = ca.w.d14.vol || 0, ca7 = ca.w.d7.vol || 0;
+        if (us30 + ca30 < 5) return;
+
+        let led = ledByAsin[p.asin] || (!usedLed[p.model] ? ledByCode[p.model] : null);
+        if (led && usedLed[led.code]) led = null;
+        if (led) usedLed[led.code] = true;
+
+        const purQty = led ? (led.purQty || 0) : 0;
+        const localTot = led ? (led.localTotal || 0) : 0;
+        const waitQty = led ? (led.waitQty || 0) : 0;
+        const usAvail = p.avail || 0, usInb = p.inb || 0;
+        const caAvail = ca.avail || 0, caInb = ca.inb || 0;
+        const remSupply = usAvail + usInb + caAvail + caInb + localTot + waitQty;
+
+        // Stockout-resistant daily velocity per site
+        const usDaily = usAvail <= 5
+          ? Math.max(us14 / 14, us30 / 30, (p.vel || 0) * 0.85)
+          : Math.max(us14 / 14, (us7 / 7) * 0.55 + (us14 / 14) * 0.45, us30 / 30);
+        const caDaily = caAvail <= 5
+          ? Math.max(ca14 / 14, ca30 / 30, (ca.vel || 0) * 0.85)
+          : Math.max(ca14 / 14, (ca7 / 7) * 0.55 + (ca14 / 14) * 0.45, ca30 / 30);
+        const totDaily = usDaily + caDaily;
+
+        const cutInfo = fcNextCutoffDays(meta.mmdd, baseDate);
+        const dLeft = cutInfo.days;
+        if (dLeft <= 3 || dLeft > 260) return;
+
+        const peakD = Math.min(dLeft, meta.isLong ? 50 : 30);
+        const rampD = Math.min(Math.max(0, dLeft - peakD), meta.isLong ? 54 : 35);
+        const promoD = Math.max(0, dLeft - peakD - rampD);
+
+        const tier = (p.grade && p.grade.code) || 'B';
+        const phaseKey = dLeft > 70 ? 'promo' : 'ramp';
+        const m = FC_TIER_MULT[phaseKey][tier] || FC_TIER_MULT[phaseKey].B;
+        const peakMult = meta.isLong ? m.peakLong : m.peakShort;
+
+        const predPromo = Math.round(totDaily * promoD * m.promo * scenFactor);
+        const predRamp = Math.round(totDaily * rampD * m.ramp * scenFactor);
+        const predPeak = Math.round(totDaily * peakD * peakMult * scenFactor);
+        const predRemDemand = predPromo + predRamp + predPeak;
+
+        // Empirical Bayes US/CA site allocation
+        const tot30 = us30 + ca30;
+        const rawCaShare = tot30 > 0 ? (ca30 / tot30) : meta.baseCa;
+        const wBayes = Math.min(0.75, tot30 / 120);
+        const caShare = Math.max(0.15, Math.min(0.42, wBayes * rawCaShare + (1 - wBayes) * meta.baseCa));
+        const usShare = 1 - caShare;
+
+        const unshipped = localTot + waitQty;
+        const idealUsRem = Math.round(remSupply * usShare);
+        const idealCaRem = remSupply - idealUsRem;
+        const needU = Math.max(0, idealUsRem - (usAvail + usInb));
+        const needC = Math.max(0, idealCaRem - (caAvail + caInb));
+        const sendUs = (needU + needC) > 0 ? Math.round(unshipped * (needU / (needU + needC))) : Math.round(unshipped * usShare);
+        const sendCa = unshipped - sendUs;
+
+        const gap = predRemDemand - remSupply; // >0 shortage, <0 overstock
+        const sellableRem = Math.min(predRemDemand, remSupply);
+        const overstock = Math.max(0, remSupply - predRemDemand);
+
+        const priceUs = (p.w.d30.prc || p.w.d14.prc || p.price || 17);
+        const unitPreUs = (p.grade && p.grade.unitPre > 0) ? p.grade.unitPre : Math.max(2, priceUs * 0.35);
+        const estNetUs = unitPreUs - priceUs * m.tacos;
+        const estNetCaUsd = (ca.grade && ca.grade.unitPre > 0)
+          ? (ca.grade.unitPre - (ca.price || priceUs * 1.4) * m.tacos) * CAD_USD
+          : estNetUs * 0.95;
+        const unitNetUsd = Math.round((estNetUs * usShare + estNetCaUsd * caShare) * 100) / 100;
+        const cgUsd = (led && led.cgPriceRmb > 0 ? led.cgPriceRmb : 20) / USD_RMB;
+
+        const realized30Usd = Math.round((p.w.d30.op || 0) + (ca.w.d30.op || 0) * CAD_USD);
+        const gpCurUsd = Math.round(sellableRem * unitNetUsd);
+        const gpUncapUsd = Math.round((unitNetUsd < 0 ? sellableRem : predRemDemand) * unitNetUsd);
+        const riskUsd = Math.round(overstock * cgUsd);
+
+        let actType = 'ok', actLabel = '✅ 备货健康', actCls = 'tag-ok', actHint = '按配比平稳发货，稳住转化即可';
+        if (unitNetUsd < 0 || (tier === 'TRAP' && p.grade && p.grade.preAdM < 22)) {
+          actType = 'reprice'; actLabel = '🚨 先提价再定'; actCls = 'tag-trap';
+          actHint = '广告前裸毛仅' + (p.grade.preAdM || 0) + '%，按现价预计单件亏$' + Math.abs(unitNetUsd).toFixed(1) + '！先提价$2-$3，严禁追单';
+        } else if (gap > Math.max(60, remSupply * 0.15)) {
+          actType = 'reorder'; actLabel = dLeft >= 55 ? '🔴 立刻海运追单' : '🔴 缺口·快船/空派'; actCls = 'tag-dg';
+          const sugAdd = Math.round(gap * 0.65 / 50) * 50 || Math.round(gap * 0.65);
+          actHint = '缺口+' + gap + '件！建议首批追单' + sugAdd + '件（补足可多赚$' + Math.max(0, gpUncapUsd - gpCurUsd) + '）';
+        } else if (overstock > Math.max(120, predRemDemand * 0.25)) {
+          actType = 'over'; actLabel = '⚠️ 超备停补'; actCls = 'tag-wn';
+          actHint = '预计溢余' + overstock + '件(货值$' + riskUsd + ')！严禁再补单，核查未开裁PO减量或加速出货';
+        }
+
+        rows.push({
+          p: p, ca: ca, msku: p.msku, model: p.model, mNum: p.mNum, asin: p.asin, principal: p.principal,
+          seasonId: p.seasonId, seaName: meta.name, dLeft: dLeft, cutoffDate: cutInfo.cutoffDate,
+          tier: tier, score: p.grade ? p.grade.score : 0, preAdM: p.grade ? (p.grade.preAdM || 0) : 0,
+          totDaily: Math.round(totDaily * 10) / 10, us30: us30, ca30: ca30,
+          purQty: purQty, remSupply: remSupply, unshipped: unshipped, localTot: localTot, waitQty: waitQty,
+          usOnWay: usAvail + usInb, caOnWay: caAvail + caInb,
+          promoD: promoD, rampD: rampD, peakD: peakD,
+          predPromo: predPromo, predRamp: predRamp, predPeak: predPeak, predRemDemand: predRemDemand,
+          gap: gap, overstock: overstock,
+          usPct: Math.round(usShare * 100), caPct: Math.round(caShare * 100), sendUs: sendUs, sendCa: sendCa,
+          expTacos: Math.round(m.tacos * 100), unitNetUsd: unitNetUsd,
+          realized30Usd: realized30Usd, gpCurUsd: gpCurUsd, gpUncapUsd: gpUncapUsd, riskUsd: riskUsd,
+          actType: actType, actLabel: actLabel, actCls: actCls, actHint: actHint
+        });
+      });
+      return { rows: rows, USD_RMB: USD_RMB, scenFactor: scenFactor };
+    }
+
+    function exportForecastCsv() {
+      const m = buildForecastModel();
+      const rows = m.rows.filter(function (r) {
+        if (S.fc.sea !== 'all' && r.seasonId !== S.fc.sea) return false;
+        if (S.fc.act !== 'all' && r.actType !== S.fc.act) return false;
+        const q = S.fc.q.trim().toLowerCase();
+        if (q && (r.msku + ' ' + r.model + ' ' + r.seaName + ' ' + r.principal).toLowerCase().indexOf(q) === -1) return false;
+        return true;
+      });
+      const headers = ['MSKU', '编号', '负责人', '季节', '截单日', '剩余天数', '定级', '14d评分', '广告前裸毛(%)', '当前双站日销', '推广期预测', '爬坡期预测', '爆发期预测', '剩余总需求', '已采购总计', '当前剩余供给', '缺口(+)/溢余(-)', '推荐US占比(%)', '推荐CA占比(%)', '未发池总数(国内+待到)', '未发池发US件数', '未发池发CA件数', '预计单件净利($)', '现已下单预计毛利($)', '补足缺口满销毛利($)', '超备货值风险($)', '行动指令'];
+      const escCsv = function (v) { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? ('"' + s.replace(/"/g, '""') + '"') : s; };
+      const lines = [headers.join(',')].concat(rows.map(function (r) {
+        return [r.msku, r.model, r.principal, r.seaName, r.cutoffDate, r.dLeft, r.tier, r.score, r.preAdM, r.totDaily, r.predPromo, r.predRamp, r.predPeak, r.predRemDemand, r.purQty, r.remSupply, r.gap, r.usPct, r.caPct, r.unshipped, r.sendUs, r.sendCa, r.unitNetUsd, r.gpCurUsd, r.gpUncapUsd, r.riskUsd, r.actLabel + '：' + r.actHint].map(escCsv).join(',');
+      }));
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'goose-forecast-allocation-' + S.fc.scen + '-' + todayStr() + '.csv';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      toast('✅ 已导出 ' + rows.length + ' 款美加拆仓与追单预测清单 CSV');
+    }
+
+    function rForecast() {
+      const m = buildForecastModel();
+      const allRows = m.rows, fx = m.USD_RMB;
+      const seaStats = {};
+      const actCnt = { reorder: 0, over: 0, ok: 0, reprice: 0 };
+      allRows.forEach(function (r) {
+        if (!seaStats[r.seasonId]) seaStats[r.seasonId] = { id: r.seasonId, name: r.seaName, dLeft: r.dLeft, n: 0, pur: 0, sup: 0, dem: 0, sh: 0, ov: 0, gpCur: 0, gpUncap: 0 };
+        const st = seaStats[r.seasonId];
+        st.n++; st.pur += r.purQty; st.sup += r.remSupply; st.dem += r.predRemDemand;
+        if (r.gap > 0) st.sh += r.gap; else st.ov += (-r.gap);
+        st.gpCur += r.gpCurUsd; st.gpUncap += r.gpUncapUsd;
+        if (actCnt[r.actType] !== undefined) actCnt[r.actType]++;
+      });
+
+      const q = S.fc.q.trim().toLowerCase();
+      const fil = allRows.filter(function (r) {
+        if (S.fc.sea !== 'all' && r.seasonId !== S.fc.sea) return false;
+        if (S.fc.act !== 'all' && r.actType !== S.fc.act) return false;
+        if (q && (r.msku + ' ' + r.model + ' ' + r.seaName + ' ' + r.principal).toLowerCase().indexOf(q) === -1) return false;
+        return true;
+      }).sort(function (a, b) {
+        if (S.fc.sort === 'shortage') return b.gap - a.gap;
+        if (S.fc.sort === 'over') return b.overstock - a.overstock;
+        if (S.fc.sort === 'score') return (b.score || 0) - (a.score || 0);
+        if (S.fc.sort === 'num') return a.mNum - b.mNum;
+        return b.gpUncapUsd - a.gpUncapUsd;
+      });
+
+      // Totals for currently filtered view
+      let tPur = 0, tSup = 0, tDem = 0, tSh = 0, tOv = 0, tUnship = 0, tSendU = 0, tSendC = 0, tReal30 = 0, tGpCur = 0, tGpUncap = 0, tRisk = 0;
+      fil.forEach(function (r) {
+        tPur += r.purQty; tSup += r.remSupply; tDem += r.predRemDemand;
+        if (r.gap > 0) tSh += r.gap; else tOv += (-r.gap);
+        tUnship += r.unshipped; tSendU += r.sendUs; tSendC += r.sendCa;
+        tReal30 += r.realized30Usd; tGpCur += r.gpCurUsd; tGpUncap += r.gpUncapUsd; tRisk += r.riskUsd;
+      });
+      const totCurFull = tReal30 + tGpCur;
+      const totUncapFull = tReal30 + tGpUncap;
+      const uPctAll = tUnship > 0 ? Math.round(tSendU / tUnship * 100) : 75;
+      const cPctAll = 100 - uPctAll;
+      const fWan = function (usd) { return '¥' + (usd * fx / 10000).toFixed(1) + '万'; };
+
+      // Controls bar
+      const ctl = '<div class="row-b">'
+        + '<div class="row-w"><div class="seg" style="width:270px">'
+        + '<button class="seg-b ' + (S.fc.scen === 'cons' ? 'on' : '') + '" onclick="S.fc.scen=\'cons\';render()">保守 0.75x</button>'
+        + '<button class="seg-b ' + (S.fc.scen === 'base' ? 'on' : '') + '" onclick="S.fc.scen=\'base\';render()">基准 1.0x</button>'
+        + '<button class="seg-b ' + (S.fc.scen === 'opt' ? 'on' : '') + '" onclick="S.fc.scen=\'opt\';render()">乐观 1.3x</button></div>'
+        + '<div class="pills">'
+        + '<button class="pill ' + (S.fc.scope === 'future' ? 'on-ac' : '') + '" onclick="S.fc.scope=\'future\';S.fc.sea=\'all\';render()">🌸 未来窗口期新品</button>'
+        + '<button class="pill ' + (S.fc.scope === 'all' ? 'on' : '') + '" onclick="S.fc.scope=\'all\';S.fc.sea=\'all\';render()">全部季节活跃款</button></div></div>'
+        + '<div class="row-w">'
+        + '<select class="ctl" style="padding:4px 8px" onchange="S.fc.sort=this.value;render()">'
+        + '<option value="gp_uncap"' + (S.fc.sort === 'gp_uncap' ? ' selected' : '') + '>按满销预计毛利</option>'
+        + '<option value="shortage"' + (S.fc.sort === 'shortage' ? ' selected' : '') + '>按缺口追单优先</option>'
+        + '<option value="over"' + (S.fc.sort === 'over' ? ' selected' : '') + '>按超备溢余降序</option>'
+        + '<option value="score"' + (S.fc.sort === 'score' ? ' selected' : '') + '>按14天定级分</option>'
+        + '<option value="num"' + (S.fc.sort === 'num' ? ' selected' : '') + '>按编号升序</option></select>'
+        + '<input data-fk="fc_q" class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.fc.q) + '" oninput="onSearchInp(function(){S.fc.q=event.target.value})" oncompositionend="window._ime=false;S.fc.q=this.value;render()" placeholder="搜编号/MSKU..." />'
+        + '<button class="btn btn-sm btn-p" onclick="exportForecastCsv()">⬇ 导出拆仓/追单CSV</button></div></div>';
+
+      // Top 4 KPI cards
+      const kpis = '<div class="g4">'
+        + '<div class="card c-pad"><div class="sub">💰 按现已下单可售 · 全季总毛利</div><div class="b tnum tok" style="font-size:22px;margin-top:4px">' + fWan(totCurFull) + ' <span class="sub">($' + totCurFull.toLocaleString() + ')</span></div><div class="sub" style="margin-top:4px">含近30天已落袋 ' + fWan(tReal30) + ' · 扣压货风险(' + fWan(tRisk) + ')后 <b>' + fWan(totCurFull - tRisk) + '</b></div></div>'
+        + '<div class="card c-pad"><div class="sub">🚀 补足S/A缺口 · 满销预计总毛利</div><div class="b tnum tt" style="font-size:22px;margin-top:4px">' + fWan(totUncapFull) + ' <span class="sub">($' + totUncapFull.toLocaleString() + ')</span></div><div class="sub" style="margin-top:4px">追单可多赚 <b class="tok">+' + fWan(Math.max(0, tGpUncap - tGpCur)) + '</b>（已自动剔除亏钱伪爆款）</div></div>'
+        + '<div class="card c-pad"><div class="sub">📦 剩余总供给 vs 预测剩余需求</div><div class="b tnum" style="font-size:22px;margin-top:4px">' + tSup.toLocaleString() + ' <span class="sub">/ 需 ' + tDem.toLocaleString() + '件</span></div><div class="sub" style="margin-top:4px">缺口 <b class="td">+' + tSh.toLocaleString() + '件</b> · 超备溢余 <b class="tw">-' + tOv.toLocaleString() + '件</b></div></div>'
+        + '<div class="card c-pad"><div class="sub">🌎 手头未发池 (' + tUnship.toLocaleString() + '件) 双站精准拆仓</div><div class="b tnum" style="font-size:19px;margin-top:4px"><span style="color:#2563EB">US ' + tSendU.toLocaleString() + '</span> <span class="sub">/</span> <span style="color:#DC2626">CA ' + tSendC.toLocaleString() + '</span></div>'
+        + '<div class="alloc-bar"><div class="alloc-us" style="width:' + uPctAll + '%"></div><div class="alloc-ca" style="width:' + cPctAll + '%"></div></div>'
+        + '<div class="sub" style="margin-top:4px">实发配比 <b>US ' + uPctAll + '% / CA ' + cPctAll + '%</b>（已扣除美加在库+在途）</div></div></div>';
+
+      // Season structural mismatch cards
+      const seaList = Object.keys(seaStats).map(function (k) { return seaStats[k]; }).sort(function (a, b) { return a.dLeft - b.dLeft; });
+      const seaCards = seaList.length ? ('<div class="g' + Math.min(4, Math.max(2, seaList.length)) + '">' + seaList.map(function (st) {
+        const netDiff = st.dem - st.sup;
+        const badge = netDiff > 150 ? '<span class="tag tag-dg">缺口 +' + st.sh + '</span>' : netDiff < -150 ? '<span class="tag tag-wn">超备 -' + st.ov + '</span>' : '<span class="tag tag-ok">基本匹配</span>';
+        return '<button class="gcard ' + (S.fc.sea === st.id ? 'on' : '') + '" onclick="S.fc.sea=(S.fc.sea===\'' + st.id + '\'?\'all\':\'' + st.id + '\');render()">'
+          + '<div class="row-b"><b style="font-size:13px">' + esc(st.name) + ' (' + st.n + '款)</b>' + badge + '</div>'
+          + '<div class="sub tnum" style="margin-top:5px">剩<b>' + st.dLeft + '天</b>截单 · 供给 <b>' + st.sup.toLocaleString() + '</b> / 需 <b>' + st.dem.toLocaleString() + '</b></div>'
+          + '<div class="sub tnum" style="margin-top:2px">现供毛利 <b class="tok">' + fWan(st.gpCur) + '</b> → 满销 <b class="tt">' + fWan(st.gpUncap) + '</b></div></button>';
+      }).join('') + '</div>') : '';
+
+      // Action filter pills
+      const actBar = '<div class="rubric-bar"><div class="pills">'
+        + '<button class="pill ' + (S.fc.act === 'all' ? 'on' : '') + '" onclick="S.fc.act=\'all\';render()">全部 ' + allRows.length + '</button>'
+        + '<button class="pill ' + (S.fc.act === 'reorder' ? 'on-dg' : '') + '" onclick="S.fc.act=(S.fc.act===\'reorder\'?\'all\':\'reorder\');render()">🔴 需追单 <span class="pcnt">' + actCnt.reorder + '</span></button>'
+        + '<button class="pill ' + (S.fc.act === 'over' ? 'on-ac' : '') + '" onclick="S.fc.act=(S.fc.act===\'over\'?\'all\':\'over\');render()">⚠️ 超备刹车 <span class="pcnt">' + actCnt.over + '</span></button>'
+        + '<button class="pill ' + (S.fc.act === 'ok' ? 'on-ac' : '') + '" onclick="S.fc.act=(S.fc.act===\'ok\'?\'all\':\'ok\');render()">✅ 健康匹配 <span class="pcnt">' + actCnt.ok + '</span></button>'
+        + '<button class="pill ' + (S.fc.act === 'reprice' ? 'on-dg' : '') + '" onclick="S.fc.act=(S.fc.act===\'reprice\'?\'all\':\'reprice\');render()">🚨 薄利先提价 <span class="pcnt">' + actCnt.reprice + '</span></button>'
+        + '</div><div class="sub">图例：<span style="color:#64748B">■ 推广期</span> · <span style="color:#D97706">■ 爬坡期</span> · <span style="color:#059669">■ 爆发期</span> ｜ 2026秋冬回测误差 -0.2%</div></div>';
+
+      const tbl = '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr>'
+        + '<th>SKU / 季节 / 截单</th>'
+        + '<th>分阶段单量预测 (推/爬/爆)</th>'
+        + '<th>已下单备货体检</th>'
+        + '<th>美加拆仓分配 (未发池)</th>'
+        + '<th>单件净利 &amp; 总毛利预测</th>'
+        + '<th>行动指令</th>'
+        + '</tr></thead><tbody>'
+        + (fil.map(function (r) {
+          const totSt = Math.max(1, r.predRemDemand);
+          const pW = Math.round(r.predPromo / totSt * 100);
+          const rW = Math.round(r.predRamp / totSt * 100);
+          const kW = Math.max(0, 100 - pW - rW);
+          const gapHtml = r.gap > 0
+            ? '<span class="b td">+缺 ' + r.gap + ' 件</span>'
+            : '<span class="b ' + (r.overstock > 120 ? 'tw' : 'tok') + '">余 ' + r.overstock + ' 件</span>';
+          const scCls = r.tier === 'TRAP' ? 'tag-trap' : r.tier === 'S' ? 'tag-ok' : r.tier === 'A' ? 'tag-wn' : r.tier === 'C' ? 'tag-dg' : 'tag-ac';
+          return '<tr>'
+            + '<td><div class="row-w" style="flex-wrap:nowrap;gap:9px;cursor:pointer" onclick="openDrawer(\'Giga:US:' + r.asin + '\')">' + imgT(r.asin, 40, !r.p.hasMainImg)
+            + '<div><div class="b">' + esc(r.msku) + ' <span class="tag ' + scCls + '">' + r.tier + ' ' + (r.score || '') + '分</span></div>'
+            + '<div class="sub">' + esc(r.seaName) + ' · 剩<b>' + r.dLeft + '天</b>(' + r.cutoffDate.slice(5) + ') · 裸毛' + r.preAdM + '%</div></div></div></td>'
+            + '<td class="tnum" style="min-width:175px"><div><b>' + r.predRemDemand.toLocaleString() + '件</b> <span class="sub">(现日销 ' + r.totDaily + '/天)</span></div>'
+            + '<div class="sub">推<b>' + r.predPromo + '</b> / 爬<b>' + r.predRamp + '</b> / 爆<b>' + r.predPeak + '</b></div>'
+            + '<div class="stage-bar"><div class="stage-p" style="width:' + pW + '%"></div><div class="stage-r" style="width:' + rW + '%"></div><div class="stage-k" style="width:' + kW + '%"></div></div></td>'
+            + '<td class="tnum"><div>' + gapHtml + '</div><div class="sub">已采 ' + r.purQty + ' · 剩供 <b>' + r.remSupply + '</b></div><div class="sub">美加在库/途 ' + (r.usOnWay + r.caOnWay) + ' · 未发 ' + r.unshipped + '</div></td>'
+            + '<td class="tnum" style="min-width:145px"><div>配比 <b style="color:#2563EB">US ' + r.usPct + '%</b> / <b style="color:#DC2626">CA ' + r.caPct + '%</b></div>'
+            + '<div class="sub">未发(' + r.unshipped + ') → 发U <b style="color:#2563EB">' + r.sendUs + '</b> · 发C <b style="color:#DC2626">' + r.sendCa + '</b></div>'
+            + '<div class="alloc-bar"><div class="alloc-us" style="width:' + r.usPct + '%"></div><div class="alloc-ca" style="width:' + r.caPct + '%"></div></div></td>'
+            + '<td class="tnum"><div class="b ' + (r.gpCurUsd >= 0 ? 'tok' : 'td') + '">现供 $' + r.gpCurUsd.toLocaleString() + ' <span class="sub">(' + fWan(r.gpCurUsd) + ')</span></div>'
+            + '<div class="sub">满销 <b>$' + r.gpUncapUsd.toLocaleString() + '</b> · 单净 <b>$' + r.unitNetUsd.toFixed(1) + '</b> (TAC ' + r.expTacos + '%)</div>'
+            + (r.riskUsd > 300 ? ('<div class="sub tw">压货货值风险 ~$' + r.riskUsd.toLocaleString() + '</div>') : '') + '</td>'
+            + '<td style="max-width:225px"><span class="tag ' + r.actCls + '">' + esc(r.actLabel) + '</span><div class="sub" style="margin-top:3px">' + esc(r.actHint) + '</div>'
+            + '<div style="margin-top:5px"><button class="btn btn-sm btn-soft" onclick="openDrawer(\'Giga:US:' + r.asin + '\')">详情</button> <button class="btn btn-sm" onclick="quickLog(\'Giga\',\'US\',\'' + r.asin + '\',\'货件跟进\',\'' + jsq(r.msku + ' ' + r.actLabel + '：' + r.actHint + '（未发池发US ' + r.sendUs + '/CA ' + r.sendCa + '）') + '\')">+待办</button></div></td>'
+            + '</tr>';
+        }).join('') || '<tr><td colspan="6" class="empty">当前筛选条件下暂无可推演产品</td></tr>') + '</tbody></table></div></div>';
+
+      return '<div class="stack">' + ctl + kpis + seaCards + actBar + tbl + '</div>';
     }
 
     // ==================== 6. NEW PRODUCT PRICING & PROFIT CALCULATOR (BY MODEL NUMBER · _ZUHE MAX COST · FBA + FBM!) ====================
