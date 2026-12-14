@@ -853,13 +853,22 @@ export function analyzeCampaignsMultiWindow({
     const spends = round(num(r.spends), 2);
     const sales = round(num(r.sales), 2);
     const orders = num(r.orders);
+    const directOrders = num(r.direct_orders);
+    const indirectOrders = num(r.indirect_orders);
     const clicks = num(r.clicks);
     const impressions = num(r.impressions);
     const acos = sales > 0 ? round((spends / sales) * 100, 1) : (spends > 0 ? 999 : 0);
     const cvr = clicks > 0 ? round((orders / clicks) * 100, 1) : num(r.cvr);
     const ctr = impressions > 0 ? round((clicks / impressions) * 100, 2) : num(r.ctr);
     const cpc = clicks > 0 ? round(spends / clicks, 2) : num(r.cpc);
-    return { spends, sales, orders, clicks, impressions, acos, cvr, ctr, cpc };
+    return { spends, sales, orders, directOrders, indirectOrders, clicks, impressions, acos, cvr, ctr, cpc };
+  };
+
+  const normTib = (raw) => {
+    const v = num(raw, -1);
+    if (v < 0) return null;
+    if (v <= 1) return Math.round(v * 100);
+    return Math.min(100, Math.round(v));
   };
 
   const merged = new Map();
@@ -873,10 +882,10 @@ export function analyzeCampaignsMultiWindow({
       if (/HM100001|车载鼓钹|鼓钹|cymbal/i.test(`${name} ${port}`)) continue;
 
       if (!merged.has(cid)) {
-        // Resolve linked products (via adProductRows or HM model code in campaign name)
+        // Resolve linked products (via adProductRows or HM/IG model code in campaign name)
         let linked = [...(campProducts.get(cid)?.values() || [])];
         if (!linked.length) {
-          const codes = name.toUpperCase().match(/HM\d+/g) || [];
+          const codes = name.toUpperCase().match(/(?:HM|IG)\d+/g) || [];
           for (const c of [...new Set(codes)]) {
             const p = prodByModel.get(c);
             if (p) linked.push(p);
@@ -891,6 +900,16 @@ export function analyzeCampaignsMultiWindow({
         }
         const spRaw = String(r.sponsored_type || 'sp').toUpperCase();
         const spType = spRaw === 'HSA' ? 'SB' : spRaw;
+        const beAcos = primaryProd?.metrics?.breakEvenAcos || config.adRules.defaultBreakEvenAcos;
+        const dEnd = primaryProd?.seasonTiming?.daysToPeakEnd ?? 120;
+        const isEvg = Boolean(primaryProd?.isEvergreen);
+        const stage = (!isEvg && dEnd > 75 && dEnd <= 250) ? 'promo' : (!isEvg && dEnd <= 45) ? 'harvest' : 'ramp';
+        const targetAcos = stage === 'promo'
+          ? round(Math.min(48, Math.max(beAcos * 1.12, 34)), 1)
+          : stage === 'harvest'
+            ? round(Math.max(15, beAcos * 0.68), 1)
+            : round(Math.max(18, beAcos * 0.88), 1);
+
         merged.set(cid, {
           campaignId: cid,
           site,
@@ -903,15 +922,23 @@ export function analyzeCampaignsMultiWindow({
           state: String(r.state || 'enabled'),
           dailyBudget: round(num(r.daily_budget || r.budget), 2),
           isOutOfBudget: String(r.serving_status || '').includes('OUT_OF_BUDGET'),
+          topShare: round(num(r.top_of_search_impression_share), 2),
+          placementTop: Math.round(num(r.placement_top)),
+          timeInBudgetPct: normTib(r.campaign_budget_suggestion_percent_time_in_budget),
+          avgOobTime: round(num(r.avg_over_budget_time), 1),
+          sugBudget: round(num(r.suggestion_budget), 2),
           principal,
           seasonId: primaryProd?.seasonId || detectSeasonIdLoose(`${name} ${port}`),
           seasonName: primaryProd?.seasonName || detectSeasonNameLoose(`${name} ${port}`, config.seasons),
-          breakEvenAcos: primaryProd?.metrics.breakEvenAcos || config.adRules.defaultBreakEvenAcos,
+          breakEvenAcos: beAcos,
+          stage,
+          targetAcos,
+          unitPrice: primaryProd?.metrics?.price || 18,
           linkedAsins: linked.slice(0, 6).map((p) => ({ asin: p.asin, model: p.model, msku: p.msku })),
           w: {
-            d7: { spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
-            d14: { spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
-            d30: { spends: 0, sales: 0, orders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
+            d7: { spends: 0, sales: 0, orders: 0, directOrders: 0, indirectOrders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
+            d14: { spends: 0, sales: 0, orders: 0, directOrders: 0, indirectOrders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
+            d30: { spends: 0, sales: 0, orders: 0, directOrders: 0, indirectOrders: 0, clicks: 0, impressions: 0, acos: 0, cvr: 0, ctr: 0, cpc: 0 },
           },
         });
       }
@@ -921,6 +948,12 @@ export function analyzeCampaignsMultiWindow({
         entry.state = String(r.state || entry.state);
         entry.isOutOfBudget = String(r.serving_status || '').includes('OUT_OF_BUDGET');
         if (num(r.daily_budget || r.budget) > 0) entry.dailyBudget = round(num(r.daily_budget || r.budget), 2);
+        if (num(r.top_of_search_impression_share) > 0) entry.topShare = round(num(r.top_of_search_impression_share), 2);
+        if (num(r.placement_top) > 0) entry.placementTop = Math.round(num(r.placement_top));
+        const tib7 = normTib(r.campaign_budget_suggestion_percent_time_in_budget);
+        if (tib7 !== null) entry.timeInBudgetPct = tib7;
+        if (num(r.avg_over_budget_time) > 0) entry.avgOobTime = round(num(r.avg_over_budget_time), 1);
+        if (num(r.suggestion_budget) > 0) entry.sugBudget = round(num(r.suggestion_budget), 2);
       }
     }
   };
@@ -929,39 +962,83 @@ export function analyzeCampaignsMultiWindow({
   ingest(camp14, 'd14');
   ingest(camp7, 'd7');
 
-  const diagnoseWindow = (m, beAcos, isOutOfBudget, state) => {
-    if (state === 'paused') return { status: 'paused', tag: '已暂停', tone: 'neutral', advice: '活动已暂停。' };
-    if (m.spends === 0) return { status: 'idle', tag: '无消耗', tone: 'neutral', advice: '当前周期无花费。' };
+  const computeSugBid = (m, targetAcos, fallbackPrice) => {
+    const cpc = m.cpc || 0;
+    if (m.orders > 0 && m.clicks > 0) {
+      const up = m.sales > 0 ? (m.sales / m.orders) : (fallbackPrice || 18);
+      const formula = (targetAcos / 100) * up * (m.orders / m.clicks);
+      const lo = Math.max(0.18, (cpc || 0.4) * 0.55);
+      const hi = Math.max(2.2, (cpc || 0.4) * 1.4);
+      const sug = round(Math.max(lo, Math.min(hi, formula)), 2);
+      const deltaPct = cpc > 0 ? Math.round(((sug - cpc) / cpc) * 100) : 0;
+      return { sugBid: sug, bidPct: deltaPct };
+    }
+    if (cpc > 0 && m.spends >= 6) {
+      const sug = round(Math.max(0.18, cpc * 0.72), 2);
+      return { sugBid: sug, bidPct: -28 };
+    }
+    return { sugBid: cpc, bidPct: 0 };
+  };
+
+  const diagnoseWindow = (m, c) => {
+    const tAcos = c.targetAcos || c.breakEvenAcos;
+    const isBudgetTight = Boolean(c.isOutOfBudget || c.avgOobTime >= 1.5 || (c.timeInBudgetPct !== null && c.timeInBudgetPct < 85));
+    const { sugBid, bidPct } = computeSugBid(m, tAcos, c.unitPrice);
+    const sugBud = c.sugBudget > c.dailyBudget ? round(Math.min(c.dailyBudget * 1.6, Math.max(c.dailyBudget * 1.25, c.sugBudget)), 0) : round(c.dailyBudget * 1.3, 0);
+    const haloPct = m.orders > 0 ? Math.round((m.indirectOrders / m.orders) * 100) : 0;
+
+    if (c.state !== 'enabled') return { status: 'paused', tag: '已暂停', tone: 'neutral', sugBid: 0, bidPct: 0, sugBud: c.dailyBudget, advice: '活动已暂停。' };
+    if (m.spends === 0) return { status: 'idle', tag: '无消耗', tone: 'neutral', sugBid: 0, bidPct: 0, sugBud: c.dailyBudget, advice: '当前周期无花费。' };
     if (m.orders === 0 && (m.spends >= 10 || m.clicks >= 14)) {
-      return { status: 'inefficient', tag: '🛑 0单烧钱', tone: 'danger', advice: `花费 ${sym}${m.spends}（${m.clicks}点）0单，立即降竞价30%或暂停，进词根否词排查！` };
+      return {
+        status: 'inefficient', tag: '🛑 0单烧钱', tone: 'danger', sugBid, bidPct, sugBud: c.dailyBudget,
+        advice: `花费 ${sym}${m.spends}（${m.clicks}点）0单，建议竞价 ${sym}${m.cpc} → ${sym}${sugBid} (${bidPct}%) 或暂停并清理搜索词！`,
+      };
     }
-    if (m.orders > 0 && m.acos > beAcos * 1.3 && m.spends >= 12) {
-      return { status: 'inefficient', tag: '🛑 超盈亏线低效', tone: 'danger', advice: `ACoS ${m.acos}% 远超盈亏线 ${beAcos}%（CVR ${m.cvr}%），建议降竞价20%并清理无关词根。` };
+    if (m.orders > 0 && m.acos > tAcos * 1.25 && m.spends >= 12) {
+      const haloNote = haloPct >= 35 ? `（含${haloPct}%连带单，勿直接关停）` : '';
+      return {
+        status: 'inefficient', tag: c.stage === 'promo' ? '✂️ 推广期偏高' : '🛑 超目标线低效', tone: c.stage === 'promo' ? 'warning' : 'danger',
+        sugBid, bidPct, sugBud: c.dailyBudget,
+        advice: `ACoS ${m.acos}% 超目标 ${tAcos}%（CVR ${m.cvr}%）${haloNote}，公式建议竞价 ${sym}${m.cpc} → ${sym}${sugBid} (${bidPct}%)。`,
+      };
     }
-    if (isOutOfBudget && m.orders >= 2 && m.acos <= beAcos * 1.05) {
-      return { status: 'budget_capped', tag: '⚡ 盈利超预算', tone: 'success', advice: `ACoS ${m.acos}% 盈利优异但预算受限，建议加预算 30%！` };
+    if (isBudgetTight && m.orders >= 2 && m.acos <= tAcos * 1.05) {
+      const oobTxt = c.avgOobTime >= 1 ? `日均断预算${c.avgOobTime}h` : (c.timeInBudgetPct !== null && c.timeInBudgetPct < 85 ? `预算在线率仅${c.timeInBudgetPct}%` : '触发超预算');
+      return {
+        status: 'budget_capped', tag: '⚡ 盈利超预算', tone: 'success', sugBid, bidPct, sugBud,
+        advice: `ACoS ${m.acos}% ≤ 目标${tAcos}%，${oobTxt}！建议日预算 ${sym}${c.dailyBudget} → ${sym}${sugBud}。`,
+      };
     }
-    if (m.orders >= 2 && m.acos <= beAcos * 0.85 && m.cvr >= 8) {
-      return { status: 'winner', tag: '🚀 高效放量', tone: 'success', advice: `盈利能力强（ACoS ${m.acos}%、CVR ${m.cvr}%），可提价抢位或拓精准词。` };
+    if (m.orders >= 2 && m.acos <= tAcos * 0.85 && m.cvr >= 8) {
+      const tosNote = c.topShare > 0 && c.topShare < 5 ? `首页顶部份额仅${c.topShare}%，可加顶部溢价+15%` : `可小幅提价至 ${sym}${sugBid} 抢量`;
+      return {
+        status: 'winner', tag: '🚀 高效放量', tone: 'success', sugBid, bidPct, sugBud,
+        advice: `盈利强劲（ACoS ${m.acos}%·CVR ${m.cvr}%），${tosNote}。`,
+      };
     }
-    if (m.acos > beAcos && m.spends >= 8) {
-      return { status: 'watch_high', tag: '✂️ 略超线·控耗', tone: 'warning', advice: `ACoS ${m.acos}% 略高于盈亏线 ${beAcos}%，微降竞价 10% 并否词。` };
+    if (m.acos > tAcos && m.spends >= 8) {
+      return {
+        status: 'watch_high', tag: '✂️ 略超线·控价', tone: 'warning', sugBid, bidPct, sugBud: c.dailyBudget,
+        advice: `ACoS ${m.acos}% 略高于目标 ${tAcos}%，建议竞价 ${sym}${m.cpc} → ${sym}${sugBid} (${bidPct}%)。`,
+      };
     }
-    return { status: 'healthy', tag: '✅ 健康运行', tone: 'neutral', advice: `ACoS ${m.acos}% 在健康区间，保持观察。` };
+    return { status: 'healthy', tag: '✅ 健康运行', tone: 'neutral', sugBid, bidPct, sugBud: c.dailyBudget, advice: `ACoS ${m.acos}% 优于目标线 ${tAcos}%，保持运行。` };
   };
 
   const campaigns = [...merged.values()].map((c) => {
     const diag = {
-      d7: diagnoseWindow(c.w.d7, c.breakEvenAcos, c.isOutOfBudget, c.state),
-      d14: diagnoseWindow(c.w.d14, c.breakEvenAcos, c.isOutOfBudget, c.state),
-      d30: diagnoseWindow(c.w.d30, c.breakEvenAcos, c.isOutOfBudget, c.state),
+      d7: diagnoseWindow(c.w.d7, c),
+      d14: diagnoseWindow(c.w.d14, c),
+      d30: diagnoseWindow(c.w.d30, c),
     };
-    // 7d vs 30d ACoS trend (ignore 999)
     const acosDelta7vs30 = (c.w.d7.orders > 0 && c.w.d30.orders > 0)
       ? round(c.w.d7.acos - c.w.d30.acos, 1)
       : 0;
-    return { ...c, diag, acosDelta7vs30 };
-  }).sort((a, b) => b.w.d30.spends - a.w.d30.spends || b.w.d7.spends - a.w.d7.spends);
+    const totOrd30 = c.w.d30.orders || 0;
+    const haloPct = totOrd30 > 0 ? Math.round((c.w.d30.indirectOrders / totOrd30) * 100) : 0;
+    return { ...c, diag, acosDelta7vs30, haloPct };
+  }).sort((a, b) => (a.state === 'enabled' ? 0 : 1) - (b.state === 'enabled' ? 0 : 1) || b.w.d7.spends - a.w.d7.spends || b.w.d30.spends - a.w.d30.spends);
 
   return campaigns;
 }

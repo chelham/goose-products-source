@@ -1,8 +1,8 @@
 @echo off
 cd /d "%~dp0"
-title GooseOps 5.2 Local Server
+title GooseOps 5.3 Local Server
 echo ============================================
-echo   GooseOps 5.2 Workbench Local Launcher
+echo   GooseOps 5.3 Workbench Local Launcher
 echo ============================================
 
 where node >nul 2>nul
@@ -16,7 +16,7 @@ echo Stopping any old server on port 3456 ...
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr :3456 ^| findstr LISTENING') do taskkill /PID %%a /F >nul 2>nul
 timeout /t 1 /nobreak >nul
 
-echo Starting GooseOps 5.2 server on port 3456 ...
+echo Starting GooseOps 5.3 server on port 3456 ...
 echo Browser will open automatically in 3 seconds. Keep this window open!
 echo.
 start "" cmd /c "timeout /t 3 /nobreak >nul && start http://localhost:3456"

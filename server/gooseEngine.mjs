@@ -788,15 +788,49 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
       return re.test(queryLower);
     });
 
-    const isAsinQuery = /^b0[a-z0-9]{8}$/i.test(query);
+    const isAsinQuery = Boolean(r.is_asin) || /^b0[a-z0-9]{8}$/i.test(query);
     const alreadyExact = exactTargetedQueries.has(queryLower);
+    const directOrders = num(r.direct_orders);
+    const indirectOrders = num(r.indirect_orders);
+    const haloPct = orders > 0 ? round((indirectOrders / orders) * 100, 0) : 0;
+    const directAcos = num(r.direct_acos);
+    const alreadyNeg = Boolean(
+      Number(r.st_negative) === 1 ||
+      Number(r.kw_negative) === 1 ||
+      (Array.isArray(r.st_negatives) && r.st_negatives.length > 0) ||
+      (Array.isArray(r.kw_negatives) && r.kw_negatives.length > 0)
+    );
+    const isHaloHero = Boolean(indirectOrders >= 2 && haloPct >= 35);
+
+    // Stage-aware Target ACoS: Promo launches (>2.5m before peak) get relaxed target; Harvest/Ending gets tight target
+    const dEnd = linkedProduct?.seasonTiming?.daysToPeakEnd ?? 120;
+    const isEvg = Boolean(linkedProduct?.isEvergreen);
+    const adStage = (!isEvg && dEnd > 75 && dEnd <= 250) ? 'promo' : (!isEvg && dEnd <= 45) ? 'harvest' : 'ramp';
+    const targetAcos = adStage === 'promo'
+      ? round(Math.min(48, Math.max(breakEvenAcos * 1.12, 34)), 1)
+      : adStage === 'harvest'
+        ? round(Math.max(15, breakEvenAcos * 0.68), 1)
+        : round(Math.max(18, breakEvenAcos * 0.88), 1);
+
+    // Exact Formula Suggested Bid: TargetACoS * UnitPrice * CVR (clamped safely around CPC)
+    const unitPrice = orders > 0 && sales > 0 ? (sales / orders) : (linkedProduct?.metrics?.price || 18);
+    let suggestedBid;
+    if (orders > 0 && clicks > 0) {
+      const formulaBid = (targetAcos / 100) * unitPrice * (orders / clicks);
+      const lo = Math.max(0.18, (cpc || 0.4) * 0.55);
+      const hi = Math.max(2.2, (cpc || 0.4) * 1.45);
+      suggestedBid = round(Math.max(lo, Math.min(hi, formulaBid)), 2);
+    } else if (cpc > 0) {
+      suggestedBid = round(Math.max(0.18, cpc * 0.72), 2);
+    } else {
+      suggestedBid = round(Math.max(0.25, num(r.bid) || 0.45), 2);
+    }
 
     // Decision logic
     let bucket = 'watch';
     let actionLabel = '持续观察';
     let priority = 10;
     let reasons = [];
-    let suggestedBid = round(Math.max(0.25, (cpc || num(r.bid) || 0.45) * 1.1), 2);
     let routeTargetSeason = null;
 
     // Strict Cross-season completely irrelevant mismatch check!
@@ -818,13 +852,13 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
         /^porch\s+goose(\s+(outfit|outfits|clothes|costume))?(\s+23\s*inch(es)?)?$/i.test(queryLower))
     );
 
-    if (isStrictConflict && (orders === 0 || acos > breakEvenAcos * 0.9)) {
+    if (isStrictConflict && (orders === 0 || acos > targetAcos * 0.95)) {
       bucket = 'cross_season';
       actionLabel = `跨季无关词：立即否词 (属${querySeason.name})`;
       routeTargetSeason = querySeason;
       priority = 115 + Math.min(spends * 2, 150);
       reasons.push(`完全不相关季节词：【${campaignSeason.name}】款式跑出了【${querySeason.name}】搜索词，花费 ${currSym}${spends}（${orders}单），建议立即精准/词组否定，并可迁移投放至${querySeason.name}产品线。`);
-    } else if (isCrossSeason && (orders === 0 || acos > breakEvenAcos)) {
+    } else if (isCrossSeason && (orders === 0 || acos > targetAcos)) {
       bucket = 'cross_season';
       actionLabel = `串词：原组否词 + 推给${querySeason.name}`;
       routeTargetSeason = querySeason;
@@ -833,7 +867,7 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
     } else if (
       (orders === 0 && (clicks >= rules.negateMinClicks || spends >= rules.negateMinSpend)) ||
       (orders === 0 && matchedNegRoots.length > 0 && spends >= 2) ||
-      (orders > 0 && spends >= rules.negateHighAcosMinSpend && acos > breakEvenAcos * rules.negateAcosMultiplier)
+      (orders > 0 && spends >= rules.negateHighAcosMinSpend && acos > targetAcos * rules.negateAcosMultiplier)
     ) {
       bucket = 'negate';
       priority = 80 + Math.min(spends * 2, 200);
@@ -841,27 +875,31 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
         actionLabel = isAsinQuery ? '否定商品(ASIN)' : '词组/精准否定';
         reasons.push(`命中鹅服高危废词【${matchedNegRoots.map((x) => x.root).join(', ')}】，花费 ${currSym}${spends} 且 0 单`);
       } else if (orders === 0) {
-        actionLabel = isAsinQuery ? '否定商品(ASIN)' : (isCoreRelevantTerm ? '核心词0单·先降价观察' : '精准否定');
+        actionLabel = isAsinQuery ? '否定商品(ASIN)' : (isCoreRelevantTerm ? `核心词0单·降价至${currSym}${suggestedBid}` : '精准否定');
         reasons.push(isCoreRelevantTerm
-          ? `大词/本季词 0 转化（${clicks}点击、${currSym}${spends}），先降竞价或排查主图/价格，勿轻易词组否大词`
+          ? `大词/本季词 0 转化（${clicks}点击、${currSym}${spends}），先降竞价至 ${currSym}${suggestedBid} 或排查主图/价格，勿轻易词组否大词`
           : `0 转化止血：点击 ${clicks} 次、花费 ${currSym}${spends} 无出单`);
+      } else if (isHaloHero) {
+        bucket = 'watch';
+        actionLabel = `✨连带引流${haloPct}%·降价至${currSym}${suggestedBid}`;
+        reasons.push(`虽直接ACoS偏高，但带来 ${indirectOrders}/${orders} 单跨款连带出单(${haloPct}%)！慎否，建议微降竞价至 ${currSym}${suggestedBid}`);
       } else {
-        actionLabel = isCoreRelevantTerm ? '核心词高ACoS·建议降竞价' : '降价或精准否定';
+        actionLabel = isCoreRelevantTerm ? `核心词超标·降价至${currSym}${suggestedBid}` : `降价至${currSym}${suggestedBid}或否词`;
         reasons.push(isCoreRelevantTerm
-          ? `本品核心词 ACoS ${acos}% 超过盈亏线 ${breakEvenAcos}%（花费 ${currSym}${spends}、${orders}单），建议下调竞价 20% 而非直接否定`
-          : `ACoS ${acos}% 远超盈亏线 ${breakEvenAcos}%（>${rules.negateAcosMultiplier}x），花费 ${currSym}${spends} 仅 ${orders} 单`);
+          ? `本品核心词 ACoS ${acos}% 超目标线 ${targetAcos}%（花费 ${currSym}${spends}、${orders}单），建议调竞价至 ${currSym}${suggestedBid} 而非直接否定`
+          : `ACoS ${acos}% 远超目标线 ${targetAcos}%（花费 ${currSym}${spends} 仅 ${orders} 单），建议降价至 ${currSym}${suggestedBid} 或精准否定`);
       }
     } else if (
       orders >= rules.harvestMinOrders &&
       cvr >= rules.harvestMinCvr &&
-      acos <= breakEvenAcos * rules.harvestMaxAcosRatio
+      acos <= targetAcos * rules.harvestMaxAcosRatio
     ) {
       bucket = 'harvest';
       priority = 70 + orders * 5;
-      actionLabel = alreadyExact ? '已在精准·建议加价放量' : (isAsinQuery ? '加入精准商品定位' : '提词开精准投放');
-      reasons.push(`高转化盈利词：${orders} 单、CVR ${cvr}%、ACoS ${acos}%（低于盈亏线 ${breakEvenAcos}%）`);
+      actionLabel = alreadyExact ? `已在精准·可提价至${currSym}${suggestedBid}` : (isAsinQuery ? '加入精准商品定位' : `提词开精准(${currSym}${suggestedBid})`);
+      reasons.push(`高转化盈利词：${orders} 单（连带${indirectOrders}单）、CVR ${cvr}%、ACoS ${acos}%（低于目标线 ${targetAcos}%）`);
       if (!alreadyExact) {
-        reasons.push(`尚未开启精准匹配，建议初始竞价 ${currSym}${suggestedBid}`);
+        reasons.push(`尚未开启精准匹配，公式建议初始竞价 ${currSym}${suggestedBid}`);
       }
     } else if (matchedNegRoots.length > 0 && orders === 0) {
       bucket = 'watch';
@@ -884,17 +922,27 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
       campaignName,
       adGroupId,
       adGroupName,
+      adGroupState: String(r.ad_group_state || ''),
+      targetText: String(r.target_text || r.keyword_text || r.targeting_text || ''),
       portfolioName,
       matchType: r.target_match_type_zh || r.target_match_type || r.exp_type_text || '',
       campaignState: r.campaign_state || '',
+      alreadyNeg,
       bid: num(r.bid),
       suggestedBid,
+      targetAcos,
+      adStage,
       impressions,
       clicks,
       ctr,
       spends,
       cpc,
       orders,
+      directOrders,
+      indirectOrders,
+      haloPct,
+      isHaloHero,
+      directAcos,
       sales,
       cvr,
       acos,
@@ -905,6 +953,7 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
         ? {
             asin: linkedProduct.asin,
             model: linkedProduct.model,
+            msku: linkedProduct.msku,
             seasonName: linkedProduct.seasonName,
             seasonId: linkedProduct.seasonId,
             grossMargin: linkedProduct.metrics.grossMargin,
