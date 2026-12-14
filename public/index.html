@@ -2654,13 +2654,18 @@
       ((DATA && DATA.inventoryLedger) || []).forEach(function (r) {
         if ((r.waitQty || 0) > 0 || (r.localTotal || 0) > 0) activePurModels[r.code] = true;
       });
-      const base = d.products.filter(function (p) {
-        const hasActivity = hasSalesOrInbound(p) || (p.fw && p.fw.f27 && activePurModels[p.model]);
+      // 仅聚焦未来窗口期季节/节日产品定级，绝不混入四季常青/组合装！
+      const baseAll = d.products.filter(function (p) {
+        if (p.isEvergreen || !(p.fw && p.fw.f27)) return false;
+        const hasActivity = hasSalesOrInbound(p) || Boolean(activePurModels[p.model]);
         if (!S.prShowZero && !hasActivity) return false;
-        if (S.prScope === 'future') return p.fw.f27;
-        if (S.prScope === 'focus') return isFocusCatalog(p);
         return true;
       });
+      const seaCnt = {};
+      baseAll.forEach(function (p) { seaCnt[p.seasonId] = (seaCnt[p.seasonId] || 0) + 1; });
+      const base = S.prSea && S.prSea !== 'all'
+        ? baseAll.filter(function (p) { return p.seasonId === S.prSea; })
+        : baseAll;
       const wk = S.prWin, q = S.prQ.trim().toLowerCase();
       const gc = { S: 0, A: 0, TRAP: 0, B: 0, C: 0, PREP: 0 };
       let seedCnt = 0;
@@ -2693,13 +2698,17 @@
       }).join('') + '</div>';
 
       const rubric = '<div class="rubric-bar">'
-        + '<div><b>📐 14天100分标尺（v5.2 双店铺全量 · 含成本&amp;旺季周期校准）</b>：'
+        + '<div><b>📐 14天100分标尺（纯未来窗口期定级 · 零四季/组合装干扰）</b>：'
         + '<b>量</b>动销(25) + <b>转</b>CVR(25) + <b>点</b>CTR(15) + <b>自</b>自然单/TACoS(20) + <b>利</b>广告前裸毛利空间(15，≥40%或≥$7满分) ｜ '
-        + '<span class="ttrap b">🚨 伪爆款</span>仅抓「结构薄利(裸毛&lt;22%且&lt;$3.5)」或「距旺季≤2.5个月自然流仍失灵」；<b>Giga + InGozen 双店铺均拉取真实表现定级</b></div>'
+        + '<span class="ttrap b">🚨 伪爆款</span>仅抓「结构薄利(裸毛&lt;22%且&lt;$3.5)」或「距旺季≤2.5个月自然流仍失灵」</div>'
         + (seedCnt > 0 ? ('<button class="pill ' + (S.prGrd === 'SEED' ? 'on-ac' : '') + '" onclick="S.prGrd=(S.prGrd===\'SEED\'?\'all\':\'SEED\');render()">⚡ 7天S级种子 <span class="pcnt">' + seedCnt + '</span></button>') : '')
         + '</div>';
 
-      const ctl = '<div class="row-b"><div class="pills"><button class="pill ' + (S.prScope === 'future' ? 'on-ac' : '') + '" onclick="S.prScope=\'future\';render()">🌸 未来窗口期新品（含双店&amp;老款）</button><button class="pill ' + (S.prScope === 'focus' ? 'on-ac' : '') + '" onclick="S.prScope=\'focus\';render()">🌿 窗口期 + 四季</button><button class="pill ' + (S.prScope === 'all' ? 'on' : '') + '" onclick="S.prScope=\'all\';render()">全部款</button></div>'
+      const ctl = '<div class="row-b"><div class="pills">'
+        + '<button class="pill ' + (!S.prSea || S.prSea === 'all' ? 'on-ac' : '') + '" onclick="S.prSea=\'all\';render()">🌸 全部窗口期 (' + baseAll.length + ')</button>'
+        + d.seasons.filter(function (s) { return seaCnt[s.id]; }).map(function (s) {
+          return '<button class="pill ' + (S.prSea === s.id ? 'on-ac' : '') + '" onclick="S.prSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + seaCnt[s.id] + '</span></button>';
+        }).join('') + '</div>'
         + '<div class="row-w"><div class="seg" style="width:176px"><button class="seg-b ' + (wk === 'd7' ? 'on' : '') + '" onclick="S.prWin=\'d7\';render()">7天数据</button><button class="seg-b ' + (wk === 'd14' ? 'on' : '') + '" onclick="S.prWin=\'d14\';render()">14天数据</button><button class="seg-b ' + (wk === 'd30' ? 'on' : '') + '" onclick="S.prWin=\'d30\';render()">30天数据</button></div>'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.prSort=this.value;render()"><option value="score"' + (S.prSort === 'score' ? ' selected' : '') + '>按14天定级分</option><option value="profit"' + (S.prSort === 'profit' ? ' selected' : '') + '>按订单毛利额</option><option value="margin"' + (S.prSort === 'margin' ? ' selected' : '') + '>按订单毛利率</option><option value="vol"' + (S.prSort === 'vol' ? ' selected' : '') + '>按销量</option><option value="num"' + (S.prSort === 'num' ? ' selected' : '') + '>按编号升序</option></select>'
         + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.prShowZero ? 'checked' : '') + ' onchange="S.prShowZero=this.checked;render()"/> 含0销0库存</label>'
