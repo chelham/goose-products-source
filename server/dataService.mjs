@@ -11,6 +11,7 @@ import {
   buildRootNegatorAndExpansion,
   buildSkuLinkedAds,
   computeFutureWindowInfo,
+  computeNewProductGrade,
   resolvePrincipal,
   indexShipmentsByAsin,
 } from './opsEngine.mjs';
@@ -154,7 +155,7 @@ export class GooseDataService {
     const all = [];
     for (const sid of sids) {
       let offset = 0;
-      for (let page = 0; page < 3; page++) {
+      for (let page = 0; page < 6; page++) {
         try {
           const res = await this.client.action('erp_listing', {
             sids: String(sid),
@@ -866,6 +867,47 @@ export class GooseDataService {
     };
   }
 
+  async fetchStorePerfWindows({ sid, currency = 'USD', forceRefresh = false } = {}) {
+    if (!sid) return null;
+    const key = `${sid}_${currency}`;
+    if (!this.cache.igPerfCache) this.cache.igPerfCache = {};
+    const existing = this.cache.igPerfCache[key];
+    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000 && (existing.perf30?.length > 0 || existing.op30?.length > 0)) {
+      return existing;
+    }
+    const dr7 = getDateRange(7);
+    const dr14 = getDateRange(14);
+    const dr30 = getDateRange(30);
+    const [perf30, op30] = await Promise.all([
+      this.fetchAllProductPerformance({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
+      this.fetchOrderProfitList({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
+    ]);
+    const [perf14, op14] = await Promise.all([
+      this.fetchAllProductPerformance({ sid, startDate: dr14.startDate, endDate: dr14.endDate, currency }),
+      this.fetchOrderProfitList({ sid, startDate: dr14.startDate, endDate: dr14.endDate, currency }),
+    ]);
+    const [perf7, op7] = await Promise.all([
+      this.fetchAllProductPerformance({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
+      this.fetchOrderProfitList({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
+    ]);
+    const prev = existing || {};
+    const rec = {
+      sid: String(sid),
+      fetchedAtMs: Date.now(),
+      perf30: perf30.length ? perf30 : (prev.perf30 || []),
+      perf14: perf14.length ? perf14 : (prev.perf14 || []),
+      perf7: perf7.length ? perf7 : (prev.perf7 || []),
+      op30: op30.length ? op30 : (prev.op30 || []),
+      op14: op14.length ? op14 : (prev.op14 || []),
+      op7: op7.length ? op7 : (prev.op7 || []),
+    };
+    if (rec.perf30.length > 0 || rec.op30.length > 0) {
+      this.cache.igPerfCache[key] = rec;
+      writeCacheFile(this.cache);
+    }
+    return rec;
+  }
+
   async getV4Bundle({ forceRefresh = false } = {}) {
     const shops = await this.getShops(forceRefresh);
     const gigaUs = shops.find((s) => s.country === 'US' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'US');
@@ -884,6 +926,8 @@ export class GooseDataService {
     const cumSales = await this.fetchCumulativeSales(shops, forceRefresh);
     const usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh }) : null;
     const caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh }) : null;
+    const igUsPerf = igUs ? await this.fetchStorePerfWindows({ sid: igUs.sid, currency: 'USD', forceRefresh }) : null;
+    const igCaPerf = igCa ? await this.fetchStorePerfWindows({ sid: igCa.sid, currency: 'CAD', forceRefresh }) : null;
 
     const cfg = loadConfig();
     const today = new Date();
@@ -893,7 +937,7 @@ export class GooseDataService {
     const listAgg = new Map();
     for (const r of allListings) {
       const mskuStr = String(r.msku || '').trim();
-      const isCctGky = /^(CCT|GKY)/i.test(mskuStr);
+      const isCctGky = /^(CCT|GKY|IG\d+)/i.test(mskuStr);
       const isGooseHm = /^HM\d+/i.test(mskuStr) && /goose|porch/i.test(String(r.item_name || ''));
       if (!isCctGky && !isGooseHm) continue;
       const k = `${r._sid}_${r.asin}`;
@@ -951,7 +995,7 @@ export class GooseDataService {
       return classifyProductSeason({ item_name: title, categories: [] }, cfg.seasons, null);
     };
 
-    const packSite = (d, gigaSid, igSid) => {
+    const packSite = (d, gigaSid, igSid, igPerf = null) => {
       if (!d) {
         return { shop: { alias: '未授权', country: 'US', currency: 'USD' }, sym: '$', dr: {}, seasons: [], products: [], shipments: [], ads: { campaigns: [], byAsin: [], roots: [], exp: { head: [], lt: [] } } };
       }
@@ -1005,9 +1049,9 @@ export class GooseDataService {
         if (gigaAsinSet.has(r.asin)) continue;
         const shArr = gigaShipIdx.byAsin.get(r.asin) || [];
         const inb = shArr.reduce((s, x) => s + x.qtyInTransit, 0);
-        if (info.hasImg && inb === 0 && info.avail === 0) continue;
         const seasonObj = classifyExtra(r.item_name);
         const fw = computeFutureWindowInfo(seasonObj, today);
+        if (info.hasImg && inb === 0 && info.avail === 0 && !fw.isFuture2to7m) continue;
         const sw = computeSeasonWindow(seasonObj, today);
         products.push({
           asin: r.asin, store: 'Giga', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
@@ -1029,6 +1073,45 @@ export class GooseDataService {
       }
 
       if (igSid) {
+        const idxByAsin = (arr) => {
+          const m = new Map();
+          for (const row of arr || []) {
+            const a = (Array.isArray(row.asin_list) && row.asin_list[0]) || (Array.isArray(row.asins) && row.asins[0]?.asin) || row.asin || row.relation_key;
+            if (a) m.set(a, row);
+          }
+          return m;
+        };
+        const p30M = idxByAsin(igPerf?.perf30), p14M = idxByAsin(igPerf?.perf14), p7M = idxByAsin(igPerf?.perf7);
+        const o30M = idxByAsin(igPerf?.op30), o14M = idxByAsin(igPerf?.op14), o7M = idxByAsin(igPerf?.op7);
+        const mkIgWin = (asin, days, pMap, oMap, fbPrice) => {
+          const pf = pMap.get(asin), op = oMap.get(asin);
+          const vol = Number(pf?.volume || 0) || Number(op?.volume || 0);
+          const amt = r2(Number(pf?.amount || 0) || Number(op?.amount || 0));
+          const sessions = Number(pf?.sessions_total || pf?.sessions || 0);
+          const spend = r2(Number(pf?.spend || 0) || (Number(pf?.ads_sp_cost || 0) + Number(pf?.ads_sd_cost || 0)) || Math.abs(Number(op?.spend || 0)));
+          const clicks = Number(pf?.clicks || 0), impressions = Number(pf?.impressions || 0);
+          const ctr = impressions > 0 ? r2((clicks / impressions) * 100) : r2(Number(pf?.ctr || 0) * 100);
+          const adOrders = Number(pf?.ad_order_quantity || pf?.ad_order_quantity_sp || 0);
+          const natOrders = (pf && pf.nature_order_items !== null && pf.nature_order_items !== undefined) ? Number(pf.nature_order_items) : Math.max(0, vol - adOrders);
+          const natRate = vol > 0 ? r1(Math.max(0, Math.min(100, (natOrders / vol) * 100))) : 0;
+          const cvr = sessions > 0 ? r2((vol / sessions) * 100) : r2(Number(pf?.cvr || 0) * 100);
+          const tacos = amt > 0 ? r1((spend / amt) * 100) : 0;
+          const hasOp = Boolean(op && (Number(op.volume || 0) > 0 || Number(op.gross_profit || 0) !== 0));
+          const orderProfit = hasOp ? r2(op.gross_profit) : 0;
+          const orderMargin = hasOp ? r1(Number(op.gross_margin || 0) * 100) : 0;
+          const opAd = hasOp ? (Math.abs(Number(op.spend || 0)) || (Math.abs(Number(op.ads_sp_cost || 0)) + Math.abs(Number(op.ads_sd_cost || 0)) + Math.abs(Number(op.shared_cost_of_advertising || 0)))) : 0;
+          const preAdProfit = hasOp ? r2(orderProfit + (opAd > 0 ? opAd : spend)) : 0;
+          const opAmt = hasOp ? (Number(op.amount || 0) || amt) : amt;
+          const opVol = hasOp ? (Number(op.volume || 0) || vol) : vol;
+          const preAdMargin = (hasOp && opAmt > 0) ? r1((preAdProfit / opAmt) * 100) : 0;
+          const unitPreAd = (hasOp && opVol > 0) ? r2(preAdProfit / opVol) : 0;
+          const avgCost = hasOp ? r2(Math.abs(Number(op.avg_purchase_costs || 0))) : 0;
+          const avgLog = hasOp ? r2(Math.abs(Number(op.avg_logistics_costs || 0))) : 0;
+          const dailyVel = r2(vol / days);
+          const price = vol > 0 ? r2(amt / vol) : (Number(pf?.avg_landed_price || pf?.avg_custom_price || 0) || fbPrice);
+          return { days, vol, amt, sessions, spend, clicks, impressions, ctr, adOrders, natOrders, natRate, cvr, tacos, orderProfit, orderMargin, preAdProfit, preAdMargin, unitPreAd, hasOp, avgCost, avgLog, dailyVel, price };
+        };
+
         for (const [k, info] of listAgg.entries()) {
           if (!k.startsWith(`${igSid}_`)) continue;
           const r = info.r;
@@ -1038,6 +1121,24 @@ export class GooseDataService {
           const shArr = igShipIdx.byAsin.get(r.asin) || [];
           const inb = shArr.reduce((s, x) => s + x.qtyInTransit, 0);
           const etaD = shArr.length ? Math.min(...shArr.map((x) => x.daysUntilEta)) : null;
+          const fbPrice = r2(r.price);
+          const d7 = mkIgWin(r.asin, 7, p7M, o7M, fbPrice);
+          const d14 = mkIgWin(r.asin, 14, p14M, o14M, fbPrice);
+          const d30 = mkIgWin(r.asin, 30, p30M, o30M, fbPrice);
+          const vel = r2(d7.dailyVel * 0.5 + d14.dailyVel * 0.3 + d30.dailyVel * 0.2);
+          const shippedNoStock = info.avail <= 0 && inb > 0;
+          const realPur = r2(d30.avgCost || d14.avgCost || 0);
+          const realLog = r2(d30.avgLog || d14.avgLog || 0);
+          const realFba = r2(info.fbaFee || 0);
+          const igGrade = (d30.vol > 0 || d14.vol > 0 || d7.vol > 0)
+            ? computeNewProductGrade({
+                d7, d14, d30, site, priceFallback: fbPrice,
+                supply: { purchaseCost: realPur || 3.5, seaFreight: realLog || 0.6, estFbaFee: realFba || (site === 'CA' ? 6.2 : 4.2) },
+                orderMargin: d30.hasOp ? d30.orderMargin : d14.orderMargin,
+                shippedNoStock, ageDays: 14, monthsToPeak: fw.monthsToPeak, isEvergreen: Boolean(seasonObj.isEvergreen),
+              })
+            : { code: 'PREP', label: '📦 InGozen新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', preAdM: 0, unitPre: 0, promoPhase: false, promoTag: '', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' };
+
           products.push({
             asin: r.asin, store: 'InGozen', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
             msku: r.msku, model: extractModelCode(r.msku), mNum: extractModelNum(r.msku),
@@ -1046,12 +1147,12 @@ export class GooseDataService {
             title: String(r.item_name || r.msku).slice(0, 72), amazonUrl: `https://www.${domain}/dp/${r.asin}`,
             seasonId: seasonObj.id, seasonName: seasonObj.name, seasonColor: seasonObj.color,
             isEvergreen: Boolean(seasonObj.isEvergreen), daysToPeakEnd: seasonObj.isEvergreen ? 999 : sw.daysToPeakEnd,
-            hasMainImg: info.hasImg, firstShip: info.avail === 0 && inb > 0 && info.totVol === 0, totalVol: info.totVol, ageDays: 5,
+            hasMainImg: info.hasImg, firstShip: info.avail === 0 && inb > 0 && Math.max(info.totVol, d30.vol) === 0, totalVol: Math.max(info.totVol, d30.vol), ageDays: d30.vol > 0 ? 15 : 5,
             fw: { m: fw.monthsToPeak, f27: fw.isFuture2to7m, tag: fw.windowTag },
-            w: { d7: packWin(), d14: packWin(), d30: packWin() },
-            vel: 0, avail: info.avail, fcRes: info.fcRes, inb, price: r2(r.price), spend: 0, cvr: 0, gm: 0,
-            cost: 3.5, sea: 0.6, air: 5.5, unitPur: 0, unitLog: 0, unitFba: r2(info.fbaFee || 0),
-            grade: { code: 'PREP', label: '📦 InGozen新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' },
+            w: { d7: packWin(d7), d14: packWin(d14), d30: packWin(d30) },
+            vel, avail: info.avail, fcRes: info.fcRes, inb, price: d30.price || fbPrice, spend: d30.spend, cvr: r1(d30.cvr), gm: r1(d30.orderMargin),
+            cost: realPur || 3.5, sea: realLog || 0.6, air: 5.5, unitPur: realPur, unitLog: realLog, unitFba: realFba,
+            grade: igGrade,
             lp: { stage: info.hasImg ? 'images_done' : 'not_started', mainImgOk: info.hasImg, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' },
             pc: { etaD, lbl: '', ships: shArr.map((sh) => ({ id: sh.shipmentId, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta })) },
           });
@@ -1185,8 +1286,8 @@ export class GooseDataService {
       };
     };
 
-    const usPack = packSite(usRaw, gigaUs?.sid || '5845', igUs?.sid || null);
-    const caPack = packSite(caRaw, gigaCa?.sid || '5846', igCa?.sid || null);
+    const usPack = packSite(usRaw, gigaUs?.sid || '5845', igUs?.sid || null, igUsPerf);
+    const caPack = packSite(caRaw, gigaCa?.sid || '5846', igCa?.sid || null, igCaPerf);
 
     // Build Numeric-Model Pricing Catalog from Lingxing Local Products (products_list):
     // Group by numeric product ID (HM100001..HM300001, IG100001..IG100006), sort ascending by number.
@@ -1514,7 +1615,7 @@ export class GooseDataService {
       .sort((a, b) => a.sortNum - b.sortNum);
 
     return {
-      serverVersion: '5.1',
+      serverVersion: '5.2',
       fx: 0.73,
       baseDate,
       generatedAt: today.toISOString(),

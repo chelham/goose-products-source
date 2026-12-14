@@ -576,7 +576,7 @@ export function enrichProductsFull({
  *      * In-Season Ad-Addiction TRAP (monthsToPeak <= 2.5 or evergreen): natural < 30% & TACoS > 25% & OM < 12%, OR low TACoS <= 18% yet OM < 10%
  *      * Promo-Window Tolerance (monthsToPeak > 2.5 && < 9.5): healthy Pre-Ad Margin SKUs pushing ads early are NOT penalized as TRAP; tagged as Promo Push!
  */
-function computeNewProductGrade({
+export function computeNewProductGrade({
   d7, d14, d30, site = 'US', priceFallback = 0, supply = null,
   orderMargin = 0, velTrend7vs30 = 0, shippedNoStock = false, ageDays = 30,
   monthsToPeak = 0, isEvergreen = false,

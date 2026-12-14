@@ -130,12 +130,27 @@ export function classifyProductSeason(item, seasons, override) {
     if (found) return found;
   }
   const catList = Array.isArray(item.categories) ? item.categories : [];
+  // 1) Explicit non-evergreen Lingxing category wins immediately
   for (const cat of catList) {
-    const found = seasons.find((s) => (s.lingxingCategories || []).includes(cat));
+    const found = seasons.find((s) => !s.isEvergreen && (s.lingxingCategories || []).includes(cat));
     if (found) return found;
   }
-  // Fallback: auto-classify newly added uncategorized goose products by title keywords
+  // 2) For combo packs / uncategorized / evergreen-tagged items, inspect title keywords
+  //    Prioritize future-window seasonal keywords so multi-holiday combos like "3 Set Christmas Valentine" surface in Valentine/Spring!
   const text = `${item.item_name || ''} ${catList.join(' ')}`.toLowerCase();
+  const priorityOrder = ['valentine', 'st_patrick', 'easter', 'spring', 'patriotic', 'summer'];
+  for (const sid of priorityOrder) {
+    const s = seasons.find((x) => x.id === sid);
+    if (s && (s.titleKeywords || []).some((kw) => text.includes(kw.toLowerCase()))) {
+      return s;
+    }
+  }
+  // If explicitly tagged as evergreen (e.g. 四季鹅服) and has no future-holiday keyword, keep as evergreen
+  const hasEvergreenCat = catList.some((cat) => seasons.some((s) => s.isEvergreen && (s.lingxingCategories || []).includes(cat)));
+  if (hasEvergreenCat) {
+    return seasons.find((s) => s.id === 'evergreen') || seasons[seasons.length - 1];
+  }
+  // 3) Remaining seasonal keywords for uncategorized items (fall/halloween/christmas/winter/etc.)
   for (const s of seasons) {
     if (s.isEvergreen) continue;
     if ((s.titleKeywords || []).some((kw) => text.includes(kw.toLowerCase()))) {
