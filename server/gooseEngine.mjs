@@ -148,7 +148,7 @@ export function classifyProductSeason(item, seasons, override) {
   const fallbackOrder = [
     'halloween', 'thanksgiving', 'christmas',
     'valentine', 'st_patrick', 'easter', 'patriotic', 'back_to_school', 'new_year',
-    'winter', 'fall', 'summer', 'spring',
+    'winter', 'fall', 'spring', 'summer',
   ];
   for (const sid of fallbackOrder) {
     const s = seasons.find((x) => x.id === sid);
