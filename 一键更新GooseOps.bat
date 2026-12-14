@@ -25,7 +25,7 @@ if %errorlevel% neq 0 (
 )
 
 echo.
-echo Update complete! Restarting GooseOps 4.5 server automatically...
+echo Update complete! Restarting GooseOps 5.1 server automatically...
 timeout /t 1 /nobreak >nul
 start "" cmd /c "timeout /t 3 /nobreak >nul && start http://localhost:3456"
 node server/index.mjs

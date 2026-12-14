@@ -471,6 +471,7 @@ export class GooseDataService {
         () => this.fetchSearchTerms({ profileId, reportDate: drSel.reportDate }),
       ], 2);
 
+      const prevRaw = existing?.raw || {};
       const snapshot = {
         sid: String(sid),
         profileId: String(profileId),
@@ -481,20 +482,20 @@ export class GooseDataService {
         fetchedAt: new Date().toISOString(),
         fetchedAtMs: Date.now(),
         raw: {
-          perfList: perf30,
-          perf14,
-          perf7,
-          orderProfitList: op30,
-          op14,
-          op7,
-          fbaList,
-          rawShipments,
-          camp30,
-          camp14,
-          camp7,
-          adProductRows,
-          adGroupRows,
-          searchTermRows,
+          perfList: perf30.length ? perf30 : (prevRaw.perfList || []),
+          perf14: perf14.length ? perf14 : (prevRaw.perf14 || []),
+          perf7: perf7.length ? perf7 : (prevRaw.perf7 || []),
+          orderProfitList: op30.length ? op30 : (prevRaw.orderProfitList || []),
+          op14: op14.length ? op14 : (prevRaw.op14 || []),
+          op7: op7.length ? op7 : (prevRaw.op7 || []),
+          fbaList: fbaList.length ? fbaList : (prevRaw.fbaList || []),
+          rawShipments: rawShipments.length ? rawShipments : (prevRaw.rawShipments || []),
+          camp30: camp30.length ? camp30 : (prevRaw.camp30 || []),
+          camp14: camp14.length ? camp14 : (prevRaw.camp14 || []),
+          camp7: camp7.length ? camp7 : (prevRaw.camp7 || []),
+          adProductRows: adProductRows.length ? adProductRows : (prevRaw.adProductRows || []),
+          adGroupRows: adGroupRows.length ? adGroupRows : (prevRaw.adGroupRows || []),
+          searchTermRows: searchTermRows.length ? searchTermRows : (prevRaw.searchTermRows || []),
         },
       };
 
@@ -513,14 +514,14 @@ export class GooseDataService {
   }
 
   async fetchOrderProfitList({ sid, startDate, endDate, currency = 'USD' }) {
-    const all = [];
-    let offset = 0;
-    const length = 200;
-    for (let page = 0; page < 3; page++) {
-      try {
+    const queryPages = async (sDate, eDate) => {
+      const rows = [];
+      let offset = 0;
+      const length = 200;
+      for (let page = 0; page < 3; page++) {
         const res = await this.client.action('query_order_profit_list', {
-          start_date: startDate,
-          end_date: endDate,
+          start_date: sDate,
+          end_date: eDate,
           currency_type: currency || 'USD',
           summary_field: 'asin',
           turn_on_summary: '0',
@@ -533,12 +534,28 @@ export class GooseDataService {
           service_type: 1,
         });
         const list = Array.isArray(res?.list) ? res.list : [];
-        all.push(...list);
+        rows.push(...list);
         if (list.length < length) break;
         offset += length;
-      } catch (err) {
-        console.warn(`[fetchOrderProfitList] page ${page} failed:`, err.message);
-        break;
+      }
+      return rows;
+    };
+
+    let all = [];
+    try {
+      all = await queryPages(startDate, endDate);
+    } catch (err) {
+      // Fallback: if Lingxing's real-time today partition throws internal error, retry ending yesterday
+      const prevEnd = new Date(new Date(`${endDate}T00:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
+      if (prevEnd > startDate) {
+        try {
+          console.warn(`[fetchOrderProfitList] ${endDate} failed (${err.message}), retrying with end_date=${prevEnd}...`);
+          all = await queryPages(startDate, prevEnd);
+        } catch (err2) {
+          console.warn(`[fetchOrderProfitList] fallback ${prevEnd} also failed:`, err2.message);
+        }
+      } else {
+        console.warn(`[fetchOrderProfitList] failed:`, err.message);
       }
     }
     return all.filter((r) => Array.isArray(r.sids) && r.sids.map(String).includes(String(sid)));

@@ -22,7 +22,7 @@ const READ_ONLY_TOOL_ALLOWLIST = new Set([
 let rpcSeq = 1;
 
 export class LingxingMcpClient {
-  constructor({ url, apiKey, timeoutMs = 35000 } = {}) {
+  constructor({ url, apiKey, timeoutMs = 45000 } = {}) {
     this.url = url || process.env.LINGXING_MCP_URL || 'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp';
     this.apiKey = apiKey || process.env.LINGXING_MCP_KEY || '';
     this.timeoutMs = timeoutMs;
@@ -85,23 +85,36 @@ export class LingxingMcpClient {
     if (!READ_ONLY_TOOL_ALLOWLIST.has(toolId)) {
       throw new Error(`Blocked non-allowlisted or write MCP tool: ${toolId}`);
     }
-    const resp = await this.callTool('action', { toolId, params });
-    if (resp && typeof resp === 'object' && resp.success === false) {
-      throw new Error(`Lingxing action ${toolId} failed: ${resp.msg || JSON.stringify(resp)}`);
-    }
-    // Unwrap nested Lingxing { code: 1, data: { code: 1, data: ... } }
-    if (
-      resp?.data &&
-      typeof resp.data === 'object' &&
-      'data' in resp.data &&
-      ('success' in resp.data || 'code' in resp.data || 'traceId' in resp.data)
-    ) {
-      if (resp.data.success === false) {
-        throw new Error(`Lingxing ${toolId} inner error: ${resp.data.msg || JSON.stringify(resp.data)}`);
+    const retryDelays = [900, 2000, 3500];
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        const resp = await this.callTool('action', { toolId, params });
+        if (resp && typeof resp === 'object' && resp.success === false) {
+          throw new Error(`Lingxing action ${toolId} failed: ${resp.msg || JSON.stringify(resp)}`);
+        }
+        // Unwrap nested Lingxing { code: 1, data: { code: 1, data: ... } }
+        if (
+          resp?.data &&
+          typeof resp.data === 'object' &&
+          'data' in resp.data &&
+          ('success' in resp.data || 'code' in resp.data || 'traceId' in resp.data)
+        ) {
+          if (resp.data.success === false) {
+            throw new Error(`Lingxing ${toolId} inner error: ${resp.data.msg || JSON.stringify(resp.data)}`);
+          }
+          return resp.data.data;
+        }
+        return resp?.data ?? resp;
+      } catch (err) {
+        lastErr = err;
+        const msg = String(err?.message || err);
+        const isTransient = /内部错误|系统繁忙|服务异常|超时|timeout|abort|HTTP 5\d\d|HTTP 429|ECONNRESET|ETIMEDOUT|fetch failed|network/i.test(msg);
+        if (!isTransient || attempt >= retryDelays.length) throw err;
+        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
       }
-      return resp.data.data;
     }
-    return resp?.data ?? resp;
+    throw lastErr;
   }
 
   async getAuthShops() {
