@@ -138,7 +138,7 @@ export function classifyProductSeason(item, seasons, override) {
   // 2) For combo packs / uncategorized / evergreen-tagged items, inspect title keywords
   //    Prioritize future-window seasonal keywords so multi-holiday combos like "3 Set Christmas Valentine" surface in Valentine/Spring!
   const text = `${item.item_name || ''} ${catList.join(' ')}`.toLowerCase();
-  const priorityOrder = ['valentine', 'st_patrick', 'easter', 'spring', 'patriotic', 'summer'];
+  const priorityOrder = ['valentine', 'st_patrick', 'easter', 'patriotic', 'spring', 'summer'];
   for (const sid of priorityOrder) {
     const s = seasons.find((x) => x.id === sid);
     if (s && (s.titleKeywords || []).some((kw) => text.includes(kw.toLowerCase()))) {

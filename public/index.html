@@ -581,7 +581,11 @@
     // Core Business Rules (Per User Spec!)
     // Rule 1: 聚焦「未来窗口期(2~7月节日/季节) + 四季常青产品」；两个月内结束且库存<30的清货款不推送
     function isEndingLowStock(p) {
-      return !p.isEvergreen && p.daysToPeakEnd <= 60 && p.avail < 30;
+      // 仅过滤「非未来窗口期、距旺季结束≤60天 且 (可售+在途)<30件」的真清货尾款（如圣诞尾货）
+      // 未来窗口期(如情人节刚起量/大批在途) 或 有在途补货(avail+inb>=30) 绝不误杀！
+      if (p.isEvergreen) return false;
+      if (p.fw && p.fw.f27) return false;
+      return p.daysToPeakEnd <= 60 && ((p.avail || 0) + (p.inb || 0)) < 30;
     }
     function isFocusCatalog(p) {
       return Boolean(p.fw.f27 || p.isEvergreen);
@@ -1407,7 +1411,8 @@
         + '</tr></thead><tbody>'
         + (fil.map(function (x) {
           const p = x.p, pc = x.pc;
-          return '<tr><td class="st-l" style="min-width:290px"><div class="row-b" style="flex-wrap:nowrap;gap:8px"><div class="row-w" style="flex-wrap:nowrap;gap:8px;cursor:pointer;min-width:0" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 34, !p.hasMainImg) + '<div style="min-width:0"><div class="b" style="font-size:12px;color:var(--ink)">' + esc(p.msku) + '</div><div class="sub" style="font-size:10.5px">可售 <b style="color:var(--ink)">' + p.avail + '</b>' + (p.fcRes > 0 ? (' (调拨' + p.fcRes + ')') : '') + ' · 在途 <b class="tt">' + p.inb + '</b> · 日销 <b>' + pc.vel + '</b>' + (pc.gap ? (' · <b class="td">控≤' + pc.safeV + '</b>') : '') + '</div></div></div>'
+          const igTag = p.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:3px;font-size:10px;padding:1px 4px">IG</span>' : '';
+          return '<tr><td class="st-l" style="min-width:290px"><div class="row-b" style="flex-wrap:nowrap;gap:8px"><div class="row-w" style="flex-wrap:nowrap;gap:8px;cursor:pointer;min-width:0" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 34, !p.hasMainImg) + '<div style="min-width:0"><div class="b" style="font-size:12px;color:var(--ink)">' + igTag + esc(p.msku) + '</div><div class="sub" style="font-size:10.5px">可售 <b style="color:var(--ink)">' + p.avail + '</b>' + (p.fcRes > 0 ? (' (调拨' + p.fcRes + ')') : '') + ' · 在途 <b class="tt">' + p.inb + '</b> · 日销 <b>' + pc.vel + '</b>' + (pc.gap ? (' · <b class="td">控≤' + pc.safeV + '</b>') : '') + '</div></div></div>'
             + (pc.gap ? '<button class="btn btn-sm" style="padding:2px 6px;font-size:11px" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'提价控速\',\'' + jsq(p.msku + ' 控速≤' + pc.safeV + '/天') + '\')">+待办</button>' : '') + '</div></td>'
             + pc.tl.map(function (t) {
               const cls = t.inc > 0 ? 'm-in' : t.stock <= 0 ? 'm-o' : (pc.vel > 0 && t.stock / pc.vel <= 10) ? 'm-w' : 'm-ok';
