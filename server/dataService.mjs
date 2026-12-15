@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT_DIR } from './env.mjs';
 import { LingxingMcpClient } from './mcpClient.mjs';
-import { loadConfig } from './configStore.mjs';
+import { loadConfig, saveConfig } from './configStore.mjs';
 import { loadOpsStore } from './opsStore.mjs';
 import { analyzeProducts, analyzeSearchTerms, computeSeasonWindow, classifyProductSeason } from './gooseEngine.mjs';
 import {
@@ -57,6 +57,200 @@ export class GooseDataService {
     this.client = new LingxingMcpClient();
     this.cache = readCacheFile();
     this.inflight = new Map();
+    this.v4BundleCache = null;
+    this.v4SyncPromise = null;
+    this.autoSyncTimer = null;
+
+    const cfg = loadConfig();
+    const envMin = Number(process.env.AUTO_SYNC_MINUTES);
+    const savedEnabled = cfg.autoSync?.enabled !== false;
+    const savedMin = Number(cfg.autoSync?.intervalMinutes || (Number.isFinite(envMin) && envMin > 0 ? envMin : 30));
+    const clampedMin = Math.max(10, Math.min(240, Number.isFinite(savedMin) ? Math.round(savedMin) : 30));
+    const latestCacheMs = this.getLatestCacheMs();
+
+    this.v4Sync = {
+      enabled: Number.isFinite(envMin) && envMin === 0 ? false : savedEnabled,
+      intervalMinutes: clampedMin,
+      version: latestCacheMs > 0 ? 1 : 0,
+      syncing: false,
+      step: '',
+      progressPct: 0,
+      lastSyncAtMs: latestCacheMs,
+      lastSyncDurationSec: 0,
+      lastSyncSource: latestCacheMs > 0 ? 'cache' : '',
+      lastSyncError: '',
+      nextSyncAtMs: 0,
+    };
+  }
+
+  getLatestCacheMs() {
+    const c = this.cache || {};
+    const times = [
+      Number(c.listingsCache?.fetchedAtMs || 0),
+      Number(c.shipmentsCache?.fetchedAtMs || 0),
+      Number(c.purchaseOrdersCache?.fetchedAtMs || 0),
+      Number(c.localStockCache?.fetchedAtMs || 0),
+    ];
+    if (c.snapshots && typeof c.snapshots === 'object') {
+      for (const v of Object.values(c.snapshots)) {
+        times.push(Number(v?.fetchedAtMs || 0));
+      }
+    }
+    return Math.max(0, ...times);
+  }
+
+  getSyncStatus() {
+    const s = this.v4Sync;
+    return {
+      configured: this.client.isConfigured(),
+      enabled: Boolean(s.enabled),
+      intervalMinutes: Number(s.intervalMinutes || 30),
+      version: Number(s.version || 0),
+      syncing: Boolean(s.syncing),
+      step: s.step || '',
+      progressPct: Number(s.progressPct || 0),
+      lastSyncAtMs: Number(s.lastSyncAtMs || 0),
+      lastSyncAt: s.lastSyncAtMs ? new Date(s.lastSyncAtMs).toISOString() : '',
+      lastSyncDurationSec: Number(s.lastSyncDurationSec || 0),
+      lastSyncSource: s.lastSyncSource || '',
+      lastSyncError: s.lastSyncError || '',
+      nextSyncAtMs: Number(s.nextSyncAtMs || 0),
+      nextSyncAt: s.nextSyncAtMs ? new Date(s.nextSyncAtMs).toISOString() : '',
+      hasBundle: Boolean(this.v4BundleCache || this.getLatestCacheMs() > 0),
+    };
+  }
+
+  isCacheUsable(fetchedAtMs, ttlMs) {
+    if (this._preferDiskCache && Number(fetchedAtMs || 0) > 0) return true;
+    return Boolean(fetchedAtMs && Date.now() - fetchedAtMs < ttlMs);
+  }
+
+  hasCompleteDiskCache() {
+    const c = this.cache || {};
+    return Boolean(Array.isArray(c.shops) && c.shops.length > 0 && c.snapshots && Object.keys(c.snapshots).length > 0);
+  }
+
+  initAutoSync() {
+    if (this.autoSyncTimer) {
+      clearTimeout(this.autoSyncTimer);
+      this.autoSyncTimer = null;
+    }
+    // Pre-warm RAM bundle immediately from disk cache (takes ~30ms, zero network wait!)
+    if (!this.v4BundleCache && this.hasCompleteDiskCache()) {
+      this.getV4Bundle({ forceRefresh: false }).catch(() => {});
+    }
+    if (!this.v4Sync.enabled || !this.client.isConfigured()) {
+      this.v4Sync.nextSyncAtMs = 0;
+      return;
+    }
+    const intervalMs = this.v4Sync.intervalMinutes * 60 * 1000;
+    const ageMs = this.v4Sync.lastSyncAtMs > 0 ? (Date.now() - this.v4Sync.lastSyncAtMs) : Infinity;
+    // If cache is already >= intervalMinutes old (or empty), catch up quietly 3s after server boot
+    const delayMs = ageMs >= intervalMs ? 3000 : Math.max(5000, intervalMs - ageMs);
+    this.scheduleNextAutoSync(delayMs, ageMs >= intervalMs ? 'startup' : 'auto');
+  }
+
+  scheduleNextAutoSync(delayMs, source = 'auto') {
+    if (this.autoSyncTimer) {
+      clearTimeout(this.autoSyncTimer);
+      this.autoSyncTimer = null;
+    }
+    if (!this.v4Sync.enabled || !this.client.isConfigured()) {
+      this.v4Sync.nextSyncAtMs = 0;
+      return;
+    }
+    const safeDelay = Math.max(2000, Number(delayMs || this.v4Sync.intervalMinutes * 60 * 1000));
+    this.v4Sync.nextSyncAtMs = Date.now() + safeDelay;
+    this.autoSyncTimer = setTimeout(() => {
+      this.autoSyncTimer = null;
+      this.triggerBackgroundSync({ source, forceAll: false }).catch((err) => {
+        console.warn('[GooseOps AutoSync] background tick error:', err?.message || err);
+      });
+    }, safeDelay);
+    if (typeof this.autoSyncTimer.unref === 'function') this.autoSyncTimer.unref();
+  }
+
+  updateAutoSyncConfig({ enabled, intervalMinutes } = {}) {
+    const cfg = loadConfig();
+    const nextEnabled = enabled !== undefined ? Boolean(enabled) : Boolean(this.v4Sync.enabled);
+    const parsedMin = intervalMinutes !== undefined ? Number(intervalMinutes) : this.v4Sync.intervalMinutes;
+    const nextMin = Math.max(10, Math.min(240, Number.isFinite(parsedMin) ? Math.round(parsedMin) : 30));
+
+    this.v4Sync.enabled = nextEnabled;
+    this.v4Sync.intervalMinutes = nextMin;
+    cfg.autoSync = { enabled: nextEnabled, intervalMinutes: nextMin };
+    saveConfig(cfg);
+
+    if (!nextEnabled) {
+      if (this.autoSyncTimer) { clearTimeout(this.autoSyncTimer); this.autoSyncTimer = null; }
+      this.v4Sync.nextSyncAtMs = 0;
+    } else if (!this.v4Sync.syncing) {
+      const intervalMs = nextMin * 60 * 1000;
+      const ageMs = this.v4Sync.lastSyncAtMs > 0 ? (Date.now() - this.v4Sync.lastSyncAtMs) : Infinity;
+      const delayMs = ageMs >= intervalMs ? 3000 : Math.max(5000, intervalMs - ageMs);
+      this.scheduleNextAutoSync(delayMs, 'auto');
+    }
+    return this.getSyncStatus();
+  }
+
+  triggerBackgroundSync({ source = 'manual', forceAll = false } = {}) {
+    if (!this.client.isConfigured()) {
+      this.v4Sync.lastSyncError = '未配置 LINGXING_MCP_KEY';
+      return Promise.resolve({ ok: false, error: this.v4Sync.lastSyncError, status: this.getSyncStatus() });
+    }
+    if (this.v4SyncPromise) {
+      return Promise.resolve({ ok: true, alreadySyncing: true, status: this.getSyncStatus() });
+    }
+
+    const startedAt = Date.now();
+    this.v4Sync.syncing = true;
+    this.v4Sync.step = '连接领星 OpenMCP...';
+    this.v4Sync.progressPct = 5;
+    this.v4Sync.lastSyncError = '';
+
+    const run = (async () => {
+      try {
+        console.log(`[GooseOps Sync] Start (${source}, forceAll=${forceAll}) at ${new Date(startedAt).toLocaleTimeString('zh-CN', { hour12: false })}`);
+        const bundle = await this.getV4Bundle({
+          forceRefresh: true,
+          syncMode: forceAll ? 'manual' : 'auto',
+          onProgress: (step, pct) => {
+            this.v4Sync.step = step;
+            this.v4Sync.progressPct = pct;
+          },
+        });
+        const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        this.v4Sync.lastSyncAtMs = Date.now();
+        this.v4Sync.lastSyncDurationSec = elapsedSec;
+        this.v4Sync.lastSyncSource = source;
+        this.v4Sync.lastSyncError = '';
+        this.v4Sync.version = (this.v4Sync.version || 0) + 1;
+        this.v4Sync.step = '';
+        this.v4Sync.progressPct = 100;
+        this.v4BundleCache = {
+          ...bundle,
+          generatedAt: new Date(this.v4Sync.lastSyncAtMs).toISOString(),
+          fromCache: false,
+        };
+        console.log(`[GooseOps Sync] Done (${source}) in ${elapsedSec}s -> v${this.v4Sync.version}`);
+        return { ok: true, status: this.getSyncStatus() };
+      } catch (err) {
+        const msg = err?.message || String(err);
+        this.v4Sync.lastSyncError = msg;
+        this.v4Sync.step = '';
+        console.error(`[GooseOps Sync] Failed (${source}):`, msg);
+        return { ok: false, error: msg, status: this.getSyncStatus() };
+      } finally {
+        this.v4Sync.syncing = false;
+        this.v4SyncPromise = null;
+        if (this.v4Sync.enabled && this.client.isConfigured()) {
+          this.scheduleNextAutoSync(this.v4Sync.intervalMinutes * 60 * 1000, 'auto');
+        }
+      }
+    })();
+
+    this.v4SyncPromise = run;
+    return run;
   }
 
   getStatus() {
@@ -66,11 +260,12 @@ export class GooseDataService {
       readOnly: true,
       shops: this.cache.shops || [],
       cachedKeys: Object.keys(this.cache.snapshots || {}),
+      sync: this.getSyncStatus(),
     };
   }
 
   async getShops(forceRefresh = false) {
-    const fresh = this.cache.shopsFetchedAtMs && (Date.now() - this.cache.shopsFetchedAtMs < 6 * 3600 * 1000);
+    const fresh = this.isCacheUsable(this.cache.shopsFetchedAtMs, 6 * 3600 * 1000);
     if (!forceRefresh && fresh && Array.isArray(this.cache.shops) && this.cache.shops.length) {
       return this.cache.shops;
     }
@@ -97,7 +292,7 @@ export class GooseDataService {
       ? sidsList.join(',')
       : (shops?.length ? shops.map((s) => s.sid).join(',') : '5845,5846,7204,7205');
     const existing = this.cache.shipmentsCache;
-    if (!forceRefresh && existing && existing.sidsKey === sidsStr && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000) {
+    if (!forceRefresh && existing && existing.sidsKey === sidsStr && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000)) {
       return existing.list || [];
     }
     const { startDate, endDate } = getDateRange(120);
@@ -149,7 +344,7 @@ export class GooseDataService {
   async fetchAllListings(sids = ['5845', '5846', '7204', '7205'], forceRefresh = false) {
     const sidsKey = sids.join(',');
     const existing = this.cache.listingsCache;
-    if (!forceRefresh && existing && existing.sidsKey === sidsKey && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+    if (!forceRefresh && existing && existing.sidsKey === sidsKey && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000) && Array.isArray(existing.list) && existing.list.length > 0) {
       return existing.list;
     }
     const all = [];
@@ -180,7 +375,7 @@ export class GooseDataService {
 
   async fetchLocalProducts(forceRefresh = false) {
     const existing = this.cache.localProductsCache;
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 12 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 12 * 3600 * 1000) && Array.isArray(existing.list) && existing.list.length > 0) {
       return existing.list;
     }
     const bySku = new Map();
@@ -225,7 +420,7 @@ export class GooseDataService {
 
   async fetchPurchaseReport(forceRefresh = false) {
     const existing = this.cache.purchaseReportCache;
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000) && Array.isArray(existing.list) && existing.list.length > 0) {
       return existing.list;
     }
     const endDate = new Date().toISOString().slice(0, 10);
@@ -268,7 +463,7 @@ export class GooseDataService {
 
   async fetchLocalWarehouseStock(forceRefresh = false) {
     const existing = this.cache.localStockCache;
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000) && Array.isArray(existing.list) && existing.list.length > 0) {
       return existing.list;
     }
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -307,7 +502,7 @@ export class GooseDataService {
 
   async fetchPurchaseOrders(forceRefresh = false) {
     const existing = this.cache.purchaseOrdersCache;
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 4 * 3600 * 1000 && Array.isArray(existing.list) && existing.list.length > 0) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 4 * 3600 * 1000) && Array.isArray(existing.list) && existing.list.length > 0) {
       return existing.list;
     }
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -353,7 +548,7 @@ export class GooseDataService {
 
   async fetchCumulativeSales(shops = [], forceRefresh = false) {
     const existing = this.cache.cumSalesCache;
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 12 * 3600 * 1000 && existing.bySidAsin && existing.bySiteModel) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 12 * 3600 * 1000) && existing.bySidAsin && existing.bySiteModel) {
       return existing;
     }
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -423,7 +618,7 @@ export class GooseDataService {
   async fetchRawSnapshot({ sid, profileId, currency = 'USD', days = 30, forceRefresh = false }) {
     const cacheKey = `${sid}_${days}_v4`;
     const existing = this.cache.snapshots?.[cacheKey];
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000)) {
       return { ...existing, fromCache: true };
     }
 
@@ -872,7 +1067,7 @@ export class GooseDataService {
     const key = `${sid}_${currency}`;
     if (!this.cache.igPerfCache) this.cache.igPerfCache = {};
     const existing = this.cache.igPerfCache[key];
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000 && (existing.perf30?.length > 0 || existing.op30?.length > 0)) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000) && (existing.perf30?.length > 0 || existing.op30?.length > 0)) {
       return existing;
     }
     const dr7 = getDateRange(7);
@@ -913,7 +1108,7 @@ export class GooseDataService {
     const key = `${profileId}_${currency}`;
     if (!this.cache.igAdsCache) this.cache.igAdsCache = {};
     const existing = this.cache.igAdsCache[key];
-    if (!forceRefresh && existing && Date.now() - existing.fetchedAtMs < 6 * 3600 * 1000) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000)) {
       return existing;
     }
     const dr7 = getDateRange(7);
@@ -950,28 +1145,60 @@ export class GooseDataService {
     return rec;
   }
 
-  async getV4Bundle({ forceRefresh = false } = {}) {
-    const shops = await this.getShops(forceRefresh);
-    const gigaUs = shops.find((s) => s.country === 'US' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'US');
-    const gigaCa = shops.find((s) => s.country === 'CA' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'CA');
-    const igUs = shops.find((s) => s.country === 'US' && /ingozen/i.test(s.alias)) || null;
-    const igCa = shops.find((s) => s.country === 'CA' && /ingozen/i.test(s.alias)) || null;
-    const allSids = shops.map((s) => String(s.sid));
+  async getV4Bundle({ forceRefresh = false, syncMode = 'auto', onProgress = null } = {}) {
+    if (!forceRefresh && this.v4BundleCache) {
+      return { ...this.v4BundleCache, syncMeta: this.getSyncStatus() };
+    }
+    const report = (step, pct) => {
+      if (typeof onProgress === 'function') {
+        try { onProgress(step, pct); } catch {}
+      }
+    };
+    // Stale-while-revalidate: if disk cache already exists and caller did not request forceRefresh,
+    // serve instantly from disk cache (~30ms) while the 30-min background scheduler catches up asynchronously!
+    const useStaleDiskNow = Boolean(!forceRefresh && this.hasCompleteDiskCache());
+    const prevPrefer = this._preferDiskCache;
+    if (useStaleDiskNow) this._preferDiskCache = true;
 
-    // Fetch sequentially to stay safely below Lingxing MCP per-endpoint rate limits
-    const allListings = await this.fetchAllListings(allSids, forceRefresh);
-    const allShipments = await this.fetchOpenShipments(forceRefresh, allSids);
-    const localProducts = await this.fetchLocalProducts(forceRefresh);
-    const purchaseReport = await this.fetchPurchaseReport(forceRefresh);
-    const localStock = await this.fetchLocalWarehouseStock(forceRefresh);
-    const purchaseOrders = await this.fetchPurchaseOrders(forceRefresh);
-    const cumSales = await this.fetchCumulativeSales(shops, forceRefresh);
-    const usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh }) : null;
-    const caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh }) : null;
-    const igUsPerf = igUs ? await this.fetchStorePerfWindows({ sid: igUs.sid, currency: 'USD', forceRefresh }) : null;
-    const igCaPerf = igCa ? await this.fetchStorePerfWindows({ sid: igCa.sid, currency: 'CAD', forceRefresh }) : null;
-    const igUsAds = igUs ? await this.fetchStoreAdSnapshot({ profileId: igUs.profileId, currency: 'USD', forceRefresh }) : null;
-    const igCaAds = igCa ? await this.fetchStoreAdSnapshot({ profileId: igCa.profileId, currency: 'CAD', forceRefresh }) : null;
+    let shops, gigaUs, gigaCa, igUs, igCa, allSids;
+    let allListings, allShipments, localProducts, purchaseReport, localStock, purchaseOrders, cumSales;
+    let usRaw, caRaw, igUsPerf, igCaPerf, igUsAds, igCaAds;
+    try {
+      // During 30-min background auto-sync, keep slow static catalogs (shops/localProducts/cumSales) on their 6h/12h TTL
+      // while refreshing all live stock, shipments, orders, profit & ad metrics to stay fast and under MCP rate limits.
+      const refreshStatic = Boolean(forceRefresh && syncMode === 'manual');
+      const refreshLive = Boolean(forceRefresh);
+
+      report('拉取店铺与FBA在库清单...', 10);
+      shops = await this.getShops(refreshStatic);
+      gigaUs = shops.find((s) => s.country === 'US' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'US');
+      gigaCa = shops.find((s) => s.country === 'CA' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'CA');
+      igUs = shops.find((s) => s.country === 'US' && /ingozen/i.test(s.alias)) || null;
+      igCa = shops.find((s) => s.country === 'CA' && /ingozen/i.test(s.alias)) || null;
+      allSids = shops.map((s) => String(s.sid));
+
+      // Fetch sequentially to stay safely below Lingxing MCP per-endpoint rate limits
+      allListings = await this.fetchAllListings(allSids, refreshLive);
+      report('拉取FBA在途货件与国内仓采购...', 24);
+      allShipments = await this.fetchOpenShipments(refreshLive, allSids);
+      localProducts = await this.fetchLocalProducts(refreshStatic);
+      purchaseReport = await this.fetchPurchaseReport(refreshLive);
+      localStock = await this.fetchLocalWarehouseStock(refreshLive);
+      purchaseOrders = await this.fetchPurchaseOrders(refreshLive);
+      cumSales = await this.fetchCumulativeSales(shops, refreshStatic);
+      report('拉取 Giga US 7/14/30天利润与广告...', 45);
+      usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh: refreshLive }) : null;
+      report('拉取 Giga CA 7/14/30天利润与广告...', 66);
+      caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh: refreshLive }) : null;
+      report('拉取 InGozen 店铺业绩与广告...', 82);
+      igUsPerf = igUs ? await this.fetchStorePerfWindows({ sid: igUs.sid, currency: 'USD', forceRefresh: refreshLive }) : null;
+      igCaPerf = igCa ? await this.fetchStorePerfWindows({ sid: igCa.sid, currency: 'CAD', forceRefresh: refreshLive }) : null;
+      igUsAds = igUs ? await this.fetchStoreAdSnapshot({ profileId: igUs.profileId, currency: 'USD', forceRefresh: refreshLive }) : null;
+      igCaAds = igCa ? await this.fetchStoreAdSnapshot({ profileId: igCa.profileId, currency: 'CAD', forceRefresh: refreshLive }) : null;
+      report('汇总计算工作台指标...', 94);
+    } finally {
+      this._preferDiskCache = prevPrefer;
+    }
 
     const cfg = loadConfig();
     const today = new Date();
@@ -1872,16 +2099,26 @@ export class GooseDataService {
       })
       .sort((a, b) => a.sortNum - b.sortNum);
 
-    return {
-      serverVersion: '5.3',
+    const latestMs = this.getLatestCacheMs() || Date.now();
+    if (!this.v4Sync.lastSyncAtMs && latestMs) {
+      this.v4Sync.lastSyncAtMs = latestMs;
+      if (!this.v4Sync.version) this.v4Sync.version = 1;
+    }
+    const bundle = {
+      serverVersion: '5.4',
       fx: 0.73,
       baseDate,
-      generatedAt: today.toISOString(),
-      fromCache: Boolean(usRaw?.fromCache && caRaw?.fromCache),
+      generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),
+      fromCache: Boolean(!forceRefresh && usRaw?.fromCache && caRaw?.fromCache),
       pricingCatalog,
       inventoryLedger,
       us: usPack,
       ca: caPack,
+    };
+    this.v4BundleCache = bundle;
+    return {
+      ...bundle,
+      syncMeta: this.getSyncStatus(),
     };
   }
 }

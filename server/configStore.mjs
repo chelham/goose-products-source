@@ -231,6 +231,10 @@ export const DEFAULT_CONFIG = {
     evergreenTargetDays: 60,
     safetyBufferDays: 10,
   },
+  autoSync: {
+    enabled: true,
+    intervalMinutes: 30,
+  },
   seasons: DEFAULT_SEASONS,
   negativeRoots: DEFAULT_NEGATIVE_ROOTS,
   skuOverrides: {}, // { [asin]: { seasonId, customPeakEnd, productionDays, seaCost, airCost, note } }
@@ -255,6 +259,7 @@ export function loadConfig() {
       ...raw,
       adRules: { ...DEFAULT_CONFIG.adRules, ...(raw.adRules || {}) },
       restockRules: { ...DEFAULT_CONFIG.restockRules, ...(raw.restockRules || {}) },
+      autoSync: { ...DEFAULT_CONFIG.autoSync, ...(raw.autoSync || {}) },
       seasons: Array.isArray(raw.seasons) && raw.seasons.length ? raw.seasons : structuredClone(DEFAULT_SEASONS),
       negativeRoots: Array.isArray(raw.negativeRoots) ? raw.negativeRoots : structuredClone(DEFAULT_NEGATIVE_ROOTS),
       skuOverrides: raw.skuOverrides || {},

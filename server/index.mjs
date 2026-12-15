@@ -82,6 +82,32 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, dataService.getStatus());
     }
 
+    if (pathname === '/api/sync/status' && req.method === 'GET') {
+      return sendJson(res, 200, dataService.getSyncStatus());
+    }
+
+    if (pathname === '/api/sync/trigger' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!dataService.client.isConfigured()) {
+        return sendJson(res, 400, { ok: false, error: '请先配置领星 MCP Key', status: dataService.getSyncStatus() });
+      }
+      // Fire background sync without blocking the HTTP response
+      dataService.triggerBackgroundSync({
+        source: 'manual',
+        forceAll: body.forceAll !== false,
+      });
+      return sendJson(res, 200, { ok: true, status: dataService.getSyncStatus() });
+    }
+
+    if (pathname === '/api/sync/config' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const status = dataService.updateAutoSyncConfig({
+        enabled: body.enabled,
+        intervalMinutes: body.intervalMinutes,
+      });
+      return sendJson(res, 200, { ok: true, status });
+    }
+
     if (pathname === '/api/save-key' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const key = String(body.apiKey || '').trim();
@@ -89,18 +115,20 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: '请填入有效的领星 MCP Key' });
       }
       const url = String(body.url || process.env.LINGXING_MCP_URL || 'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp').trim();
-      const envContent = `LINGXING_MCP_URL=${url}\r\nLINGXING_MCP_KEY=${key}\r\nPORT=${PORT}\r\n`;
+      const autoMin = Number(process.env.AUTO_SYNC_MINUTES || dataService.v4Sync.intervalMinutes || 30);
+      const envContent = `LINGXING_MCP_URL=${url}\r\nLINGXING_MCP_KEY=${key}\r\nPORT=${PORT}\r\nAUTO_SYNC_MINUTES=${autoMin}\r\n`;
       fs.writeFileSync(path.join(ROOT_DIR, '.env'), envContent, 'utf-8');
       process.env.LINGXING_MCP_URL = url;
       process.env.LINGXING_MCP_KEY = key;
       dataService.client.url = url;
       dataService.client.apiKey = key;
-      return sendJson(res, 200, { ok: true });
+      dataService.initAutoSync();
+      return sendJson(res, 200, { ok: true, status: dataService.getSyncStatus() });
     }
 
     if (pathname === '/api/workbench-v4' && req.method === 'GET') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
-      const bundle = await dataService.getV4Bundle({ forceRefresh: refresh });
+      const bundle = await dataService.getV4Bundle({ forceRefresh: refresh, syncMode: refresh ? 'manual' : 'auto' });
       return sendJson(res, 200, { ...bundle, opsV4: loadOpsV4() });
     }
 
@@ -144,6 +172,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/ops/shipment-override' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const store = updateShipmentOverride(body);
+      dataService.v4BundleCache = null;
       return sendJson(res, 200, { ok: true, opsStore: store });
     }
 
@@ -158,6 +187,7 @@ const server = http.createServer(async (req, res) => {
         negativeRoots: Array.isArray(body.negativeRoots) ? body.negativeRoots : current.negativeRoots,
       };
       saveConfig(next);
+      dataService.v4BundleCache = null;
       return sendJson(res, 200, { ok: true, config: next });
     }
 
@@ -169,6 +199,7 @@ const server = http.createServer(async (req, res) => {
         keywordDecisions: current.keywordDecisions,
       };
       saveConfig(next);
+      dataService.v4BundleCache = null;
       return sendJson(res, 200, { ok: true, config: next });
     }
 
@@ -186,6 +217,7 @@ const server = http.createServer(async (req, res) => {
         };
       }
       saveConfig(current);
+      dataService.v4BundleCache = null;
       return sendJson(res, 200, { ok: true, override: current.skuOverrides[body.asin] || null });
     }
 
@@ -206,6 +238,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       saveConfig(current);
+      dataService.v4BundleCache = null;
       return sendJson(res, 200, { ok: true, count: keys.length });
     }
 
@@ -323,4 +356,12 @@ server.on('error', (err) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`GooseOps Workbench server running at http://localhost:${PORT}`);
+  dataService.initAutoSync();
+  const st = dataService.getSyncStatus();
+  if (st.configured && st.enabled) {
+    const nextTxt = st.nextSyncAt ? new Date(st.nextSyncAt).toLocaleTimeString('zh-CN', { hour12: false }) : '即将执行';
+    console.log(`[GooseOps AutoSync] Enabled: every ${st.intervalMinutes} min (next sync: ${nextTxt})`);
+  } else {
+    console.log(`[GooseOps AutoSync] ${st.configured ? 'Paused' : 'Waiting for LINGXING_MCP_KEY'}`);
+  }
 });
