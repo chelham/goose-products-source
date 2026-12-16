@@ -532,12 +532,13 @@
       // Daily (Fronted + Visual Multi-SKU Picker!)
       dSub: 'todo', dCat: '广告调优', dPickKeys: [], dPickSea: 'all', dPickQ: '', dPickOpen: false,
       revKey: '', revSea: 'all', revQ: '', revOnlyLogged: false,
-      // Ads v5.3 (Action Desk · Converting Word Cloud · SP Bulk · ASIN Attack/Defense · 7d Tracking · Giga+InGozen!)
-      adView: 'desk', // desk | cloud | product | asin | roots | expand | campaigns | track
+      // Ads v5.6 (Action Desk · Structure Audit · Converting Word Cloud · SP Bulk · ASIN Attack/Defense · 7d Tracking · Giga+InGozen!)
+      adView: 'desk', // desk | structure | cloud | product | asin | roots | expand | campaigns | track
       adDeskTab: 'bleed', // bleed | stock | scale
       adShop: 'all', // all | Giga | InGozen
       adShowPaused: false, adShowNegged: false,
       adBulkPick: {},
+      adStructSea: 'all', adStructOnlyGap: true, adStructPick: {},
       wcMode: 'queries', wcMetric: 'ord', wcSea: 'all', wcOnlyProfit: false, wcSel: '',
       asinTab: 'defend', // defend | attack
       adSea: 'all', adOnlyAbn: true, adSort: 'abn', adQ: '', selAsin: '', aTTab: 'neg',
@@ -1343,6 +1344,29 @@
         render();
       }
     }
+    function exportOverBudgetBulk() {
+      const map = window._oobBulkMap || {};
+      const entries = Object.keys(map)
+        .filter(function (k) { return S.adStructPick[k]; })
+        .map(function (k) { return map[k]; });
+      if (!entries.length) { toast('请先勾选至少 1 个撞预算盈利活动'); return; }
+      exportSpBulkCsv(entries, 'goose-overbudget-scale-' + S.site.toLowerCase());
+    }
+    function exportStructPlanCsv() {
+      const rows = window._structGapRows || [];
+      if (!rows.length) { toast('当前筛选下没有结构缺口款'); return; }
+      dlCsv('goose-ad-structure-gaps-' + S.site.toLowerCase() + '-' + todayStr() + '.csv',
+        ['店铺', 'MSKU', 'ASIN', '等级', '季节', '30d单量', '可售库存', '30d ACoS%', '缺失结构项', '推荐补建精准词', '推荐自家互投ASIN'],
+        rows.map(function (x) {
+          return [
+            x.store, x.msku, x.asin, x.grade, x.sName, x.ord30, x.avail, x.acos30,
+            (x.missing || []).join(' / '),
+            (x.recExactTerms || []).map(function (t) { return t.q + '(' + t.ord + '单)'; }).join(' ; '),
+            (x.recDefenseAsins || []).map(function (h) { return h.asin + '(' + h.model + ')'; }).join(' ; '),
+          ];
+        })
+      );
+    }
     function exportAsinBulk(mode) {
       const list = (mode === 'attack' ? window._asinAttackRows : window._asinDefendRows) || [];
       const entries = list.map(function (t) {
@@ -1409,8 +1433,16 @@
       const asinTerms = (d.ads.asinTerms || []).filter(function (t) { return shopOk(t.store); });
       const snaps = S.ops.adSnaps || [];
 
+      const sa = d.ads.structureAudit || { totalSpend30: 0, totalOverBudgetActive: 0, broadAutoPct: 0, mix: [], alerts: [], overBudgetWinners: [], skuGaps: [], sbGroups: [], sdPlaybook: { hasSd: false, pastBuyerOrders30: 0, promoteTargets: [] }, ownTrafficHeroes: [] };
+      const saWinners = (sa.overBudgetWinners || []).filter(function (c) { return shopOk(c.store); });
+      const saWinnersSafe = saWinners.filter(function (c) { return !c.stockWarn; });
+      const saLostOrdDay = Math.round(saWinnersSafe.reduce(function (s, c) { return s + (c.estLostDailyOrd || 0); }, 0) * 10) / 10;
+      const saSkuGapsAll = (sa.skuGaps || []).filter(function (x) { return shopOk(x.store); });
+      const saMissingCoreCnt = saSkuGapsAll.filter(function (x) { return !x.hasExact || !x.hasAsinPt || !x.hasSb; }).length;
+
       const subBar = '<div class="row-b" style="gap:10px"><div class="pills">'
         + '<button class="pill ' + (S.adView === 'desk' ? 'on-dg' : '') + '" onclick="S.adView=\'desk\';render()">⚡ 今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" onclick="S.adView=\'structure\';render()">🏗️ 结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
         + '<button class="pill ' + (S.adView === 'cloud' ? 'on-ac' : '') + '" onclick="S.adView=\'cloud\';render()">☁️ 出单词云 <span class="pcnt">' + (wc.queries || []).length + '</span></button>'
         + '<button class="pill ' + (S.adView === 'product' ? 'on-ac' : '') + '" onclick="S.adView=\'product\';render()">🔍 按产品调优 <span class="pcnt">' + sig.abnAsins.length + '</span></button>'
         + '<button class="pill ' + (S.adView === 'asin' ? 'on' : '') + '" onclick="S.adView=\'asin\';render()">⚔️ 竞品ASIN攻防 <span class="pcnt">' + asinTerms.length + '</span></button>'
@@ -1425,6 +1457,179 @@
         + '<button class="seg-b ' + (S.adShop === 'Giga' ? 'on' : '') + '" onclick="S.adShop=\'Giga\';render()">Giga</button>'
         + '<button class="seg-b ' + (S.adShop === 'InGozen' ? 'on' : '') + '" onclick="S.adShop=\'InGozen\';render()">InGozen(' + igCampCnt + ')</button>'
         + '</div></div></div>';
+
+      // ==================== VIEW 0B: AD STRUCTURE GAP AUDIT & OVER-BUDGET WINNERS ====================
+      if (S.adView === 'structure') {
+        const mixColors = { broad: '#2563EB', auto: '#7C3AED', exact: '#0D7A6F', phrase: '#0EA5E9', asinPt: '#D97706', sb: '#10B981', sd: '#EC4899' };
+        const mixRows = (sa.mix || []).map(function (m) {
+          const col = mixColors[m.id] || '#64748B';
+          const isAlert = (m.id === 'broad' && m.pct > 60) || (m.id === 'exact' && m.pct < 8) || (m.id === 'asinPt' && m.pct < 5) || (m.id === 'sb' && m.pct < 6) || (m.id === 'sd' && m.pct === 0);
+          return '<div class="hbar-row" style="cursor:default">'
+            + '<span class="hbar-l" style="width:110px;font-weight:700">' + esc(m.label) + '</span>'
+            + '<div class="hbar-tr" style="flex:1"><div class="hbar-f" style="width:' + Math.max(m.pct > 0 ? 1.5 : 0, Math.min(100, m.pct)) + '%;background:' + col + '"></div></div>'
+            + '<span class="tnum" style="width:270px;text-align:right;font-size:11.5px">'
+            + '<b style="color:' + (isAlert ? '#B42318' : 'var(--ink)') + '">' + m.pct + '%</b> · ' + fM0(m.spend, d.sym) + ' (' + m.enabled + '开) · ACOS ' + (m.acos > 0 ? (m.acos + '%') : '-') + ' <span class="sub">| 目标 ' + esc(m.target) + '</span>'
+            + '</span></div>';
+        }).join('');
+
+        const alertChips = (sa.alerts || []).map(function (a) {
+          const cls = a.tone === 'danger' ? 'tag-dg' : a.tone === 'ok' ? 'tag-ok' : 'tag-wn';
+          return '<span class="tag ' + cls + '" style="font-size:11.5px;padding:4px 9px">' + esc(a.text) + '</span>';
+        }).join('');
+
+        const mixCard = '<div class="card"><div class="c-head"><h2>📊 全盘广告结构健康度（近30天总花费 ' + fM0(sa.totalSpend30, d.sym) + ' · 撞预算开启活动 ' + (sa.totalOverBudgetActive || 0) + ' 个）</h2>'
+          + '<span class="sub">红字 = 偏离鹅服类目健康区间</span></div>'
+          + '<div class="c-pad"><div style="display:flex;flex-direction:column;gap:7px">' + mixRows + '</div>'
+          + (alertChips ? ('<div class="row-w" style="gap:6px;margin-top:10px;padding-top:9px;border-top:1px dashed var(--line);flex-wrap:wrap">' + alertChips + '</div>') : '')
+          + '</div></div>';
+
+        // Register Bulk rows for Over-Budget Profitable Winners
+        const oobBulkMap = {};
+        const oobKeys = [];
+        saWinners.forEach(function (c) {
+          const k = 'oob_' + c.cid;
+          if (!c.stockWarn) {
+            oobKeys.push(k);
+            if (S.adStructPick[k] === undefined) S.adStructPick[k] = true;
+            oobBulkMap[k] = { entity: 'Campaign', op: 'Update', cid: c.cid, cn: c.name, state: 'enabled', bud: c.sugBud };
+          }
+        });
+        window._oobBulkMap = oobBulkMap;
+        window._oobBulkKeys = oobKeys;
+        const oobPickedCnt = oobKeys.filter(function (k) { return S.adStructPick[k]; }).length;
+
+        const oobTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
+          + '<h2>🔥 撞预算盈利活动急诊表（' + saWinners.length + ' 个盈利撞顶 · 库存安全可立即加预算 ' + saWinnersSafe.length + ' 个 · 预计日漏 ~' + saLostOrdDay + ' 单）</h2>'
+          + '<div class="row-w">'
+          + '<button class="btn btn-sm" onclick="(window._oobBulkKeys||[]).forEach(function(k){S.adStructPick[k]=true});render()">全选安全加预算</button>'
+          + '<button class="btn btn-sm btn-ghost" onclick="(window._oobBulkKeys||[]).forEach(function(k){S.adStructPick[k]=false});render()">取消全选</button>'
+          + '<button class="btn btn-sm btn-p" ' + (oobPickedCnt === 0 ? 'disabled' : '') + ' onclick="exportOverBudgetBulk()">⬇ 导出提预算 SP Bulk (' + oobPickedCnt + ')</button>'
+          + '</div></div>'
+          + '<div class="tw" style="max-height:360px"><table class="ct"><thead><tr><th style="width:32px">选</th><th>盈利撞顶活动 / SKU</th><th>7d / 30d 表现</th><th>断预算时长 &amp; 预计日漏单</th><th>实时FBA库存护栏</th><th>建议日预算</th></tr></thead><tbody>'
+          + (saWinners.map(function (c) {
+            const k = 'oob_' + c.cid;
+            const shB = c.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:3px">IG</span>' : '';
+            const stockTag = c.avail === null
+              ? '<span class="sub">多SKU/未匹配</span>'
+              : (c.stockWarn
+                ? ('<span class="tag tag-dg">⚠️ 仅剩 ' + c.avail + ' 件(先补货)</span><div class="sub">在途 ' + c.inb + ' 件</div>')
+                : ('<span class="tag tag-ok">✅ 可售 ' + c.avail + ' 件</span><div class="sub">' + (c.inb > 0 ? ('在途 ' + c.inb + ' 件') : '库存健康') + '</div>'));
+            return '<tr style="' + (c.stockWarn ? 'background:#FFF7F6' : '') + '">'
+              + '<td>' + (c.stockWarn ? '<span title="低库存保护不建议盲目加预算">🛡️</span>' : ('<input type="checkbox" ' + (S.adStructPick[k] ? 'checked' : '') + ' onchange="S.adStructPick[\'' + jsq(k) + '\']=this.checked;render()"/>')) + '</td>'
+              + '<td style="max-width:250px"><div class="b">' + shB + esc(c.name) + '</div><div class="sub">' + esc(c.sName) + (c.msku ? (' · ' + esc(c.msku)) : '') + ' · 目标ACoS ' + c.tAcos + '%</div></td>'
+              + '<td class="tnum"><b class="tok">7d: ' + c.d7Ord + '单 / ' + fP(c.d7Acos) + '</b><div class="sub">30d: ' + c.d30Ord + '单 / ' + fP(c.d30Acos) + ' · 花 ' + fM0(c.d30Sp, d.sym) + '</div></td>'
+              + '<td class="tnum"><span class="tag ' + (c.oobHrs >= 8 ? 'tag-dg' : 'tag-wn') + '">日均断预算 ' + c.oobHrs + 'h</span><div class="sub" style="margin-top:3px">预计日漏 <b class="td">~' + c.estLostDailyOrd + ' 单</b></div></td>'
+              + '<td class="tnum">' + stockTag + '</td>'
+              + '<td class="tnum">' + (c.stockWarn ? ('<span class="sub">维持 ' + fM0(c.bud, d.sym) + '</span>') : ('<b class="tok">' + fM0(c.bud, d.sym) + ' → ' + fM0(c.sugBud, d.sym) + '</b>')) + '<div class="sub" style="max-width:190px;white-space:normal">' + esc(c.advice) + '</div></td>'
+              + '</tr>';
+          }).join('') || '<tr><td colspan="6" class="empty">🎉 当前没有撞预算上限的盈利活动！</td></tr>') + '</tbody></table></div></div>';
+
+        // Per-SKU 4-Pillar Coverage Matrix
+        const gapSeaCnt = {};
+        saSkuGapsAll.forEach(function (x) { gapSeaCnt[x.sid] = (gapSeaCnt[x.sid] || 0) + 1; });
+        const filGaps = saSkuGapsAll.filter(function (x) {
+          if (S.adStructSea !== 'all' && x.sid !== S.adStructSea) return false;
+          if (S.adStructOnlyGap && x.gapCount === 0 && !x.isBudgetCapped) return false;
+          return true;
+        });
+        window._structGapRows = filGaps;
+
+        const gapSeaBar = '<div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills">'
+          + '<button class="pill ' + (S.adStructSea === 'all' ? 'on' : '') + '" onclick="S.adStructSea=\'all\';render()">全部季节 (' + saSkuGapsAll.length + ')</button>'
+          + d.seasons.filter(function (s) { return gapSeaCnt[s.id]; }).map(function (s) {
+            return '<button class="pill ' + (S.adStructSea === s.id ? 'on-ac' : '') + '" onclick="S.adStructSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + gapSeaCnt[s.id] + '</span></button>';
+          }).join('') + '</div>'
+          + '<div class="row-w">'
+          + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.adStructOnlyGap ? 'checked' : '') + ' onchange="S.adStructOnlyGap=this.checked;render()"/> 仅看有缺口款</label>'
+          + '<button class="btn btn-sm btn-soft" onclick="exportStructPlanCsv()">⬇ 导出缺口补建方案 CSV</button>'
+          + '</div></div>';
+
+        const okTag = function (ok, lbl) {
+          return '<span class="tag ' + (ok ? 'tag-ok' : 'tag-dg') + '" style="font-size:10.5px;padding:1px 6px">' + (ok ? '✓ ' : '✗ ') + lbl + '</span>';
+        };
+        const gapTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
+          + '<h2>🎯 主力 &amp; 窗口期 SKU 结构缺口体检（' + filGaps.length + ' 款 · 精准词 / ASIN互投 / SB / SD / 预算）</h2>'
+          + '<span class="sub">点词/ASIN芯片即可一键复制，去后台直接补建</span></div>'
+          + '<div style="padding:8px 12px;border-bottom:1px solid var(--line)">' + gapSeaBar + '</div>'
+          + '<div class="tw" style="max-height:440px"><table class="ct"><thead><tr><th>SKU / 等级 / 季节</th><th>30d单量 / 库存 / ACoS</th><th>5维结构覆盖体检</th><th>推荐补建：高转化精准词 (点复制)</th><th>推荐补建：自家爆款互投 ASIN (点复制)</th></tr></thead><tbody>'
+          + (filGaps.map(function (x) {
+            const grBadge = (x.grade === 'S' || x.grade === 'A')
+              ? ('<span class="tag tag-ok" style="font-size:10px">' + x.grade + '级</span>')
+              : (x.isFutureWindow ? '<span class="tag tag-in" style="font-size:10px">窗口期</span>' : '');
+            const exChips = x.hasExact
+              ? '<span class="sub tok">✓ 已覆盖精准词</span>'
+              : ((x.recExactTerms || []).length
+                ? x.recExactTerms.map(function (t) {
+                  return '<button class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:11px;margin:2px 3px 2px 0;border:1px solid var(--line)" title="点击复制精准词 | 30d ' + t.ord + '单 · CVR ' + t.cvr + '% · 建议竞价 ' + fM(t.sugBid, d.sym) + '" onclick="copyTxt(\'' + jsq(t.q) + '\',\'精准词\')">' + esc(t.q) + ' <b class="tok">(' + t.ord + '单)</b></button>';
+                }).join('')
+                : '<span class="sub">待跑出转化词后转精准</span>');
+            const ptChips = x.hasAsinPt
+              ? '<span class="sub tok">✓ 已有ASIN定投</span>'
+              : ((x.recDefenseAsins || []).length
+                ? ('<div class="row-w" style="gap:4px;flex-wrap:wrap">' + x.recDefenseAsins.map(function (h) {
+                  return '<button class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:10.5px;border:1px solid var(--line);font-family:monospace" title="自家高流量爆款：' + esc(h.msku + ' · ' + h.sName + ' · 30d ' + h.ord30 + '单') + '" onclick="copyTxt(\'' + jsq(h.asin) + '\',\'互投ASIN\')">' + esc(h.asin) + ' <span class="sub">(' + h.ord30 + '单)</span></button>';
+                }).join('') + '<button class="btn btn-sm btn-soft" style="padding:2px 6px;font-size:10.5px" onclick="copyTxt(\'' + jsq(x.recDefenseAsins.map(function (h) { return h.asin; }).join('\\n')) + '\',\'3个互投ASIN\')">📋全复制</button></div>')
+                : '<span class="sub">—</span>');
+            return '<tr>'
+              + '<td style="min-width:210px"><div class="row-w" style="flex-wrap:nowrap;gap:8px">' + skuImgT(x.asin, x.img, 36, x.model, x.msku)
+              + '<div style="min-width:0"><div class="b" style="font-size:12px"><a href="javascript:void(0)" class="tt" onclick="jumpAsin(\'' + (S.site === 'CA' ? 'CA' : 'US') + ':' + x.asin + '\')">' + esc(x.msku) + '</a> ' + grBadge + '</div>'
+              + '<div class="sub" style="font-size:10.5px">' + esc(x.asin + ' · ' + x.sName) + ' · ' + x.activeCampCnt + '个开启活动</div></div></div></td>'
+              + '<td class="tnum" style="white-space:nowrap"><b>' + x.ord30 + ' 单</b> <span class="sub">(7d:' + x.ord7 + ')</span><div class="sub">可售 ' + x.avail + (x.inb > 0 ? (' · 在途' + x.inb) : '') + ' · ACoS ' + fP(x.acos30) + '</div></td>'
+              + '<td style="min-width:215px"><div class="row-w" style="gap:4px;flex-wrap:wrap">'
+              + okTag(x.hasExact, '精准词') + okTag(x.hasAsinPt, 'ASIN互投') + okTag(x.hasSb, 'SB横幅') + okTag(x.hasSd, 'SD老客')
+              + (x.isBudgetCapped ? '<span class="tag tag-wn" style="font-size:10.5px;padding:1px 6px">🔥 盈利撞顶</span>' : '')
+              + '</div></td>'
+              + '<td style="max-width:260px">' + exChips + '</td>'
+              + '<td style="max-width:250px">' + ptChips + '</td>'
+              + '</tr>';
+          }).join('') || '<tr><td colspan="5" class="empty">🎉 当前筛选下所有主力款结构均已覆盖完整！</td></tr>') + '</tbody></table></div></div>';
+
+        // Bottom Dual Playbook Cards: SB 3-Pack Seasonal Bundles + SD Past-Purchaser Cross-Season Remarketing
+        const sbCard = '<div class="card"><div class="c-head"><h2>🎨 SB 品牌横幅 · 按季节 3 款打包方案</h2><span class="sub">加站实测 ACOS 12.6% · 建议复制到美站</span></div>'
+          + '<div class="c-pad" style="display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto">'
+          + ((sa.sbGroups || []).map(function (g) {
+            const asinsStr = g.top3.map(function (x) { return x.asin; }).join('\\n');
+            const kwsStr = (g.recKws || []).join('\\n');
+            return '<div style="padding:9px 11px;border:1px solid ' + (g.hasActiveSb ? '#ABEFC6' : 'var(--line)') + ';border-radius:8px;background:' + (g.hasActiveSb ? '#F6FCF8' : 'var(--subtle)') + '">'
+              + '<div class="row-b" style="margin-bottom:6px">'
+              + '<div class="row-w" style="gap:6px"><span class="b">' + esc(g.sName) + '</span>'
+              + (g.hasActiveSb ? ('<span class="tag tag-ok">✓ 已有SB (' + esc(g.activeSbNames[0] || '') + ')</span>') : '<span class="tag tag-dg">✗ 缺SB横幅</span>')
+              + (g.isFutureWindow ? '<span class="tag tag-in">窗口期优先</span>' : '') + '</div>'
+              + '<div class="row-w" style="gap:4px">'
+              + '<button class="btn btn-sm btn-soft" style="padding:2px 7px;font-size:11px" onclick="copyTxt(\'' + jsq(asinsStr) + '\',\'' + jsq(g.sName) + ' 3个ASIN\')">📋 复制3个ASIN</button>'
+              + (kwsStr ? ('<button class="btn btn-sm btn-ghost" style="padding:2px 7px;font-size:11px" onclick="copyTxt(\'' + jsq(kwsStr) + '\',\'' + jsq(g.sName) + ' 推荐词\')">📋 复制推荐词</button>') : '')
+              + '</div></div>'
+              + '<div class="row-w" style="gap:8px;flex-wrap:wrap">'
+              + g.top3.map(function (x) {
+                return '<div class="row-w" style="gap:5px;padding:3px 7px;background:#fff;border:1px solid var(--line);border-radius:6px;font-size:11px">'
+                  + skuImgT(x.asin, x.img, 24, x.model, x.msku)
+                  + '<span><b>' + esc(x.model) + '</b> <span class="sub">' + esc(x.asin) + ' · ' + x.ord30 + '单/存' + x.avail + '</span></span></div>';
+              }).join('') + '</div>'
+              + (g.recKws && g.recKws.length ? ('<div class="sub" style="margin-top:5px">建议投词：<b>' + esc(g.recKws.join(' / ')) + '</b></div>') : '')
+              + '</div>';
+          }).join('') || '<div class="empty">暂无可打包的季节产品组</div>')
+          + '</div></div>';
+
+        const sdInfo = sa.sdPlaybook || { hasSd: false, pastBuyerOrders30: 0, promoteTargets: [] };
+        const sdAsinsStr = (sdInfo.promoteTargets || []).map(function (x) { return x.asin; }).join('\\n');
+        const sdCard = '<div class="card"><div class="c-head"><h2>🔁 SD 展示型推广 · 已购老客跨季节再营销</h2>'
+          + (sdInfo.hasSd ? '<span class="tag tag-ok">✓ 已开启 ' + sdInfo.enabledSdCount + ' 个</span>' : '<span class="tag tag-dg">✗ 当前为 0（强烈建议补充）</span>') + '</div>'
+          + '<div class="c-pad" style="display:flex;flex-direction:column;gap:10px">'
+          + '<div style="padding:10px 12px;border-radius:8px;background:#FFF8EB;border:1px solid #FDE68A;font-size:12px;line-height:1.65">'
+          + '<div><b>🎯 受众池规模：</b>近 30 天秋冬/圣诞/万圣节已购鹅服老客共 <b class="td">' + (sdInfo.pastBuyerOrders30 || 0) + ' 单</b>（100% 家里真有 23 寸鹅！）</div>'
+          + '<div><b>🛠️ 后台建组 3 步：</b>① 选 <b>Sponsored Display → 受众 → 购买再营销（30~90天）</b>，圈定自家秋冬/圣诞老爆款；② 推广商品放下方 <b>5 个窗口期主推款</b>；③ 同步开一条 <b>浏览未购再营销（14天）</b>，日预算 $15 起测。</div></div>'
+          + '<div class="row-b"><span class="b" style="font-size:12.5px">📌 本期优先推给老客的 5 个窗口期主推款：</span>'
+          + (sdAsinsStr ? ('<button class="btn btn-sm btn-p" onclick="copyTxt(\'' + jsq(sdAsinsStr) + '\',\'5个SD主推ASIN\')">📋 一键复制全部 ASIN</button>') : '') + '</div>'
+          + '<div style="display:flex;flex-direction:column;gap:5px">'
+          + ((sdInfo.promoteTargets || []).map(function (x) {
+            return '<div class="row-b" style="padding:5px 9px;border:1px solid var(--line);border-radius:6px;font-size:11.5px">'
+              + '<span><b>' + esc(x.msku) + '</b> <span class="sub" style="font-family:monospace">' + esc(x.asin) + '</span> <span class="tag tag-ac" style="font-size:10px">' + esc(x.sName) + '</span></span>'
+              + '<span class="tnum">30d <b>' + x.ord30 + '单</b> · 可售 <b>' + x.avail + '件</b></span></div>';
+          }).join('') || '<div class="sub">当前窗口期暂无在库主推款</div>')
+          + '</div></div></div>';
+
+        return '<div class="stack">' + subBar + mixCard + oobTable + gapTable + '<div class="g2">' + sbCard + sdCard + '</div></div>';
+      }
 
       // ==================== VIEW 0 (NEW DEFAULT): TODAY'S AD ACTION DESK + SP BULK EXPORT ====================
       if (S.adView === 'desk') {
@@ -1487,10 +1692,19 @@
           + '<div class="sub" style="margin-top:4px">直接打通实时FBA库存与在途ETA，可售0件一键勾选 Bulk 暂停</div></button>'
 
           + '<button class="card c-pad desk-kpi ' + (S.adDeskTab === 'scale' ? 'on-ok' : '') + '" onclick="S.adDeskTab=\'scale\';render()">'
-          + '<div class="row-b"><span class="b tok">🚀 3. 盈利放量抢单（超预算 / 低顶位份额）</span><span class="tag tag-ok">' + scaleCamps.length + ' 个活动</span></div>'
-          + '<div class="b tnum tok" style="font-size:22px;margin-top:6px">' + scaleOrd7 + ' 单 <span class="sub">近7天盈利活动贡献</span></div>'
-          + '<div class="sub" style="margin-top:4px">结合日均断预算时长 &amp; 首页顶部份额(TOS IS)，直接给建议日预算</div></button>'
+          + '<div class="row-b"><span class="b tok">🚀 3. 盈利放量抢单（撞预算盈利 ' + saWinners.length + ' 个）</span><span class="tag tag-ok">' + scaleCamps.length + ' 个活动</span></div>'
+          + '<div class="b tnum tok" style="font-size:22px;margin-top:6px">' + scaleOrd7 + ' 单 <span class="sub">近7天贡献' + (saLostOrdDay > 0 ? (' · 撞顶日漏 ~' + saLostOrdDay + '单') : '') + '</span></div>'
+          + '<div class="sub" style="margin-top:4px">结合日均断预算时长、FBA库存护栏 &amp; 首页顶部份额，直接给建议日预算</div></button>'
           + '</div>';
+
+        const structBanner = (sa.alerts && sa.alerts.length)
+          ? ('<div class="card" style="padding:8px 12px;background:#FFFDF7;border-color:#FDE68A;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">'
+            + '<div class="row-w" style="gap:6px;flex-wrap:wrap"><span class="b" style="font-size:12px">🏗️ 广告结构体检预警：</span>'
+            + sa.alerts.slice(0, 3).map(function (a) {
+              return '<span class="tag ' + (a.tone === 'danger' ? 'tag-dg' : a.tone === 'ok' ? 'tag-ok' : 'tag-wn') + '" style="font-size:11px">' + esc(a.text) + '</span>';
+            }).join('') + '</div>'
+            + '<button class="btn btn-sm btn-p" onclick="S.adView=\'structure\';render()">🏗️ 查看缺口体检 &amp; SB/SD 方案 →</button></div>')
+          : '';
 
         const bulkBar = '<div class="bulk-bar">'
           + '<div><div class="b" style="font-size:13.5px">⚡ 亚马逊 SP Bulk 批量执行台 · 已勾选 <span style="color:#6EE7B7">' + pickedCnt + '</span> 项操作</div>'
@@ -1554,7 +1768,8 @@
         } else {
           deskBody = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚀 盈利放量抢单清单（' + scaleCamps.length + ' 个活动 · 结合断预算时长 &amp; 首页顶部份额）</h2>'
             + '<div class="row-w"><button class="btn btn-sm" onclick="setAllDeskBulk(\'scale\',true)">全选导出加预算Bulk</button>'
-            + '<button class="btn btn-sm btn-ghost" onclick="setAllDeskBulk(\'scale\',false)">取消全选</button></div></div>'
+            + '<button class="btn btn-sm btn-ghost" onclick="setAllDeskBulk(\'scale\',false)">取消全选</button>'
+            + '<button class="btn btn-sm btn-soft" onclick="S.adView=\'structure\';render()">🔥 去撞预算急诊表（含库存护栏）</button></div></div>'
             + '<div class="tw"><table class="ct"><thead><tr><th style="width:32px">选</th><th>广告活动 / 阶段</th><th>7d单量 / ACoS / CVR</th><th>预算健康度 &amp; 顶位份额</th><th>建议新预算 &amp; 竞价</th><th>追踪</th></tr></thead><tbody>'
             + (scaleCamps.map(function (c) {
               const k = 'sc_' + c.id, m = c.w.d7, dg = c.dg.d7;
@@ -1572,7 +1787,7 @@
                 + '<td><button class="btn btn-sm btn-soft" onclick="recordAdSnapByKey(\'' + sk + '\')">📸 记7天追踪</button></td></tr>';
             }).join('') || '<tr><td colspan="6" class="empty">当前筛选下暂无超预算或低顶位盈利活动</td></tr>') + '</tbody></table></div></div>';
         }
-        return '<div class="stack">' + subBar + kpiCards + bulkBar + deskBody + '</div>';
+        return '<div class="stack">' + subBar + kpiCards + structBanner + bulkBar + deskBody + '</div>';
       }
 
       // ==================== VIEW 1: INTERACTIVE CONVERTING-KEYWORDS WORD CLOUD ====================

@@ -1559,12 +1559,13 @@ export class GooseDataService {
         };
       };
 
-      const campaigns = [
+      const allCampaignsFull = [
         ...(d.ads.campaigns || []).map((c) => packCamp(c, 'Giga')),
         ...igCampaignsRaw.map((c) => packCamp(c, 'InGozen')),
       ]
-        .sort((a, b) => (a.state === 'enabled' ? 0 : 1) - (b.state === 'enabled' ? 0 : 1) || b.w.d7.spends - a.w.d7.spends || b.w.d30.spends - a.w.d30.spends)
-        .slice(0, 180);
+        .sort((a, b) => (a.state === 'enabled' ? 0 : 1) - (b.state === 'enabled' ? 0 : 1) || b.w.d7.spends - a.w.d7.spends || b.w.d30.spends - a.w.d30.spends);
+
+      const campaigns = allCampaignsFull.slice(0, 220);
 
       const abnByAsin = {};
       for (const c of campaigns) {
@@ -1699,6 +1700,304 @@ export class GooseDataService {
         roots: finalizeWc([...wcRootMap.values()], 65),
       };
 
+      // ==================== AD STRUCTURE AUDIT (v5.6): Mix + Over-Budget Profitable Winners + Per-SKU Exact/PT/SB/SD Gap Check ====================
+      const classifyCampBucket = (c) => {
+        const nm = String(c.name || '');
+        const sp = String(c.sp || '').toUpperCase();
+        if (sp === 'SB' || sp === 'SBV' || /^SB[-_\s]/i.test(nm)) return 'sb';
+        if (sp === 'SD' || /^SD[-_\s]/i.test(nm)) return 'sd';
+        if (c.tt === '自动' || /自动|auto|\-AT\-|\-AT\b/i.test(nm)) return 'auto';
+        if (/asin|定投|定位|竞品|防守|关联|\-PT\b/i.test(nm)) return 'asinPt';
+        if (/精准|精确|exact|\-EX\-|\-EX\b/i.test(nm)) return 'exact';
+        if (/词组|phrase|\-PH\-|\-PH\b|\sPH$/i.test(nm)) return 'phrase';
+        return 'broad';
+      };
+
+      const mixBuckets = {
+        broad: { id: 'broad', label: 'SP 广泛', target: '35~50%', spend: 0, sales: 0, orders: 0, count: 0, enabled: 0 },
+        auto: { id: 'auto', label: 'SP 自动', target: '15~25%', spend: 0, sales: 0, orders: 0, count: 0, enabled: 0 },
+        exact: { id: 'exact', label: 'SP 精准', target: '15~25%', spend: 0, sales: 0, orders: 0, count: 0, enabled: 0 },
+        phrase: { id: 'phrase', label: 'SP 词组', target: '5~10%', spend: 0, sales: 0, orders: 0, count: 0, enabled: 0 },
+        asinPt: { id: 'asinPt', label: 'ASIN 定投', target: '8~15%', spend: 0, sales: 0, orders: 0, count: 0, enabled: 0 },
+        sb: { id: 'sb', label: 'SB 品牌/视频', target: '10~15%', spend: 0, sales: 0, orders: 0, count: 0, enabled: 0 },
+        sd: { id: 'sd', label: 'SD 老客再营销', target: '3~8%', spend: 0, sales: 0, orders: 0, count: 0, enabled: 0 },
+      };
+
+      let totalMixSpend30 = 0;
+      const campsByAsin = new Map();
+      const sbActiveSeasons = new Map(); // seasonId -> [campaign names]
+      const sbActiveAsins = new Set();
+      let enabledSdCount = 0;
+      let enabledSbCount = 0;
+      let totalOverBudgetActive = 0;
+      let totalOverBudgetSpend30 = 0;
+
+      for (const c of allCampaignsFull) {
+        const bId = classifyCampBucket(c);
+        const mb = mixBuckets[bId];
+        const sp30 = Number(c.w?.d30?.spends || 0);
+        const sa30 = Number(c.w?.d30?.sales || 0);
+        const ord30 = Number(c.w?.d30?.orders || 0);
+        mb.count++;
+        if (c.state === 'enabled') mb.enabled++;
+        mb.spend += sp30;
+        mb.sales += sa30;
+        mb.orders += ord30;
+        totalMixSpend30 += sp30;
+
+        if (c.state === 'enabled') {
+          if (bId === 'sd') enabledSdCount++;
+          if (bId === 'sb') {
+            enabledSbCount++;
+            if (c.sid) {
+              if (!sbActiveSeasons.has(c.sid)) sbActiveSeasons.set(c.sid, []);
+              sbActiveSeasons.get(c.sid).push(c.name);
+            }
+            for (const a of (c.asins || [])) sbActiveAsins.add(a);
+          }
+          if (c.oob || c.oobHrs >= 1 || (c.tibPct !== null && c.tibPct < 88)) {
+            totalOverBudgetActive++;
+            totalOverBudgetSpend30 += sp30;
+          }
+        }
+        for (const a of (c.asins || [])) {
+          if (!campsByAsin.has(a)) campsByAsin.set(a, []);
+          campsByAsin.get(a).push({ ...c, _bucket: bId });
+        }
+      }
+
+      const mixList = Object.values(mixBuckets).map((m) => ({
+        ...m,
+        spend: r2(m.spend),
+        sales: r2(m.sales),
+        pct: totalMixSpend30 > 0 ? r1((m.spend / totalMixSpend30) * 100) : 0,
+        acos: m.sales > 0 ? r1((m.spend / m.sales) * 100) : 0,
+      }));
+      const mixMap = Object.fromEntries(mixList.map((m) => [m.id, m]));
+
+      // 1. Over-Budget Profitable Campaigns (with stock-safety check & estimated missed daily orders!)
+      const overBudgetWinners = [];
+      const cappedAsinSet = new Set();
+      for (const c of allCampaignsFull) {
+        if (c.state !== 'enabled') continue;
+        const isTight = Boolean(c.oob || c.oobHrs >= 1 || (c.tibPct !== null && c.tibPct < 88));
+        if (!isTight) continue;
+        const d7 = c.w?.d7 || {};
+        const d30 = c.w?.d30 || {};
+        const target = Number(c.tAcos || c.be || 28);
+        const prof7 = (d7.orders || 0) >= 2 && (d7.acos || 999) <= target * 1.08;
+        const prof30 = (d30.orders || 0) >= 6 && (d30.acos || 999) <= target * 1.05 && (d7.spends || 0) > 0;
+        if (!prof7 && !prof30) continue;
+
+        const linkedProds = (c.asins || []).map((a) => prodByStoreAsin.get(`${c.store}:${a}`) || prodByAsinAny.get(a)).filter(Boolean);
+        const maxAvail = linkedProds.length ? Math.max(...linkedProds.map((p) => Number(p.avail || 0))) : null;
+        const maxInb = linkedProds.length ? Math.max(...linkedProds.map((p) => Number(p.inb || 0))) : 0;
+        const minDos = linkedProds.length ? Math.min(...linkedProds.map((p) => Number(p.pc?.dos ?? 99))) : null;
+        const stockWarn = Boolean(maxAvail !== null && (maxAvail <= 15 || (minDos !== null && minDos < 14 && maxInb === 0)));
+
+        const oobH = Math.max(c.oobHrs || 0, c.tibPct !== null && c.tibPct < 88 ? r1(((100 - c.tibPct) / 100) * 24) : (c.oob ? 3 : 1));
+        const ordPerDay = (d7.orders || 0) > 0 ? (d7.orders / 7) : ((d30.orders || 0) / 30);
+        const onlineH = Math.max(4, 24 - Math.min(20, oobH));
+        const estLostDailyOrd = r1(Math.min(ordPerDay * 1.5, ordPerDay * (oobH / onlineH) * 0.65));
+
+        const baseBud = Math.max(2, Number(c.bud || 10));
+        const rawSug = Math.max(Math.round(baseBud * (oobH >= 10 ? 1.5 : 1.35)), Math.round(Number(c.sugBud || 0)));
+        const sugBud = stockWarn ? baseBud : Math.min(Math.round(baseBud * 2.2), Math.max(baseBud + 3, rawSug));
+
+        for (const a of (c.asins || [])) cappedAsinSet.add(a);
+        overBudgetWinners.push({
+          cid: c.id, store: c.store, name: c.name, owner: c.owner, sid: c.sid, sName: c.sName,
+          asin: c.asin, msku: c.msku, stage: c.stage, tAcos: target,
+          bud: baseBud, sugBud, oobHrs: oobH, tibPct: c.tibPct, topShare: c.topShare, pTop: c.pTop,
+          d7Ord: d7.orders || 0, d7Sp: r2(d7.spends), d7Acos: r1(d7.acos), d7Cvr: r1(d7.cvr),
+          d30Ord: d30.orders || 0, d30Sp: r2(d30.spends), d30Acos: r1(d30.acos),
+          estLostDailyOrd,
+          avail: maxAvail, inb: maxInb, dos: minDos, stockWarn,
+          advice: stockWarn
+            ? `虽盈利超预算(断${oobH}h/天)，但关联SKU仅剩${maxAvail}件，先控速补货再放量`
+            : `盈利撞顶(日均断预算${oobH}h，预计日漏~${estLostDailyOrd}单)，建议日预算 ${sym}${baseBud} → ${sym}${sugBud}`,
+        });
+      }
+      overBudgetWinners.sort((a, b) => (a.stockWarn ? 1 : 0) - (b.stockWarn ? 1 : 0) || b.oobHrs - a.oobHrs || b.d7Ord - a.d7Ord);
+
+      // Index converting search terms per ASIN & per season for Exact-match recommendations
+      const convTermsByAsin = new Map();
+      const convTermsBySeason = new Map();
+      const exactHitAsins = new Set();
+      for (const t of allTerms) {
+        if (t.isAsinQuery || (t.orders || 0) <= 0) continue;
+        const q = String(t.query || '').trim();
+        if (!q) continue;
+        const item = {
+          q, ord: t.orders || 0, spn: r2(t.spends), sales: r2(t.sales),
+          acos: r1(t.acos), cvr: r1(t.cvr), cpc: r2(t.cpc), sugBid: r2(t.suggestedBid || t.cpc || 0.45),
+          alreadyExact: Boolean(t.alreadyExact),
+        };
+        const asinsHit = [t.linkedProduct?.asin, ...(t.attributedAsins || [])].filter(Boolean);
+        for (const a of new Set(asinsHit)) {
+          if (t.alreadyExact) exactHitAsins.add(a);
+          if (!convTermsByAsin.has(a)) convTermsByAsin.set(a, new Map());
+          const qm = convTermsByAsin.get(a);
+          const prev = qm.get(q.toLowerCase());
+          if (!prev || item.ord > prev.ord) qm.set(q.toLowerCase(), item);
+        }
+        const sid = t.campaignSeasonId || 'evergreen';
+        if (!convTermsBySeason.has(sid)) convTermsBySeason.set(sid, new Map());
+        const sm = convTermsBySeason.get(sid);
+        const sprev = sm.get(q.toLowerCase());
+        if (!sprev || item.ord > sprev.ord) sm.set(q.toLowerCase(), item);
+      }
+
+      // Top own-store traffic heroes for internal ASIN cross-targeting (defense & new-product cold start!)
+      const ownTrafficHeroes = products
+        .filter((p) => p.store === 'Giga' && Number(p.w?.d30?.vol || 0) >= 8 && p.asin)
+        .sort((a, b) => Number(b.w?.d30?.vol || 0) - Number(a.w?.d30?.vol || 0))
+        .slice(0, 10)
+        .map((p) => ({ asin: p.asin, model: p.model || p.msku, msku: p.msku, sName: p.seasonName, ord30: Number(p.w?.d30?.vol || 0) }));
+
+      // 2. Per-SKU 4-Pillar Structural Gap Audit (S/A heroes + Future Window active SKUs; in-stock & upcoming first!)
+      const UPCOMING_SD_SEASONS = new Set(['valentine', 'st_patrick', 'easter', 'spring', 'patriotic', 'summer']);
+      const skuGaps = [];
+      const candidateProds = products
+        .filter((p) => {
+          if (!p.asin) return false;
+          const ord30 = Number(p.w?.d30?.vol || 0);
+          const avail = Number(p.avail || 0);
+          const inb = Number(p.inb || 0);
+          // Skip dead out-of-stock ending-season items with zero inbound
+          if (avail === 0 && inb === 0 && !p.isEvergreen && (p.daysToPeakEnd ?? 999) <= 25) return false;
+          const gr = String(p.grade?.code || '');
+          const isSA = gr === 'S' || gr === 'A';
+          const isActiveNew = Boolean((UPCOMING_SD_SEASONS.has(p.seasonId) || p.fw) && (avail > 0 || inb > 0 || ord30 >= 2));
+          return isSA || ord30 >= 8 || isActiveNew;
+        })
+        .sort((a, b) => {
+          const score = (x) => {
+            const gr = String(x.grade?.code || '');
+            const inStock = Number(x.avail || 0) > 0 ? 0 : 10;
+            const up = UPCOMING_SD_SEASONS.has(x.seasonId) ? 0 : (x.isEvergreen ? 2 : 5);
+            const gRank = gr === 'S' ? 0 : gr === 'A' ? 1 : 3;
+            return inStock + up + gRank;
+          };
+          return score(a) - score(b) || Number(b.w?.d30?.vol || 0) - Number(a.w?.d30?.vol || 0);
+        })
+        .slice(0, 55);
+
+      for (const p of candidateProds) {
+        const linkedCamps = (campsByAsin.get(p.asin) || []).filter((c) => c.state === 'enabled');
+        const hasExactCamp = linkedCamps.some((c) => c._bucket === 'exact');
+        const hasExact = hasExactCamp || exactHitAsins.has(p.asin);
+        const hasAsinPt = linkedCamps.some((c) => c._bucket === 'asinPt');
+        const hasSb = sbActiveAsins.has(p.asin) || sbActiveSeasons.has(p.seasonId);
+        const hasSd = enabledSdCount > 0;
+        const isBudgetCapped = cappedAsinSet.has(p.asin);
+
+        const ownTerms = convTermsByAsin.has(p.asin) ? [...convTermsByAsin.get(p.asin).values()] : [];
+        const seaTerms = convTermsBySeason.has(p.seasonId) ? [...convTermsBySeason.get(p.seasonId).values()] : [];
+        const termPool = (ownTerms.length ? ownTerms : seaTerms)
+          .filter((t) => !t.alreadyExact && t.ord >= 1)
+          .sort((a, b) => b.ord - a.ord || b.cvr - a.cvr)
+          .slice(0, 3);
+
+        const recDefenseAsins = ownTrafficHeroes
+          .filter((h) => h.asin !== p.asin)
+          .slice(0, 3);
+
+        const missing = [];
+        if (!hasExact) missing.push('缺精准词');
+        if (!hasAsinPt) missing.push('缺ASIN互投');
+        if (!hasSb) missing.push('缺SB横幅');
+        if (!hasSd) missing.push('缺SD老客');
+        if (isBudgetCapped) missing.push('盈利撞预算');
+
+        const asinAdRec = (d.ads.byAsin || []).find((a) => a.asin === p.asin);
+        skuGaps.push({
+          asin: p.asin, store: p.store, msku: p.msku, model: p.model || extractModelCode(p.msku),
+          img: p.img || '', owner: p.principal, sid: p.seasonId, sName: p.seasonName,
+          grade: String(p.grade?.code || '-'), isFutureWindow: Boolean(p.fw),
+          ord30: Number(p.w?.d30?.vol || 0), ord7: Number(p.w?.d7?.vol || 0), avail: Number(p.avail || 0), inb: Number(p.inb || 0),
+          acos30: r1(asinAdRec?.acos || p.w?.d30?.tacos || 0), adSp30: r2(asinAdRec?.totalSpend || p.spend || 0),
+          activeCampCnt: linkedCamps.length,
+          hasExact, hasAsinPt, hasSb, hasSd, isBudgetCapped,
+          gapCount: (!hasExact ? 1 : 0) + (!hasAsinPt ? 1 : 0) + (!hasSb ? 1 : 0) + (!hasSd ? 1 : 0),
+          missing,
+          recExactTerms: termPool,
+          recDefenseAsins,
+        });
+      }
+
+      // 3. Seasonal SB 3-Pack Bundle Recommendations (Upcoming & Active Seasons)
+      const sbSeasonIds = ['valentine', 'st_patrick', 'easter', 'spring', 'summer', 'christmas', 'winter', 'evergreen'];
+      const sbGroups = [];
+      for (const sid of sbSeasonIds) {
+        const seaProds = products
+          .filter((p) => p.store === 'Giga' && p.seasonId === sid && (Number(p.avail || 0) > 0 || Number(p.w?.d30?.vol || 0) >= 3) && p.asin)
+          .sort((a, b) => Number(b.w?.d30?.vol || 0) - Number(a.w?.d30?.vol || 0) || Number(b.avail || 0) - Number(a.avail || 0));
+        if (seaProds.length < 2) continue;
+        const top3 = seaProds.slice(0, 3).map((p) => ({
+          asin: p.asin, model: p.model || p.msku, msku: p.msku, img: p.img || '',
+          ord30: Number(p.w?.d30?.vol || 0), avail: Number(p.avail || 0), grade: String(p.grade?.code || '-'),
+        }));
+        const activeSbNames = sbActiveSeasons.get(sid) || [];
+        const recKws = (convTermsBySeason.has(sid) ? [...convTermsBySeason.get(sid).values()] : [])
+          .sort((a, b) => b.ord - a.ord)
+          .slice(0, 3)
+          .map((t) => t.q);
+        sbGroups.push({
+          sid, sName: seaProds[0].seasonName, isFutureWindow: Boolean(seaProds[0].fw),
+          hasActiveSb: activeSbNames.length > 0, activeSbNames: activeSbNames.slice(0, 2),
+          skuPoolCnt: seaProds.length, top3, recKws,
+        });
+      }
+
+      // 4. SD Cross-Season Past-Purchaser Remarketing Playbook
+      const pastBuyerOrders = products
+        .filter((p) => ['christmas', 'winter', 'halloween', 'thanksgiving', 'fall'].includes(p.seasonId))
+        .reduce((s, p) => s + Number(p.w?.d30?.vol || 0), 0);
+      const sdPromoteTargets = products
+        .filter((p) => p.store === 'Giga' && UPCOMING_SD_SEASONS.has(p.seasonId) && Number(p.avail || 0) > 0 && p.asin)
+        .sort((a, b) => Number(b.w?.d30?.vol || 0) - Number(a.w?.d30?.vol || 0) || Number(b.avail || 0) - Number(a.avail || 0))
+        .slice(0, 5)
+        .map((p) => ({ asin: p.asin, model: p.model || p.msku, msku: p.msku, sName: p.seasonName, ord30: Number(p.w?.d30?.vol || 0), avail: Number(p.avail || 0) }));
+
+      const structureAlerts = [];
+      const broadAutoPct = r1((mixMap.broad?.pct || 0) + (mixMap.auto?.pct || 0));
+      if (broadAutoPct >= 80 && (mixMap.exact?.pct || 0) < 8) {
+        structureAlerts.push({ tone: 'danger', text: `广泛+自动占比 ${broadAutoPct}%，精准词仅 ${mixMap.exact?.pct || 0}%（建议 S/A 款补精准+TOS加价）` });
+      }
+      if ((mixMap.asinPt?.pct || 0) < 5) {
+        structureAlerts.push({ tone: 'warning', text: `ASIN 商品定投仅占 ${mixMap.asinPt?.pct || 0}%（缺自家爆款互投闭环 & 鹅本体 ASIN 截流）` });
+      }
+      if ((mixMap.sb?.pct || 0) < 6) {
+        structureAlerts.push({ tone: 'warning', text: `SB 品牌/视频广告仅占 ${mixMap.sb?.pct || 0}%（建议按节日 3 款打包建 SB 横幅）` });
+      }
+      if (enabledSdCount === 0) {
+        structureAlerts.push({ tone: 'warning', text: `SD 展示广告为 0（近30天秋冬已购老客 ${pastBuyerOrders} 单可直接做跨季再营销）` });
+      }
+      if (overBudgetWinners.length > 0) {
+        const lostSum = r1(overBudgetWinners.filter((x) => !x.stockWarn).reduce((s, x) => s + x.estLostDailyOrd, 0));
+        structureAlerts.push({ tone: 'ok', text: `${overBudgetWinners.length} 个盈利活动撞预算上限（预计每日白白漏掉 ~${lostSum} 单）` });
+      }
+
+      const structureAudit = {
+        totalSpend30: r2(totalMixSpend30),
+        totalOverBudgetActive,
+        totalOverBudgetSpend30: r2(totalOverBudgetSpend30),
+        broadAutoPct,
+        mix: mixList,
+        alerts: structureAlerts,
+        overBudgetWinners: overBudgetWinners.slice(0, 45),
+        skuGaps,
+        sbGroups,
+        sdPlaybook: {
+          hasSd: enabledSdCount > 0,
+          enabledSdCount,
+          pastBuyerOrders30: pastBuyerOrders,
+          promoteTargets: sdPromoteTargets,
+        },
+        ownTrafficHeroes: ownTrafficHeroes.slice(0, 5),
+      };
+
       // Per-SKU Linked Root Negator (zero-threshold attribute/season mismatch) + High-CVR Expansion
       const skuLinkedMap = buildSkuLinkedAds({
         terms: d.ads.terms || [],
@@ -1766,6 +2065,7 @@ export class GooseDataService {
           asinTerms,
           wordCloud,
           stockBrake: stockBrake.slice(0, 60),
+          structureAudit,
           alreadyNegHiddenCnt,
         },
       };
