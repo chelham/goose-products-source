@@ -235,6 +235,11 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     intervalMinutes: 30,
   },
+  procurementBoard: {
+    url: 'http://localhost:3500',
+    passcode: 'cg2026',
+    autoSync: true,
+  },
   seasons: DEFAULT_SEASONS,
   negativeRoots: DEFAULT_NEGATIVE_ROOTS,
   skuOverrides: {}, // { [asin]: { seasonId, customPeakEnd, productionDays, seaCost, airCost, note } }
@@ -260,6 +265,7 @@ export function loadConfig() {
       adRules: { ...DEFAULT_CONFIG.adRules, ...(raw.adRules || {}) },
       restockRules: { ...DEFAULT_CONFIG.restockRules, ...(raw.restockRules || {}) },
       autoSync: { ...DEFAULT_CONFIG.autoSync, ...(raw.autoSync || {}) },
+      procurementBoard: { ...DEFAULT_CONFIG.procurementBoard, ...(raw.procurementBoard || {}) },
       seasons: Array.isArray(raw.seasons) && raw.seasons.length ? raw.seasons : structuredClone(DEFAULT_SEASONS),
       negativeRoots: Array.isArray(raw.negativeRoots) ? raw.negativeRoots : structuredClone(DEFAULT_NEGATIVE_ROOTS),
       skuOverrides: raw.skuOverrides || {},

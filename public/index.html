@@ -521,11 +521,14 @@
       ['ready_ship', '🚚 待发货', 'tag-ac'],
       ['shipped_cn', '🛣️ 已发国内仓', 'tag-ac'],
       ['arrived', '✅ 已到货', 'tag-ok'],
+      ['closed', '🏁 已结单', 'tag-n'],
     ];
 
     const S = {
       site: 'US', owner: 'all', tab: 'today',
       ops: sGet('goose_v4_ops', { tasks: [], lp: {}, shipTd: {}, done: {}, poTrack: {}, adSnaps: [] }),
+      // Live linkage with standalone 采购物流跟进看板 (goose-procurement-board)
+      pb: { status: null, trackByKey: {}, cfgOpen: false, syncing: false },
       // Daily (Fronted + Visual Multi-SKU Picker!)
       dSub: 'todo', dCat: '广告调优', dPickKeys: [], dPickSea: 'all', dPickQ: '', dPickOpen: false,
       revKey: '', revSea: 'all', revQ: '', revOnlyLogged: false,
@@ -555,7 +558,7 @@
       // New Product Pricing Calculator (Numeric Model Order, Multi-Suffix Takes Highest/_ZUHE Cost, FBA + FBM!)
       prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
       // Full-Chain Inventory & Procurement Ledger + Pure Logistics Tracking Sub-view
-      inv: { view: 'ledger', sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false, poCode: '', poFilter: 'all', logStage: 'all', logSort: 'date_asc', logSea: 'all', logQ: '', logHideTail: false },
+      inv: { view: 'ledger', sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false, poCode: '', poFilter: 'all', logStage: 'all', logSort: 'date_asc', logSea: 'all', logQ: '', logHideTail: true, logShowOver90: false },
       // Promo-to-Peak Demand Forecast, Stock Audit, Dual-Site Allocation & Profit Projection (v5.1)
       fc: { scen: 'base', sea: 'all', act: 'all', sort: 'gp_uncap', scope: 'future', q: '', uncensored: true },
       // Drawer
@@ -2012,35 +2015,208 @@
         }).join('') || '<tr><td colspan="51" class="empty">当前季节筛选下暂无 SKU</td></tr>') + '</tbody></table></div></div></div>';
     }
 
-    // ==================== 3B. FULL-CHAIN INVENTORY & PROCUREMENT LEDGER (采购·到货·国内仓·FBA在途·FBA在库·已销售 + 按采购单下单时间跟单) ====================
-    function poTrackKey(sn, sku) { return String(sn || '') + '_' + String(sku || '').toUpperCase(); }
+    // ==================== 3B. FULL-CHAIN INVENTORY & PROCUREMENT LEDGER (联动独立采购物流看板 · 双向实时同步) ====================
+    function poTrackKey(sn, sku) { return String(sn || '').trim() + '_' + String(sku || '').trim().toUpperCase(); }
     function poStageInfo(id) {
       return PO_STAGES.find(function (s) { return s[0] === id; }) || PO_STAGES[0];
     }
+    function fmtBoardShortTime(iso) {
+      if (!iso) return '';
+      if (/^\d{4}-\d{2}-\d{2}/.test(iso) && iso.indexOf('T') === -1) return iso.slice(5, 16);
+      try {
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        const cn = new Date(d.getTime() + 8 * 3600 * 1000).toISOString();
+        return cn.slice(5, 10) + ' ' + cn.slice(11, 16);
+      } catch (e) { return ''; }
+    }
+    function applyProcurementBoardPayload(pb) {
+      if (!pb || typeof pb !== 'object') return;
+      S.pb.status = pb.status || null;
+      S.pb.trackByKey = pb.trackByKey && typeof pb.trackByKey === 'object' ? pb.trackByKey : {};
+    }
+    async function syncProcurementBoard(silent) {
+      if (S.pb.syncing) return;
+      S.pb.syncing = true;
+      if (!silent) render();
+      try {
+        const res = await fetch('/api/procurement-board/sync?force=1');
+        const json = await res.json();
+        if (res.ok && json.ok && json.procurementBoard) {
+          applyProcurementBoardPayload(json.procurementBoard);
+          if (!silent) {
+            const st = S.pb.status || {};
+            if (st.connected && st.mode === 'http') {
+              toast('✅ 已实时拉取采购看板最新进度（' + (st.trackedCount || 0) + ' 笔已跟进）');
+            } else if (st.connected && st.mode === 'local_file') {
+              toast('🟡 看板服务未启动，已自动读取本机看板数据（' + (st.trackedCount || 0) + ' 笔）');
+            } else {
+              toast('⚠️ 未连上采购看板：' + (st.error || '请检查看板是否已启动'));
+            }
+          }
+        }
+      } catch (err) {
+        if (!silent) toast('同步采购看板失败：' + err.message);
+      } finally {
+        S.pb.syncing = false;
+        rPoDrawer();
+        if (!isUserEditingInput()) render();
+      }
+    }
+    async function saveProcurementBoardCfg() {
+      const urlInp = document.getElementById('pbUrlInp');
+      const passInp = document.getElementById('pbPassInp');
+      const url = urlInp ? urlInp.value.trim() : '';
+      const passcode = passInp ? passInp.value.trim() : '';
+      S.pb.syncing = true;
+      render();
+      try {
+        const res = await fetch('/api/procurement-board/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: url, passcode: passcode }),
+        });
+        const json = await res.json();
+        if (res.ok && json.ok && json.procurementBoard) {
+          applyProcurementBoardPayload(json.procurementBoard);
+          const st = S.pb.status || {};
+          if (st.connected && st.mode === 'http') {
+            S.pb.cfgOpen = false;
+            toast('✅ 采购看板连接成功！已联动 ' + (st.totalOrders || 0) + ' 笔订单');
+          } else {
+            toast('⚠️ 已保存地址，但暂未连上：' + (st.error || '请确认看板已启动'));
+          }
+        }
+      } catch (err) {
+        toast('保存失败：' + err.message);
+      } finally {
+        S.pb.syncing = false;
+        render();
+      }
+    }
     function getPoTrack(o) {
-      const map = (S.ops && S.ops.poTrack) || {};
-      const saved = map[poTrackKey(o.sn, o.sku)] || null;
-      const defStage = (Number(o.wait || 0) <= 0 || Number(o.status) === 9) ? 'arrived' : 'ordered';
+      const key = poTrackKey(o.sn, o.sku);
+      const board = (S.pb && S.pb.trackByKey && S.pb.trackByKey[key]) || null;
+      const localMap = (S.ops && S.ops.poTrack) || {};
+      const local = localMap[key] || null;
+
+      // Prefer standalone Procurement Logistics Board when connected & present;
+      // fall back to local edit only if board has no entry or local edit is strictly newer offline.
+      const boardMs = board && board.updatedAt ? Date.parse(board.updatedAt) : 0;
+      const localMs = local && local.updatedAtIso ? Date.parse(local.updatedAtIso) : 0;
+      const useLocalOverBoard = Boolean(local && (!board || (localMs > boardMs && !(S.pb && S.pb.status && S.pb.status.mode === 'http'))));
+      const primary = useLocalOverBoard ? local : (board || local || null);
+      const secondary = useLocalOverBoard ? board : local;
+
+      const wait = Number(o.wait || 0);
+      const arrived = Number(o.arrived || 0);
+      const isFullArr = wait <= 0 && arrived >= 5;
+      const defStage = (isFullArr || Number(o.status) === 9) ? 'closed' : (arrived > 0 ? 'arrived' : 'ordered');
+
+      const stage = (primary && primary.stage)
+        ? primary.stage
+        : ((secondary && secondary.stage) ? secondary.stage : defStage);
+      const eta = (primary && primary.eta !== undefined && primary.eta !== null)
+        ? primary.eta
+        : ((secondary && secondary.eta !== undefined && secondary.eta !== null) ? secondary.eta : (o.eta || ''));
+      const note = (primary && primary.note !== undefined && primary.note !== null && primary.note !== '')
+        ? primary.note
+        : ((secondary && secondary.note) ? secondary.note : '');
+
       return {
-        stage: (saved && saved.stage) ? saved.stage : defStage,
-        eta: (saved && saved.eta != null) ? saved.eta : (o.eta || ''),
-        note: (saved && saved.note) ? saved.note : '',
-        updatedAt: (saved && saved.updatedAt) ? saved.updatedAt : '',
-        isManual: Boolean(saved && (saved.stage || saved.eta || saved.note)),
+        stage: stage,
+        eta: eta,
+        note: note,
+        arrivedAt: (board && board.arrivedAt) || '',
+        arrivedTimeFull: (board && board.arrivedTimeFull) || '',
+        arrivedAtSource: (board && board.arrivedAtSource) || '',
+        lxArrivedAt: (board && board.lxArrivedAt) || '',
+        lxArrivedTimeFull: (board && board.lxArrivedTimeFull) || '',
+        closeReason: (board && board.closeReason) || (isFullArr ? '全部已到货' : ''),
+        updatedBy: (primary && primary.updatedBy) || (board && board.updatedBy) || '',
+        updatedAt: (primary && (primary.updatedAt || primary.updatedAtIso)) || (board && board.updatedAt) || '',
+        fromBoard: Boolean(board && !useLocalOverBoard),
+        isManual: Boolean(primary && (primary.stage || primary.eta || primary.note)),
       };
     }
-    function updPoTrack(sn, sku, patch) {
-      if (!S.ops.poTrack) S.ops.poTrack = {};
+    async function updPoTrack(sn, sku, patch) {
       const k = poTrackKey(sn, sku);
-      const cur = S.ops.poTrack[k] || {};
-      S.ops.poTrack[k] = Object.assign({}, cur, patch, { updatedAt: todayStr() });
+      const nowIso = new Date().toISOString();
+      if (!S.ops.poTrack) S.ops.poTrack = {};
+      const curLocal = S.ops.poTrack[k] || {};
+      S.ops.poTrack[k] = Object.assign({}, curLocal, patch, { updatedAt: todayStr(), updatedAtIso: nowIso, updatedBy: 'GooseOps' });
+      // Optimistically update board cache so UI reflects immediately without flashing
+      if (!S.pb.trackByKey) S.pb.trackByKey = {};
+      S.pb.trackByKey[k] = Object.assign({}, S.pb.trackByKey[k] || { sn: sn, sku: sku }, patch, { updatedAt: nowIso, updatedBy: 'GooseOps同步', fromBoard: true });
+
       saveOps();
+      const prevTw = document.getElementById('gooseLogTblWrap');
+      const prevTop = prevTw ? prevTw.scrollTop : 0;
+      const prevWinY = window.scrollY || 0;
       rPoDrawer();
       render();
-      toast('✓ 已保存采购单 ' + sn + ' 跟单进度');
+      const newTw = document.getElementById('gooseLogTblWrap');
+      if (newTw && prevTop > 0) newTw.scrollTop = prevTop;
+      if (prevWinY > 0) window.scrollTo(0, prevWinY);
+
+      // Write-through to standalone Procurement Logistics Board in real time!
+      try {
+        const res = await fetch('/api/procurement-board/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({ sn: sn, sku: sku }, patch)),
+        });
+        const json = await res.json();
+        if (res.ok && json.ok && json.synced) {
+          if (json.record) {
+            S.pb.trackByKey[k] = Object.assign({}, S.pb.trackByKey[k], json.record, { fromBoard: true });
+          }
+          toast('✅ 已双向同步至独立采购看板：' + sn);
+        } else {
+          toast('✓ 已保存本机（独立看板未同步：' + (json.detail || '离线') + '）');
+        }
+      } catch (e) {
+        toast('✓ 已保存本机（独立采购看板暂未连接）');
+      }
     }
     function setPoEtaOffset(sn, sku, days) {
       updPoTrack(sn, sku, { eta: days == null ? '' : addDaysYMD(days) });
+    }
+    function buildProcurementLinkBar() {
+      const st = S.pb.status || { connected: false, mode: 'offline', url: 'http://localhost:3500', trackedCount: 0, totalOrders: 0, error: '' };
+      const boardUrl = st.url || 'http://localhost:3500';
+      let badgeHtml = '';
+      if (st.connected && st.mode === 'http') {
+        const clk = fmtBoardShortTime(st.lastFetchedAt);
+        badgeHtml = '<span class="tag tag-ok" title="已与独立采购物流看板双向实时联动（两边修改实时互通）">🔗 已实时联动采购看板 · ' + esc(boardUrl.replace(/^https?:\/\//, '')) + '</span>'
+          + '<span class="sub tnum">已同步 <b>' + (st.trackedCount || 0) + '</b> 笔进度' + (clk ? (' · ' + clk) : '') + '</span>';
+      } else if (st.connected && st.mode === 'local_file') {
+        badgeHtml = '<span class="tag tag-wn" title="独立采购看板服务未启动，当前自动读取本机数据文件（启动看板后可双向实时写入）">🟡 已读本机看板数据（服务未启）</span>'
+          + '<span class="sub tnum">已加载 <b>' + (st.trackedCount || 0) + '</b> 笔进度</span>';
+      } else {
+        badgeHtml = '<span class="tag tag-n" title="' + esc(st.error || '独立采购看板未连接') + '">⚪ 独立采购看板未连接</span>'
+          + '<span class="sub">' + esc(st.error || '启动采购看板后点右侧同步即可联动') + '</span>';
+      }
+
+      const cfgPanel = S.pb.cfgOpen
+        ? ('<div class="row-w" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);gap:8px;flex-wrap:wrap">'
+          + '<span class="sub b">采购看板地址：</span>'
+          + '<input id="pbUrlInp" class="ctl" style="width:230px;padding:4px 8px;font-size:12px" value="' + esc(boardUrl) + '" placeholder="http://localhost:3500 或局域网IP" />'
+          + '<span class="sub b">采购口令：</span>'
+          + '<input id="pbPassInp" type="password" class="ctl" style="width:120px;padding:4px 8px;font-size:12px" placeholder="' + (st.hasPasscode ? '已保存(留空不变)' : '默认cg2026') + '" />'
+          + '<button class="btn btn-sm btn-p" onclick="saveProcurementBoardCfg()">💾 保存并测试联动</button>'
+          + '<button class="btn btn-sm btn-ghost" onclick="S.pb.cfgOpen=false;render()">收起</button>'
+          + '<span class="sub">提示：支持填写同事电脑的局域网看板地址（如 http://192.168.x.x:3500）</span></div>')
+        : '';
+
+      return '<div class="card" style="padding:8px 12px;background:' + (st.connected && st.mode === 'http' ? '#F5FBF8' : 'var(--surface)') + ';border-color:' + (st.connected && st.mode === 'http' ? '#ABEFC6' : 'var(--line)') + '">'
+        + '<div class="row-b" style="gap:8px;flex-wrap:wrap">'
+        + '<div class="row-w" style="gap:8px">' + badgeHtml + '</div>'
+        + '<div class="row-w" style="gap:6px">'
+        + '<button class="btn btn-sm btn-soft" ' + (S.pb.syncing ? 'disabled' : '') + ' onclick="syncProcurementBoard(false)">' + (S.pb.syncing ? '⏳ 同步中...' : '🔄 同步采购看板') + '</button>'
+        + '<button class="btn btn-sm btn-ghost" onclick="S.pb.cfgOpen=!S.pb.cfgOpen;render()">⚙️ 联动配置</button>'
+        + '<a class="btn btn-sm btn-ghost" href="' + esc(boardUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">↗ 打开独立看板</a>'
+        + '</div></div>' + cfgPanel + '</div>';
     }
     function openPoDrawer(code) {
       if (!code || !DATA) return;
@@ -2095,7 +2271,7 @@
       const filterBar = '<div class="row-b"><div class="pills">'
         + '<button class="pill ' + (S.inv.poFilter === 'all' ? 'on-ac' : '') + '" onclick="S.inv.poFilter=\'all\';rPoDrawer()">全部采购单 (' + allOrders.length + ')</button>'
         + '<button class="pill ' + (S.inv.poFilter === 'pending' ? 'on-ac' : '') + '" onclick="S.inv.poFilter=\'pending\';rPoDrawer()">🏭 仅看待到货 (' + pendOrders.length + ')</button>'
-        + '</div><span class="sub">按每一笔下单时间独立标记状态与预计到货日，修改即自动保存</span></div>';
+        + '</div><span class="sub">修改状态/预计到货日自动保存并实时回写独立采购看板</span></div>';
 
       const cards = shown.map(function (o) {
         const tr = getPoTrack(o);
@@ -2104,6 +2280,12 @@
         const etaBadge = tr.eta
           ? (dLeft < 0 ? ('<span class="tag tag-dg">已超期 ' + Math.abs(dLeft) + ' 天</span>') : dLeft === 0 ? '<span class="tag tag-wn">预计今日到</span>' : ('<span class="tag tag-ac">距到货 ' + dLeft + ' 天</span>'))
           : (o.wait > 0 ? '<span class="tag tag-n">未设预计到货</span>' : '');
+        const arrBadge = tr.arrivedAt
+          ? ('<span class="tag tag-ok">📦 入库 ' + esc(tr.arrivedTimeFull || tr.arrivedAt) + (tr.arrivedAtSource ? (' · ' + esc(tr.arrivedAtSource)) : '') + '</span>')
+          : '';
+        const srcBadge = tr.fromBoard
+          ? ('<span class="tag tag-in" style="font-size:10.5px">🔗 看板同步' + (tr.updatedAt ? (' ' + esc(fmtBoardShortTime(tr.updatedAt))) : '') + (tr.updatedBy ? (' · ' + esc(tr.updatedBy)) : '') + '</span>')
+          : '';
         const pctArr = o.qty > 0 ? Math.min(100, Math.round(o.arrived / o.qty * 100)) : 0;
         const borderCol = o.wait > 0 ? '#E8C48B' : 'var(--line)';
         const bgCol = o.wait > 0 ? '#FFFDF8' : 'var(--surface)';
@@ -2115,6 +2297,8 @@
           + '<span class="tag tag-n" style="font-family:monospace">' + esc(o.sn) + '</span>'
           + '<span class="tag ' + stInfo[2] + '">' + stInfo[1] + '</span>'
           + etaBadge
+          + arrBadge
+          + srcBadge
           + (o.overdueDays > 0 && o.wait > 0 ? ('<span class="tag tag-dg">领星逾期 ' + o.overdueDays + '天</span>') : '')
           + '</div>'
           + '<span class="sub">领星状态：<b>' + esc(o.statusText) + '</b> · ' + esc(o.wh) + (o.buyer ? (' · ' + esc(o.buyer)) : '') + '</span>'
@@ -2129,7 +2313,7 @@
           + '</div>'
           + '<div class="row-w" style="gap:6px"><div class="pbar" style="width:76px"><div class="pbar-f" style="width:' + pctArr + '%"></div></div><span class="sub tnum">' + pctArr + '%</span></div>'
           + '</div>'
-          + '<div style="margin-bottom:9px"><div class="sub b" style="margin-bottom:5px">1. 手动跟进状态（点选即时保存）：</div>'
+          + '<div style="margin-bottom:9px"><div class="sub b" style="margin-bottom:5px">1. 手动跟进状态（点选即同步采购看板）：</div>'
           + '<div class="pills" style="gap:5px">'
           + PO_STAGES.map(function (st) {
             const on = tr.stage === st[0];
@@ -2161,38 +2345,52 @@
     function expLogisticsCsv() {
       const rows = window._logExportRows || [];
       dlCsv('goose-logistics-tracking-' + todayStr() + '.csv',
-        ['下单日期', '已等天数', '采购单号', '编号', 'SKU', '中文品名', '季节', '仓库', '采购员', '原采购数', '已到货', '待到货', '手动跟进状态', '预计到货日', '距到货天数', '跟单/物流备注'],
+        ['下单日期', '已等天数', '采购单号', '编号', 'SKU', '中文品名', '季节', '仓库', '采购员', '原采购数', '已到货', '待到货', '跟进状态', '预计到货日', '实际入库时间', '距到货天数', '发货/物流信息', '最近更新'],
         rows.map(function (r) {
           const stLbl = r.stInfo[1].replace(/^[^\u4e00-\u9fa5]+/, '');
-          return [r.o.orderDate, r.waitDays == null ? '' : r.waitDays, r.o.sn, r.x.code, r.o.sku, r.x.cnName, r.x.seasonName, r.o.wh, r.o.buyer, r.o.qty, r.o.arrived, r.o.wait, stLbl, r.tr.eta, r.dLeft == null ? '' : r.dLeft, r.tr.note || r.o.remark];
+          return [r.o.orderDate, r.waitDays == null ? '' : r.waitDays, r.o.sn, r.x.code, r.o.sku, r.x.cnName, r.x.seasonName, r.o.wh, r.o.buyer, r.o.qty, r.o.arrived, r.o.wait, stLbl, r.tr.eta, r.tr.arrivedTimeFull || r.tr.arrivedAt || '', r.dLeft == null ? '' : r.dLeft, r.tr.note || r.o.remark, r.tr.updatedAt ? (fmtBoardShortTime(r.tr.updatedAt) + ' ' + (r.tr.updatedBy || '')) : ''];
         })
       );
     }
     function rInvLogistics(d, led, viewBar) {
-      // Flatten ONLY ordered-but-unarrived purchase orders (o.wait > 0), pure logistics — zero sales data!
-      const rawRows = [];
+      const allPoRows = [];
       (led || []).forEach(function (x) {
         if (S.owner !== 'all' && x.principal !== S.owner) return;
         (x.orders || []).forEach(function (o) {
-          if (Number(o.wait || 0) <= 0) return;
           const tr = getPoTrack(o);
-          const stInfo = poStageInfo(tr.stage);
+          const wait = Number(o.wait || 0);
+          const arrived = Number(o.arrived || 0);
+          const isClosed = tr.stage === 'closed' || (wait <= 0 && arrived >= 5) || (wait > 0 && wait < 5 && arrived > 0);
+          if (wait <= 0 && !isClosed) return;
+          const effStage = isClosed ? 'closed' : tr.stage;
+          const stInfo = poStageInfo(effStage);
           const ageRaw = diffDaysYMD(o.orderDate);
           const waitDays = ageRaw == null ? null : Math.max(0, -ageRaw);
+          const isOver90 = waitDays != null && waitDays > 90;
           const dLeft = diffDaysYMD(tr.eta);
-          const isTail = o.qty > 0 && o.wait <= 10 && (o.arrived / o.qty) >= 0.9;
-          const isOverdueEta = Boolean(tr.eta && dLeft != null && dLeft < 0);
-          rawRows.push({ x: x, o: o, tr: tr, stInfo: stInfo, waitDays: waitDays, dLeft: dLeft, isTail: isTail, isOverdueEta: isOverdueEta });
+          const isTail = o.qty > 0 && wait <= 10 && wait > 0 && (arrived / o.qty) >= 0.9;
+          const isOverdueEta = Boolean(!isClosed && tr.eta && dLeft != null && dLeft < 0);
+          allPoRows.push({ x: x, o: o, tr: Object.assign({}, tr, { stage: effStage }), stInfo: stInfo, waitDays: waitDays, isOver90: isOver90, dLeft: dLeft, isTail: isTail, isOverdueEta: isOverdueEta, isClosed: isClosed });
         });
       });
 
-      const tailCnt = rawRows.filter(function (r) { return r.isTail; }).length;
-      const baseRows = S.inv.logHideTail ? rawRows.filter(function (r) { return !r.isTail; }) : rawRows;
+      const pendingAll = allPoRows.filter(function (r) { return !r.isClosed; });
+      const closedAll = allPoRows.filter(function (r) { return r.isClosed; });
+      const over90Cnt = pendingAll.filter(function (r) { return r.isOver90; }).length;
+      const tailCnt = pendingAll.filter(function (r) { return (S.inv.logShowOver90 || !r.isOver90) && r.isTail; }).length;
+
+      const basePending = pendingAll.filter(function (r) {
+        if (!S.inv.logShowOver90 && r.isOver90) return false;
+        if (S.inv.logHideTail && r.isTail) return false;
+        return true;
+      });
+      const isClosedView = S.inv.logStage === 'closed';
+      const sourceRows = isClosedView ? closedAll : basePending;
 
       const sCnt = {};
-      baseRows.forEach(function (r) { sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
+      sourceRows.forEach(function (r) { sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
       const seaBar = '<div class="pills">'
-        + '<button class="pill ' + (S.inv.logSea === 'all' ? 'on' : '') + '" onclick="S.inv.logSea=\'all\';render()">全部季节 (' + baseRows.length + '单)</button>'
+        + '<button class="pill ' + (S.inv.logSea === 'all' ? 'on' : '') + '" onclick="S.inv.logSea=\'all\';render()">全部季节 (' + sourceRows.length + '单)</button>'
         + d.seasons.filter(function (s) { return sCnt[s.id]; }).map(function (s) {
           return '<button class="pill ' + (S.inv.logSea === s.id ? 'on-ac' : '') + '" onclick="S.inv.logSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
         }).join('') + '</div>';
@@ -2200,23 +2398,28 @@
       const stCnt = {};
       PO_STAGES.forEach(function (s) { stCnt[s[0]] = 0; });
       let needEtaCnt = 0;
-      baseRows.forEach(function (r) {
+      basePending.forEach(function (r) {
+        if (S.inv.logSea !== 'all' && r.x.seasonId !== S.inv.logSea) return;
         stCnt[r.tr.stage] = (stCnt[r.tr.stage] || 0) + 1;
         if (!r.tr.eta || r.isOverdueEta) needEtaCnt++;
       });
+      const seaPendingCnt = basePending.filter(function (r) { return S.inv.logSea === 'all' || r.x.seasonId === S.inv.logSea; }).length;
+      const seaClosedCnt = closedAll.filter(function (r) { return S.inv.logSea === 'all' || r.x.seasonId === S.inv.logSea; }).length;
 
       const q = (S.inv.logQ || '').trim().toLowerCase();
-      const fil = baseRows.filter(function (r) {
+      const fil = sourceRows.filter(function (r) {
         if (S.inv.logSea !== 'all' && r.x.seasonId !== S.inv.logSea) return false;
-        if (S.inv.logStage === 'need_eta') { if (r.tr.eta && !r.isOverdueEta) return false; }
-        else if (S.inv.logStage !== 'all' && r.tr.stage !== S.inv.logStage) return false;
-        return !q || (r.o.orderDate + ' ' + r.o.sn + ' ' + r.o.sku + ' ' + r.x.code + ' ' + r.x.shortNum + ' ' + r.x.cnName + ' ' + r.x.seasonName + ' ' + r.o.wh + ' ' + r.o.buyer + ' ' + r.tr.note + ' ' + r.o.remark).toLowerCase().indexOf(q) !== -1;
+        if (!isClosedView) {
+          if (S.inv.logStage === 'need_eta') { if (r.tr.eta && !r.isOverdueEta) return false; }
+          else if (S.inv.logStage !== 'all' && r.tr.stage !== S.inv.logStage) return false;
+        }
+        return !q || (r.o.orderDate + ' ' + (r.tr.arrivedAt || '') + ' ' + r.o.sn + ' ' + r.o.sku + ' ' + r.x.code + ' ' + r.x.shortNum + ' ' + r.x.cnName + ' ' + r.x.seasonName + ' ' + r.o.wh + ' ' + r.o.buyer + ' ' + r.tr.note + ' ' + r.o.remark).toLowerCase().indexOf(q) !== -1;
       }).sort(function (a, b) {
+        if (S.inv.logSort === 'arrived_desc') return String(b.tr.arrivedTimeFull || b.tr.arrivedAt || '').localeCompare(String(a.tr.arrivedTimeFull || a.tr.arrivedAt || '')) || (b.o.orderDate || '').localeCompare(a.o.orderDate || '');
         if (S.inv.logSort === 'date_desc') return (b.o.orderDate || '').localeCompare(a.o.orderDate || '') || b.o.sn.localeCompare(a.o.sn);
         if (S.inv.logSort === 'eta_asc') return (a.tr.eta || '9999-99-99').localeCompare(b.tr.eta || '9999-99-99') || (a.o.orderDate || '').localeCompare(b.o.orderDate || '');
         if (S.inv.logSort === 'wait_desc') return b.o.wait - a.o.wait || (a.o.orderDate || '').localeCompare(b.o.orderDate || '');
         if (S.inv.logSort === 'num_asc') return a.x.sortNum - b.x.sortNum || (a.o.orderDate || '').localeCompare(b.o.orderDate || '');
-        // Default: 下单时间从早到晚 (oldest unarrived orders first!)
         return (a.o.orderDate || '9999-99-99').localeCompare(b.o.orderDate || '9999-99-99') || a.o.sn.localeCompare(b.o.sn);
       });
       window._logExportRows = fil;
@@ -2226,92 +2429,105 @@
       fil.forEach(function (r) {
         skuSet.add(r.x.code);
         tWaitQty += r.o.wait; tPurQty += r.o.qty; tArrQty += r.o.arrived;
-        if (r.waitDays != null && r.waitDays >= 15) over15Cnt++;
+        if (!r.isClosed && r.waitDays != null && r.waitDays >= 15) over15Cnt++;
         if (r.tr.stage === 'ready_ship' || r.tr.stage === 'shipped_cn') readyOrShippedCnt++;
         if (r.tr.eta) etaSetCnt++;
         if (r.isOverdueEta) etaOverCnt++;
       });
 
       const kpiBar = '<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px">'
-        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📋 未到货采购单</div><div class="v tnum" style="font-size:18px">' + fil.length + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">涉及 ' + skuSet.size + ' 款产品</div></div>'
-        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🏭 待到货总件数</div><div class="v tnum tw" style="font-size:18px">' + tWaitQty.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">已到 ' + tArrQty.toLocaleString('en-US') + ' / 采购 ' + tPurQty.toLocaleString('en-US') + '</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">' + (isClosedView ? '🏁 已结单归档' : '📋 未到货采购单') + '</div><div class="v tnum" style="font-size:18px">' + fil.length + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">涉及 ' + skuSet.size + ' 款产品</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">' + (isClosedView ? '✅ 累计已到货件数' : '🏭 待到货总件数') + '</div><div class="v tnum ' + (isClosedView ? 'tok' : 'tw') + '" style="font-size:18px">' + (isClosedView ? tArrQty : tWaitQty).toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">已到 ' + tArrQty.toLocaleString('en-US') + ' / 采购 ' + tPurQty.toLocaleString('en-US') + '</div></div>'
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">⏱️ 下单超 15 天未到</div><div class="v tnum ' + (over15Cnt > 0 ? 'td' : 'tok') + '" style="font-size:18px">' + over15Cnt + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">优先催促工厂交期</div></div>'
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🚚 待发货 / 已发国内仓</div><div class="v tnum tt" style="font-size:18px">' + readyOrShippedCnt + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">即将入库可准备发FBA</div></div>'
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📅 预计到货排期</div><div class="v tnum" style="font-size:18px"><span class="tok">' + etaSetCnt + '</span><span class="sub"> 已设</span>' + (etaOverCnt > 0 ? (' / <span class="td">' + etaOverCnt + '超期</span>') : '') + '</div><div class="sub" style="margin-top:2px">未设ETA ' + (fil.length - etaSetCnt) + ' 单</div></div>'
         + '</div>';
 
       const stagePills = '<div class="row-b"><div class="pills">'
-        + '<button class="pill ' + (S.inv.logStage === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'all\';render()">全部未到货 (' + baseRows.length + ')</button>'
-        + PO_STAGES.filter(function (s) { return s[0] !== 'arrived' || stCnt[s[0]] > 0; }).map(function (s) {
+        + '<button class="pill ' + (S.inv.logStage === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'all\';render()">全部未到货 (' + seaPendingCnt + ')</button>'
+        + PO_STAGES.filter(function (s) { return s[0] !== 'closed' && (s[0] !== 'arrived' || stCnt[s[0]] > 0); }).map(function (s) {
           return '<button class="pill ' + (S.inv.logStage === s[0] ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'' + s[0] + '\';render()">' + s[1] + ' <span class="pcnt">' + (stCnt[s[0]] || 0) + '</span></button>';
         }).join('')
+        + '<button class="pill ' + (S.inv.logStage === 'closed' ? 'on' : '') + '" style="' + (S.inv.logStage === 'closed' ? '' : 'border-style:dashed;color:var(--ink2)') + '" onclick="S.inv.logStage=(S.inv.logStage===\'closed\'?\'all\':\'closed\');if(S.inv.logStage===\'closed\')S.inv.logSort=\'arrived_desc\';else if(S.inv.logSort===\'arrived_desc\')S.inv.logSort=\'date_asc\';render()">🏁 已结单 <span class="pcnt">' + seaClosedCnt + '</span></button>'
         + '<button class="pill ' + (S.inv.logStage === 'need_eta' ? 'on-dg' : '') + '" onclick="S.inv.logStage=\'need_eta\';render()">⚠️ 未设ETA/超期 (' + needEtaCnt + ')</button>'
         + '</div><div class="row-w">'
+        + '<label style="font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none" title="默认隐藏下单超过 90 天的老单"><input type="checkbox" ' + (S.inv.logShowOver90 ? 'checked' : '') + ' onchange="S.inv.logShowOver90=this.checked;render()"/>含&gt;3月老单(' + over90Cnt + ')</label>'
         + '<label style="font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none" title="隐藏待到≤10件且已到≥90%的尾差单"><input type="checkbox" ' + (S.inv.logHideTail ? 'checked' : '') + ' onchange="S.inv.logHideTail=this.checked;render()"/>隐藏尾差单(' + tailCnt + ')</label>'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.inv.logSort=this.value;render()">'
         + '<option value="date_asc"' + (S.inv.logSort === 'date_asc' ? ' selected' : '') + '>📅 下单时间从早到晚 (默认)</option>'
+        + '<option value="arrived_desc"' + (S.inv.logSort === 'arrived_desc' ? ' selected' : '') + '>📦 实际入库时间最新</option>'
         + '<option value="date_desc"' + (S.inv.logSort === 'date_desc' ? ' selected' : '') + '>🆕 下单时间从晚到早</option>'
         + '<option value="eta_asc"' + (S.inv.logSort === 'eta_asc' ? ' selected' : '') + '>🎯 预计到货最早在前</option>'
         + '<option value="wait_desc"' + (S.inv.logSort === 'wait_desc' ? ' selected' : '') + '>📦 待到数量最多</option>'
         + '<option value="num_asc"' + (S.inv.logSort === 'num_asc' ? ' selected' : '') + '>🔢 编号从小到大</option>'
         + '</select>'
-        + '<input data-fk="inv_log_q" class="ctl" style="width:185px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜下单日/单号/编号/备注..." />'
+        + '<input data-fk="inv_log_q" class="ctl" style="width:185px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜下单日/入库日/单号/编号..." />'
         + '<button class="btn btn-sm btn-p" onclick="expLogisticsCsv()">⬇ 导出跟单CSV</button>'
         + '</div></div>';
 
-      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚚 已下单未到货 · 采购物流跟进表（共 ' + fil.length + ' 单 · 默认按「下单时间从早到晚」排序 · 行内改状态/预计到货即自动保存）</h2><span class="sub">纯采购/物流视图，无销售干扰</span></div>'
-        + '<div class="tw" style="max-height:70vh"><table class="ct"><thead><tr>'
-        + '<th>下单时间 / 采购单号</th><th>产品图 / 编号 / SKU / 季节</th><th>采购 / 已到 / 待到</th><th>手动跟进状态 (即时保存)</th><th>预计到货时间</th><th>工厂 / 物流备注</th>'
+      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚚 ' + (isClosedView ? '已结单 / 已到货归档' : '已下单未到货 · 采购物流跟进表') + '（共 ' + fil.length + ' 单 · 与独立采购看板双向实时同步）</h2><span class="sub">行内改状态/预计到货即自动回写采购看板</span></div>'
+        + '<div id="gooseLogTblWrap" class="tw" style="max-height:68vh"><table class="ct"><thead><tr>'
+        + '<th>下单时间 / 采购单号 / 最近更新</th><th>产品图 / 编号 / SKU / 季节</th><th>采购 / 已到 / 待到</th><th>物流跟进状态 (双向联动)</th><th>' + (isClosedView ? '实际入库时间 / 发货信息' : '预计到货 / 发货信息') + '</th>'
         + '</tr></thead><tbody>'
         + (fil.map(function (r) {
           const x = r.x, o = r.o, tr = r.tr;
-          const waitCls = r.waitDays == null ? 'tag-n' : r.waitDays >= 20 ? 'tag-dg' : r.waitDays >= 12 ? 'tag-wn' : 'tag-n';
+          const waitCls = r.waitDays == null ? 'tag-n' : r.waitDays >= 30 ? 'tag-dg' : r.waitDays >= 15 ? 'tag-wn' : 'tag-n';
           const pctArr = o.qty > 0 ? Math.min(100, Math.round(o.arrived / o.qty * 100)) : 0;
           const etaTag = tr.eta
             ? (r.dLeft < 0 ? ('<span class="tag tag-dg">已超期 ' + Math.abs(r.dLeft) + ' 天</span>') : r.dLeft === 0 ? '<span class="tag tag-wn">今日预计到</span>' : ('<span class="tag tag-ac">还有 ' + r.dLeft + ' 天</span>'))
             : '<span class="sub" style="font-size:11px">未设预计到货</span>';
-          const canNext = tr.stage !== 'arrived';
-          const rowBg = tr.stage === 'arrived' ? 'background:#F4FBF7' : r.isOverdueEta ? 'background:#FFF7F6' : '';
+          const canNext = tr.stage !== 'arrived' && tr.stage !== 'closed';
+          const rowBg = r.isClosed ? 'background:#F6FCF8' : tr.stage === 'arrived' ? 'background:#F4FBF7' : r.isOverdueEta ? 'background:#FFF7F6' : '';
+          const feishuShipHint = tr.note
+            ? ('<div class="sub" style="font-size:10.5px;margin-top:3px;color:var(--ink2)">' + esc(tr.note.replace(/^\[飞书\]\s*/, '🚚 ')) + '</div>')
+            : '';
+          const lxArrTime = tr.lxArrivedTimeFull || tr.lxArrivedAt || tr.arrivedTimeFull || tr.arrivedAt || '';
+          const updLine = tr.updatedAt
+            ? ('<div class="sub tnum" style="margin-top:2px;font-size:10.5px;color:' + (tr.fromBoard ? 'var(--ac)' : 'var(--ink2)') + '">🕒 更新 ' + esc(fmtBoardShortTime(tr.updatedAt)) + (tr.updatedBy ? (' · ' + esc(tr.updatedBy)) : '') + '</div>')
+            : (lxArrTime ? ('<div class="sub tnum" style="margin-top:2px;font-size:10.5px;color:var(--ok)">🕒 入库 ' + esc(lxArrTime.slice(5)) + ' · 领星</div>') : '');
 
           return '<tr style="' + rowBg + '">'
-            + '<td class="tnum" style="min-width:155px;white-space:nowrap">'
+            + '<td class="tnum" style="min-width:175px;white-space:nowrap">'
             + '<div class="row-w" style="gap:6px"><span class="b" style="font-size:13.5px;color:var(--ink)">' + esc(o.orderDate || '-') + '</span>'
-            + (r.waitDays != null ? ('<span class="tag ' + waitCls + '" style="padding:0 5px;font-size:10.5px">已等' + r.waitDays + '天</span>') : '')
+            + (r.isClosed ? '<span class="tag tag-ok" style="padding:0 5px;font-size:10.5px">已结单</span>' : (r.waitDays != null ? ('<span class="tag ' + waitCls + '" style="padding:0 5px;font-size:10.5px">已等' + r.waitDays + '天</span>') : ''))
             + '</div>'
             + '<div class="sub" style="margin-top:3px;font-family:monospace;font-size:11px">' + esc(o.sn) + ' · ' + esc(o.wh) + (o.buyer ? (' · ' + esc(o.buyer)) : '') + '</div>'
+            + updLine
             + '</td>'
-            + '<td style="min-width:235px"><div class="row-w" style="flex-wrap:nowrap;gap:9px">'
+            + '<td style="min-width:245px"><div class="row-w" style="flex-wrap:nowrap;gap:9px">'
             + skuImgT(x.asin, x.picUrl, 40, x.shortNum, x.code + ' · ' + (x.cnName || x.seasonName))
             + '<div style="min-width:0;cursor:pointer" onclick="openPoDrawer(\'' + jsq(x.code) + '\')" title="点此查看该款全部历史采购单">'
             + '<div class="b" style="font-size:12.5px">' + esc(x.code) + ' <span class="sub" style="font-weight:500">' + esc(o.sku) + '</span></div>'
-            + '<div class="sub" style="font-size:11px;max-width:195px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName) + '</div>'
+            + '<div class="sub" style="font-size:11px;max-width:215px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName) + '</div>'
             + '<div class="sub" style="font-size:10.5px">' + esc(x.seasonName) + (o.price > 0 ? (' · ¥' + Number(o.price).toFixed(2)) : '') + '</div>'
             + '</div></div></td>'
             + '<td class="tnum" style="min-width:130px">'
-            + '<div class="row-w" style="gap:6px"><span class="tw b" style="font-size:13.5px">待到 ' + o.wait.toLocaleString('en-US') + '</span>' + (r.isTail ? '<span class="tag tag-n" style="padding:0 4px;font-size:10px">尾差</span>' : '') + '</div>'
+            + '<div class="row-w" style="gap:6px">'
+            + (r.isClosed && o.wait === 0 ? ('<span class="tok b" style="font-size:13.5px">已全到 ' + o.arrived.toLocaleString('en-US') + '</span>') : ('<span class="tw b" style="font-size:13.5px">待到 ' + o.wait.toLocaleString('en-US') + '</span>' + (r.isTail ? '<span class="tag tag-n" style="padding:0 4px;font-size:10px">尾差</span>' : '')))
+            + '</div>'
             + '<div class="sub" style="font-size:11px">已到 ' + o.arrived + ' / 采购 ' + o.qty + '</div>'
             + '<div class="pbar" style="width:92px;margin-top:3px"><div class="pbar-f" style="width:' + pctArr + '%"></div></div>'
             + '</td>'
-            + '<td style="min-width:185px;white-space:nowrap"><div class="row-w" style="gap:5px;flex-wrap:nowrap">'
+            + '<td style="min-width:190px;white-space:nowrap"><div class="row-w" style="gap:5px;flex-wrap:nowrap">'
             + '<select class="ctl" style="padding:4px 7px;font-size:12px;font-weight:600" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{stage:this.value})">'
             + PO_STAGES.map(function (st) { return '<option value="' + st[0] + '"' + (tr.stage === st[0] ? ' selected' : '') + '>' + st[1] + '</option>'; }).join('')
             + '</select>'
             + (canNext ? ('<button class="btn btn-sm btn-soft" style="padding:3px 7px;font-size:11px" title="推进到下一阶段" onclick="nextPoStage(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',\'' + jsq(tr.stage) + '\')">推进 →</button>') : '')
-            + '</div></td>'
-            + '<td style="min-width:215px;white-space:nowrap">'
-            + '<div class="row-w" style="gap:4px;flex-wrap:nowrap">'
-            + '<input type="date" class="ctl tnum" style="padding:3px 6px;font-size:12px" value="' + esc(tr.eta) + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{eta:this.value})" />'
-            + '<button class="btn btn-sm btn-ghost" style="padding:2px 5px;font-size:10.5px" onclick="setPoEtaOffset(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',7)">+7</button>'
-            + '<button class="btn btn-sm btn-ghost" style="padding:2px 5px;font-size:10.5px" onclick="setPoEtaOffset(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',15)">+15</button>'
-            + '</div>'
-            + '<div style="margin-top:4px">' + etaTag + '</div>'
-            + '</td>'
-            + '<td style="min-width:190px">'
-            + '<input class="ctl" style="width:100%;padding:4px 7px;font-size:12px" value="' + esc(tr.note) + '" placeholder="' + esc(o.remark || '填工厂排期/快递单号...') + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{note:this.value})" />'
+            + '</div>' + (r.isClosed && tr.closeReason ? ('<div style="margin-top:3px"><span class="tag tag-ok" style="font-size:10px;padding:1px 5px">' + esc(tr.closeReason) + '</span></div>') : '') + '</td>'
+            + '<td style="min-width:225px;white-space:nowrap">'
+            + (r.isClosed
+              ? ('<div class="b tnum tok">' + (lxArrTime ? ('📦 ' + esc(lxArrTime)) : '—') + '</div>'
+                + (tr.arrivedAtSource ? ('<div class="sub" style="font-size:10.5px;margin-top:2px">' + esc(tr.arrivedAtSource) + '</div>') : '') + feishuShipHint)
+              : ('<div class="row-w" style="gap:4px;flex-wrap:nowrap">'
+                + '<input type="date" class="ctl tnum" style="padding:3px 6px;font-size:12px" value="' + esc(tr.eta) + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{eta:this.value})" />'
+                + '<button class="btn btn-sm btn-ghost" style="padding:2px 5px;font-size:10.5px" onclick="setPoEtaOffset(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',7)">+7</button>'
+                + '<button class="btn btn-sm btn-ghost" style="padding:2px 5px;font-size:10.5px" onclick="setPoEtaOffset(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',15)">+15</button>'
+                + '</div><div style="margin-top:4px">' + etaTag + '</div>'
+                + (o.arrived > 0 && lxArrTime ? ('<div class="sub tok" style="font-size:10.5px;margin-top:2px">📦 已入库 ' + esc(lxArrTime.slice(5)) + '</div>') : '') + feishuShipHint))
             + '</td></tr>';
-        }).join('') || '<tr><td colspan="6" class="empty">当前筛选条件下暂无未到货采购单</td></tr>') + '</tbody></table></div></div>';
+        }).join('') || '<tr><td colspan="5" class="empty">当前筛选条件下暂无采购单</td></tr>') + '</tbody></table></div></div>';
 
-      return '<div class="stack">' + viewBar + kpiBar + seaBar + stagePills + tbl + '</div>';
+      return '<div class="stack">' + viewBar + buildProcurementLinkBar() + kpiBar + seaBar + stagePills + tbl + '</div>';
     }
 
     function expInvCsv() {
@@ -2334,14 +2550,24 @@
 
       const pendingTotalCnt = led.reduce(function (acc, x) {
         if (S.owner !== 'all' && x.principal !== S.owner) return acc;
-        return acc + (x.orders || []).filter(function (o) { return Number(o.wait || 0) > 0; }).length;
+        return acc + (x.orders || []).filter(function (o) {
+          const tr = getPoTrack(o);
+          const wait = Number(o.wait || 0);
+          const arrived = Number(o.arrived || 0);
+          const isClosed = tr.stage === 'closed' || (wait <= 0 && arrived >= 5) || (wait > 0 && wait < 5 && arrived > 0);
+          return wait > 0 && !isClosed;
+        }).length;
       }, 0);
+      const pbSt = S.pb.status || {};
+      const pbMini = pbSt.connected
+        ? ('<span class="tag ' + (pbSt.mode === 'http' ? 'tag-ok' : 'tag-wn') + '" style="font-size:11px">🔗 ' + (pbSt.mode === 'http' ? '已联动采购看板' : '本机看板数据') + '</span>')
+        : '';
       const viewBar = '<div class="card" style="padding:8px 12px"><div class="row-b">'
         + '<div class="pills">'
         + '<button class="pill ' + (S.inv.view !== 'logistics' ? 'on-ac' : '') + '" style="padding:5px 12px;font-size:12.5px" onclick="S.inv.view=\'ledger\';render()">📦 全盘库存总览（采购/到货/国内仓/FBA/销量）</button>'
-        + '<button class="pill ' + (S.inv.view === 'logistics' ? 'on-ac' : '') + '" style="padding:5px 12px;font-size:12.5px" onclick="S.inv.view=\'logistics\';render()">🚚 采购物流跟进 <span class="pcnt">' + pendingTotalCnt + '单未到</span></button>'
+        + '<button class="pill ' + (S.inv.view === 'logistics' ? 'on-ac' : '') + '" style="padding:5px 12px;font-size:12.5px" onclick="S.inv.view=\'logistics\';syncProcurementBoard(true);render()">🚚 采购物流跟进 <span class="pcnt">' + pendingTotalCnt + '单未到</span></button>'
         + '</div>'
-        + '<span class="sub">' + (S.inv.view === 'logistics' ? '聚焦已下单未到货订单 · 下单时间从早到晚 · 无销售干扰' : '全链路库存盘子 · 点击任意 SKU 可查看每笔下单时间') + '</span>'
+        + '<div class="row-w" style="gap:8px">' + pbMini + '<span class="sub">' + (S.inv.view === 'logistics' ? '与独立采购看板双向实时同步 · 下单时间从早到晚' : '全链路库存盘子 · 已自动合并采购看板最新状态与ETA') + '</span></div>'
         + '</div></div>';
 
       if (S.inv.view === 'logistics') {
@@ -3815,10 +4041,22 @@
       if (!isAutoSwap && json.opsV4 && typeof json.opsV4 === 'object') {
         S.ops = Object.assign({ tasks: [], lp: {}, shipTd: {}, done: {}, poTrack: {} }, json.opsV4);
       }
+      if (json.procurementBoard) {
+        applyProcurementBoardPayload(json.procurementBoard);
+      }
       if (json.syncMeta) {
         if (json.syncMeta.version) window._syncVersion = Math.max(window._syncVersion, Number(json.syncMeta.version));
         updateSyncUi(json.syncMeta);
       }
+    }
+
+    // Silently refresh standalone Procurement Logistics Board every 60s while viewing Inventory/Logistics
+    if (!window._pbAutoTimer) {
+      window._pbAutoTimer = setInterval(function () {
+        if (S.tab === 'inventory' && !isUserEditingInput() && !S.pb.syncing && !S.pb.cfgOpen) {
+          syncProcurementBoard(true);
+        }
+      }, 60000);
     }
 
     function isUserEditingInput() {

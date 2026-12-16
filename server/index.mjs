@@ -10,6 +10,11 @@ import {
   updateListingProgress,
   updateShipmentOverride,
 } from './opsStore.mjs';
+import {
+  fetchProcurementBoardSnapshot,
+  updateProcurementBoardConfig,
+  pushPoUpdateToBoard,
+} from './procurementBridge.mjs';
 
 loadEnv();
 
@@ -128,17 +133,58 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/workbench-v4' && req.method === 'GET') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
-      const bundle = await dataService.getV4Bundle({ forceRefresh: refresh, syncMode: refresh ? 'manual' : 'auto' });
-      return sendJson(res, 200, { ...bundle, opsV4: loadOpsV4() });
+      const [bundle, procurementBoard] = await Promise.all([
+        dataService.getV4Bundle({ forceRefresh: refresh, syncMode: refresh ? 'manual' : 'auto' }),
+        fetchProcurementBoardSnapshot({ force: refresh }),
+      ]);
+      return sendJson(res, 200, { ...bundle, opsV4: loadOpsV4(), procurementBoard });
+    }
+
+    if (pathname === '/api/procurement-board/sync' && req.method === 'GET') {
+      const force = urlObj.searchParams.get('force') !== '0';
+      const procurementBoard = await fetchProcurementBoardSnapshot({ force });
+      return sendJson(res, 200, { ok: true, procurementBoard });
+    }
+
+    if (pathname === '/api/procurement-board/config' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      updateProcurementBoardConfig({
+        url: body.url,
+        passcode: body.passcode,
+        autoSync: body.autoSync,
+      });
+      const procurementBoard = await fetchProcurementBoardSnapshot({ force: true });
+      return sendJson(res, 200, { ok: true, procurementBoard });
+    }
+
+    if (pathname === '/api/procurement-board/update' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const sn = String(body.sn || '').trim();
+      const sku = String(body.sku || '').trim();
+      if (!sn || !sku) {
+        return sendJson(res, 400, { ok: false, detail: '缺少采购单号或 SKU' });
+      }
+      const result = await pushPoUpdateToBoard({
+        sn,
+        sku,
+        stage: body.stage,
+        eta: body.eta,
+        arrivedAt: body.arrivedAt,
+        note: body.note,
+      });
+      return sendJson(res, 200, result);
     }
 
     if (pathname === '/api/ops-v4' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      const prev = loadOpsV4();
       const next = {
-        tasks: Array.isArray(body.tasks) ? body.tasks : [],
-        lp: body.lp && typeof body.lp === 'object' ? body.lp : {},
-        shipTd: body.shipTd && typeof body.shipTd === 'object' ? body.shipTd : {},
-        done: body.done && typeof body.done === 'object' ? body.done : {},
+        tasks: Array.isArray(body.tasks) ? body.tasks : (prev.tasks || []),
+        lp: body.lp && typeof body.lp === 'object' ? body.lp : (prev.lp || {}),
+        shipTd: body.shipTd && typeof body.shipTd === 'object' ? body.shipTd : (prev.shipTd || {}),
+        done: body.done && typeof body.done === 'object' ? body.done : (prev.done || {}),
+        poTrack: body.poTrack && typeof body.poTrack === 'object' ? body.poTrack : (prev.poTrack || {}),
+        adSnaps: Array.isArray(body.adSnaps) ? body.adSnaps : (prev.adSnaps || []),
       };
       saveOpsV4(next);
       return sendJson(res, 200, { ok: true });
