@@ -424,7 +424,7 @@
       <div class="brand">
         <div class="logo">G</div>
         <div>
-          <div class="brand-t">GooseOps 5.3</div>
+          <div class="brand-t">GooseOps 5.6</div>
           <div class="brand-s">Giga + InGozen 双店</div>
         </div>
       </div>
@@ -791,6 +791,48 @@
             return { q: e.q, ord: e.ord, dirOrd: e.dirOrd, indOrd: e.indOrd, haloPct: haloPct, sales: Math.round(e.sales * 100) / 100, spn: Math.round(e.spn * 100) / 100, cl: e.cl, acos: acos, cvr: cvr, cpc: cpc, sugBid: sugBid, sids: e.sids, sName: e.sName, models: e.models, alreadyExact: e.alreadyExact, termCnt: e.termCnt, sampleQ: e.sampleQ };
           }).sort(function (a, b) { return b.ord - a.ord || b.sales - a.sales; }).slice(0, 90);
         };
+        const mergeStructAudit = function (uSa, cSa) {
+          const u = uSa || {}; const c = cSa || {};
+          const mMap = {};
+          let totSp = 0;
+          (u.mix || []).forEach(function (m) { mMap[m.id] = Object.assign({}, m); totSp += (m.spend || 0); });
+          (c.mix || []).forEach(function (m) {
+            const spUsd = (m.spend || 0) * fx; const saUsd = (m.sales || 0) * fx;
+            totSp += spUsd;
+            if (!mMap[m.id]) mMap[m.id] = Object.assign({}, m, { spend: spUsd, sales: saUsd });
+            else {
+              mMap[m.id].spend += spUsd; mMap[m.id].sales += saUsd;
+              mMap[m.id].orders += (m.orders || 0); mMap[m.id].count += (m.count || 0); mMap[m.id].enabled += (m.enabled || 0);
+            }
+          });
+          const mix = Object.keys(mMap).map(function (k) {
+            const x = mMap[k];
+            return Object.assign({}, x, {
+              spend: Math.round(x.spend * 100) / 100,
+              sales: Math.round(x.sales * 100) / 100,
+              pct: totSp > 0 ? Math.round((x.spend / totSp) * 1000) / 10 : 0,
+              acos: x.sales > 0 ? Math.round((x.spend / x.sales) * 1000) / 10 : 0,
+            });
+          });
+          return {
+            totalSpend30: Math.round(totSp * 100) / 100,
+            totalOverBudgetActive: (u.totalOverBudgetActive || 0) + (c.totalOverBudgetActive || 0),
+            totalOverBudgetSpend30: Math.round(((u.totalOverBudgetSpend30 || 0) + (c.totalOverBudgetSpend30 || 0) * fx) * 100) / 100,
+            broadAutoPct: u.broadAutoPct || c.broadAutoPct || 0,
+            mix: mix,
+            alerts: (u.alerts || []).length ? u.alerts : (c.alerts || []),
+            overBudgetWinners: (u.overBudgetWinners || []).concat(c.overBudgetWinners || []).sort(function (a, b) { return (a.stockWarn ? 1 : 0) - (b.stockWarn ? 1 : 0) || b.oobHrs - a.oobHrs || b.d7Ord - a.d7Ord; }),
+            skuGaps: (u.skuGaps || []).concat(c.skuGaps || []).sort(function (a, b) { return b.ord30 - a.ord30; }),
+            sbGroups: (u.sbGroups || []).length ? u.sbGroups : (c.sbGroups || []),
+            sdPlaybook: {
+              hasSd: Boolean((u.sdPlaybook && u.sdPlaybook.hasSd) || (c.sdPlaybook && c.sdPlaybook.hasSd)),
+              enabledSdCount: ((u.sdPlaybook && u.sdPlaybook.enabledSdCount) || 0) + ((c.sdPlaybook && c.sdPlaybook.enabledSdCount) || 0),
+              pastBuyerOrders30: ((u.sdPlaybook && u.sdPlaybook.pastBuyerOrders30) || 0) + ((c.sdPlaybook && c.sdPlaybook.pastBuyerOrders30) || 0),
+              promoteTargets: ((u.sdPlaybook && u.sdPlaybook.promoteTargets) || []).slice(0, 5),
+            },
+            ownTrafficHeroes: (u.ownTrafficHeroes || []).slice(0, 5),
+          };
+        };
         base = {
           shop: { alias: '美加合并 (Giga+InGozen)', country: 'ALL', currency: 'USD' }, sym: '$', dr: us.dr, seasons: us.seasons,
           products: us.products.concat(ca.products),
@@ -808,10 +850,16 @@
             asinTerms: (us.ads.asinTerms || []).concat(ca.ads.asinTerms || []),
             wordCloud: { queries: mergeWc(us.ads.wordCloud && us.ads.wordCloud.queries, ca.ads.wordCloud && ca.ads.wordCloud.queries), roots: mergeWc(us.ads.wordCloud && us.ads.wordCloud.roots, ca.ads.wordCloud && ca.ads.wordCloud.roots) },
             stockBrake: (us.ads.stockBrake || []).concat(ca.ads.stockBrake || []).sort(function (a, b) { return b.d7Sp - a.d7Sp; }),
+            structureAudit: mergeStructAudit(us.ads.structureAudit, ca.ads.structureAudit),
             alreadyNegHiddenCnt: (us.ads.alreadyNegHiddenCnt || 0) + (ca.ads.alreadyNegHiddenCnt || 0)
           }
         };
       }
+      const rawSa = base.ads.structureAudit || null;
+      const filteredSa = rawSa ? Object.assign({}, rawSa, {
+        overBudgetWinners: (rawSa.overBudgetWinners || []).filter(function (x) { return okO(x.owner); }),
+        skuGaps: (rawSa.skuGaps || []).filter(function (x) { return okO(x.owner); }),
+      }) : null;
       return {
         shop: base.shop, sym: base.sym, dr: base.dr, seasons: base.seasons,
         products: base.products.filter(function (p) { return okO(p.principal); }),
@@ -826,6 +874,7 @@
           asinTerms: base.ads.asinTerms || [],
           wordCloud: base.ads.wordCloud || { queries: [], roots: [] },
           stockBrake: (base.ads.stockBrake || []).filter(function (x) { return okO(x.owner); }),
+          structureAudit: filteredSa,
           alreadyNegHiddenCnt: base.ads.alreadyNegHiddenCnt || 0
         }
       };
