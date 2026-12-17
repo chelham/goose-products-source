@@ -424,7 +424,7 @@
       <div class="brand">
         <div class="logo">G</div>
         <div>
-          <div class="brand-t">GooseOps 5.6</div>
+          <div class="brand-t">GooseOps 5.7</div>
           <div class="brand-s">Giga + InGozen 双店</div>
         </div>
       </div>
@@ -532,14 +532,15 @@
       // Daily (Fronted + Visual Multi-SKU Picker!)
       dSub: 'todo', dCat: '广告调优', dPickKeys: [], dPickSea: 'all', dPickQ: '', dPickOpen: false,
       revKey: '', revSea: 'all', revQ: '', revOnlyLogged: false,
-      // Ads v5.6 (Action Desk · Structure Audit · Converting Word Cloud · SP Bulk · ASIN Attack/Defense · 7d Tracking · Giga+InGozen!)
-      adView: 'desk', // desk | structure | cloud | product | asin | roots | expand | campaigns | track
+      // Ads v5.7 (Action Desk · Exact Negation · Structure Audit · Word Cloud Workbench · 7/14/30d · Owner Filter)
+      adView: 'desk', // desk | exact_neg | structure | cloud | product | asin | roots | expand | campaigns | track
       adDeskTab: 'bleed', // bleed | stock | scale
       adShop: 'all', // all | Giga | InGozen
       adShowPaused: false, adShowNegged: false,
       adBulkPick: {},
       adStructSea: 'all', adStructOnlyGap: true, adStructPick: {},
-      wcMode: 'queries', wcMetric: 'ord', wcSea: 'all', wcOnlyProfit: false, wcSel: '',
+      wcMode: 'queries', wcMetric: 'ord', wcSea: 'all', wcOnlyProfit: false, wcOnlyNew: false, wcQ: '', wcSel: '', wcPick: {},
+      enTab: 'data', enMetric: 'clicks', enMinVal: 20, enMaxCvr: 4, enSea: 'spring', enCat: 'all', enScope: 'all', enQ: '', enShowNegged: false, enPick: {}, enCustomWords: sGet('goose_en_custom_v1', {}),
       asinTab: 'defend', // defend | attack
       adSea: 'all', adOnlyAbn: true, adSort: 'abn', adQ: '', selAsin: '', aTTab: 'neg',
       skuAdTab: 'campaigns', // campaigns | neg_roots | expand | terms
@@ -547,9 +548,10 @@
       adWin: 'd7', adFil: 'inefficient',
       selRootSea: '', rootPicked: {},
       expKind: 'head', expOnlyNew: true, expSea: 'all',
-      // Pacing (Season tabs + Model # Asc + 50-day exact daily matrix!)
-      pSea: 'all', pMode: 'matrix', // matrix | shipments
+      // Pacing (Season tabs + Model # Asc + 50-day matrix + YT/NZ Freight Logistics Tracker!)
+      pSea: 'all', pMode: 'matrix', // matrix | shipments | freight
       pFil: 'all', pShowClear: false, pShowZero: false, pSort: 'num', velMode: 'weighted', pQ: '', pExp: {},
+      frCarrier: 'all', frFil: 'all', frQ: '', frPasteOpen: false, frPasteText: '', frPasteCarrier: 'AUTO', frSyncing: false, frEditId: '', frGuideOpen: false,
       // Listing (Giga + InGozen, No-image = Future New, Zero Halloween/Fall!)
       lShop: 'all', lScope: 'need_img', // need_img | no_img_all | future_all
       lSea: 'all', lShowReady: false, lQ: '',
@@ -848,6 +850,9 @@
             exp: { head: us.ads.exp.head.concat(ca.ads.exp.head), lt: us.ads.exp.lt.concat(ca.ads.exp.lt) },
             actionTerms: (us.ads.actionTerms || []).concat(ca.ads.actionTerms || []),
             asinTerms: (us.ads.asinTerms || []).concat(ca.ads.asinTerms || []),
+            convTerms: (us.ads.convTerms || []).concat((ca.ads.convTerms || []).map(function (t) { return Object.assign({}, t, { sales: Math.round((t.sales || 0) * fx * 100) / 100, spn: Math.round((t.spn || 0) * fx * 100) / 100 }); })),
+            exactNegPool: (us.ads.exactNegPool || []).concat(ca.ads.exactNegPool || []),
+            seasonNegPresets: us.ads.seasonNegPresets || ca.ads.seasonNegPresets || {},
             wordCloud: { queries: mergeWc(us.ads.wordCloud && us.ads.wordCloud.queries, ca.ads.wordCloud && ca.ads.wordCloud.queries), roots: mergeWc(us.ads.wordCloud && us.ads.wordCloud.roots, ca.ads.wordCloud && ca.ads.wordCloud.roots) },
             stockBrake: (us.ads.stockBrake || []).concat(ca.ads.stockBrake || []).sort(function (a, b) { return b.d7Sp - a.d7Sp; }),
             structureAudit: mergeStructAudit(us.ads.structureAudit, ca.ads.structureAudit),
@@ -860,24 +865,111 @@
         overBudgetWinners: (rawSa.overBudgetWinners || []).filter(function (x) { return okO(x.owner); }),
         skuGaps: (rawSa.skuGaps || []).filter(function (x) { return okO(x.owner); }),
       }) : null;
+      const filtConvTerms = (base.ads.convTerms || []).filter(function (t) { return okO(t.owner); });
+      const buildOwnerWc = function (list) {
+        const WC_GEN = { porch: 1, goose: 1, geese: 1, outfit: 1, outfits: 1, clothes: 1, costume: 1, costumes: 1, clothing: 1, for: 1, the: 1, and: 1, with: 1, inch: 1, inches: 1, '23': 1, '23in': 1, large: 1, cement: 1, concrete: 1, statue: 1, lawn: 1, yard: 1, outdoor: 1, decor: 1, decoration: 1, decorations: 1, accessory: 1, accessories: 1, set: 1, sets: 1, day: 1, gift: 1, gifts: 1, funny: 1, cute: 1, dress: 1, dresses: 1, hat: 1 };
+        const qm = {}, rm = {};
+        list.forEach(function (t) {
+          const ql = String(t.q || '').toLowerCase().trim();
+          if (!ql) return;
+          if (!qm[ql]) qm[ql] = { q: t.q, ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0, sids: [], sName: t.sName || '', models: [], alreadyExact: false, termCnt: 0, sampleQ: [] };
+          const qe = qm[ql];
+          qe.ord += (t.ord || 0); qe.dirOrd += (t.dirOrd || 0); qe.indOrd += (t.indOrd || 0);
+          qe.sales += (t.sales || 0); qe.spn += (t.spn || 0); qe.cl += (t.cl || 0); qe.termCnt += 1;
+          if (t.alreadyExact) qe.alreadyExact = true;
+          if (t.sid && qe.sids.indexOf(t.sid) === -1) qe.sids.push(t.sid);
+          if (t.model && qe.models.length < 5 && qe.models.indexOf(t.model) === -1) qe.models.push(t.model);
+          const toks = ql.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(function (w) { return w.length >= 2 && !WC_GEN[w]; });
+          const seen = {};
+          toks.forEach(function (rt) {
+            if (seen[rt]) return;
+            seen[rt] = 1;
+            if (!rm[rt]) rm[rt] = { q: rt, ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0, sids: [], sName: t.sName || '', models: [], alreadyExact: false, termCnt: 0, sampleQ: [] };
+            const re = rm[rt];
+            re.ord += (t.ord || 0); re.dirOrd += (t.dirOrd || 0); re.indOrd += (t.indOrd || 0);
+            re.sales += (t.sales || 0); re.spn += (t.spn || 0); re.cl += (t.cl || 0); re.termCnt += 1;
+            if (t.sid && re.sids.indexOf(t.sid) === -1) re.sids.push(t.sid);
+            if (t.model && re.models.length < 5 && re.models.indexOf(t.model) === -1) re.models.push(t.model);
+            if (re.sampleQ.length < 4 && re.sampleQ.indexOf(t.q) === -1) re.sampleQ.push(t.q);
+          });
+        });
+        const fin = function (mp, lim) {
+          return Object.keys(mp).map(function (k) {
+            const e = mp[k];
+            const acos = e.sales > 0 ? Math.round((e.spn / e.sales) * 1000) / 10 : 0;
+            const cvr = e.cl > 0 ? Math.round((e.ord / e.cl) * 1000) / 10 : 0;
+            const cpc = e.cl > 0 ? Math.round((e.spn / e.cl) * 100) / 100 : 0;
+            const haloPct = e.ord > 0 ? Math.round((e.indOrd / e.ord) * 100) : 0;
+            const up = e.ord > 0 && e.sales > 0 ? (e.sales / e.ord) : 18;
+            const sugBid = e.cl > 0 ? Math.round(Math.max(0.2, Math.min(Math.max(2.2, cpc * 1.4), 0.28 * up * (e.ord / e.cl))) * 100) / 100 : cpc;
+            return { q: e.q, ord: e.ord, dirOrd: e.dirOrd, indOrd: e.indOrd, haloPct: haloPct, sales: Math.round(e.sales * 100) / 100, spn: Math.round(e.spn * 100) / 100, cl: e.cl, acos: acos, cvr: cvr, cpc: cpc, sugBid: sugBid, sids: e.sids, sName: e.sName, models: e.models, alreadyExact: e.alreadyExact, termCnt: e.termCnt, sampleQ: e.sampleQ };
+          }).sort(function (a, b) { return b.ord - a.ord || b.sales - a.sales; }).slice(0, lim);
+        };
+        return { queries: fin(qm, 90), roots: fin(rm, 65) };
+      };
+      const finalWordCloud = (S.owner === 'all' && base.ads.wordCloud)
+        ? base.ads.wordCloud
+        : buildOwnerWc(filtConvTerms);
+
       return {
         shop: base.shop, sym: base.sym, dr: base.dr, seasons: base.seasons,
         products: base.products.filter(function (p) { return okO(p.principal); }),
-        shipments: base.shipments,
+        shipments: (base.shipments || []).filter(function (sh) { return S.owner === 'all' || !sh.owner || okO(sh.owner); }),
         costByLetter: base.costByLetter || [],
         ads: {
           campaigns: base.ads.campaigns.filter(function (c) { return okO(c.owner); }),
           byAsin: base.ads.byAsin.filter(function (a) { return okO(a.owner); }),
           roots: base.ads.roots,
           exp: { head: base.ads.exp.head.filter(function (t) { return okO(t.principal); }), lt: base.ads.exp.lt.filter(function (t) { return okO(t.principal); }) },
-          actionTerms: base.ads.actionTerms || [],
-          asinTerms: base.ads.asinTerms || [],
-          wordCloud: base.ads.wordCloud || { queries: [], roots: [] },
+          actionTerms: (base.ads.actionTerms || []).filter(function (t) { return okO(t.owner); }),
+          asinTerms: (base.ads.asinTerms || []).filter(function (t) { return okO(t.owner); }),
+          convTerms: filtConvTerms,
+          exactNegPool: (base.ads.exactNegPool || []).filter(function (t) { return okO(t.owner); }),
+          seasonNegPresets: base.ads.seasonNegPresets || {},
+          wordCloud: finalWordCloud,
           stockBrake: (base.ads.stockBrake || []).filter(function (x) { return okO(x.owner); }),
           structureAudit: filteredSa,
           alreadyNegHiddenCnt: base.ads.alreadyNegHiddenCnt || 0
         }
       };
+    }
+
+    // Group SKU-level shipment rows into unique FBA shipments with exact dEta (respecting real YT/NZ EDD & shipTd override!)
+    function groupShipmentsById(shipments) {
+      const mp = {};
+      (shipments || []).forEach(function (sh) {
+        const id = sh.id;
+        if (!id) return;
+        if (!mp[id]) {
+          const customTd = S.ops.shipTd && S.ops.shipTd[id] ? Number(S.ops.shipTd[id]) : null;
+          const baseTd = sh.td || 30;
+          const effTd = customTd || baseTd;
+          const dEta = (sh.etaSource === 'freight_edd' && !customTd) ? sh.dEta : (sh.dEta + (effTd - baseTd));
+          const etaDate = (sh.etaSource === 'freight_edd' && !customTd && sh.etaDate) ? sh.etaDate : addDaysYMD(dEta);
+          mp[id] = {
+            id: id, store: sh.store, name: sh.name, site: sh.site,
+            carrier: sh.carrier || (/^YT/i.test(sh.name || '') ? 'YT' : (/^NZ/i.test(sh.name || '') ? 'NZ' : 'OTHER')),
+            destWh: sh.destWh || '', st: sh.st, mode: sh.mode, cr: sh.cr,
+            td: effTd, dEta: dEta, etaDate: etaDate, etaMD: etaDate ? etaDate.slice(5) : addDaysMD(dEta),
+            etaSource: customTd ? 'override' : (sh.etaSource || 'default_30d'),
+            isTodayEta: dEta === 0, isOverdue: dEta < 0,
+            hasFreightTrack: Boolean(sh.hasFreightTrack),
+            waybillNo: sh.waybillNo || '', fService: sh.fService || '', fStatus: sh.fStatus || '',
+            latestTrack: sh.latestTrack || '', latestTrackTime: sh.latestTrackTime || '',
+            sailDate: sh.sailDate || '', portEta: sh.portEta || '', edd: sh.edd || '',
+            appointmentTime: sh.appointmentTime || '', fUpdatedAt: sh.fUpdatedAt || '',
+            totalQty: 0, skus: [],
+          };
+        }
+        const e = mp[id];
+        e.totalQty += Number(sh.qty || 0);
+        e.skus.push({ msku: sh.msku, model: sh.model || sh.msku, qty: Number(sh.qty || 0), asin: sh.asin || '' });
+      });
+      return Object.keys(mp).map(function (k) { return mp[k]; }).sort(function (a, b) {
+        // Put Today (dEta === 0) first, then Overdue (dEta < 0), then D+1, D+2...
+        const rank = function (x) { return x.dEta === 0 ? -1000 : x.dEta; };
+        return rank(a) - rank(b) || a.id.localeCompare(b.id);
+      });
     }
 
     function computeSignals(d) {
@@ -1019,17 +1111,66 @@
     }
 
     // ==================== 0. TODAY FOCUS ====================
+    function etaAlertTag(dEta) {
+      if (dEta === 0) return '<span class="tag" style="background:#DC2626;color:#fff;font-weight:800">🔴 今日到货 (D+0)</span>';
+      if (dEta < 0) return '<span class="tag tag-dg">🔴 超预计 ' + Math.abs(dEta) + ' 天待签收</span>';
+      if (dEta === 1) return '<span class="tag tag-wn">🟠 明日到货 (D+1)</span>';
+      if (dEta === 2) return '<span class="tag tag-wn">🟡 后天到货 (D+2)</span>';
+      if (dEta === 3) return '<span class="tag tag-in">🔵 3天内到货 (D+3)</span>';
+      return '<span class="tag tag-n">D+' + dEta + '</span>';
+    }
+    function carrierTag(carrier) {
+      if (carrier === 'YT') return '<span class="tag" style="background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;font-weight:700">YT 云驼</span>';
+      if (carrier === 'NZ') return '<span class="tag" style="background:#FFF7ED;color:#C2410C;border:1px solid #FED7AA;font-weight:700">NZ 大货</span>';
+      return '<span class="tag tag-n">其他货代</span>';
+    }
+
     function rToday(d, sig) {
       const doneCnt = Object.keys(S.ops.done || {}).length;
       const tpw = S.tProfWin || 'd7';
       const profList = sig.profAbn[tpw] || [];
+      const groupedShips = groupShipmentsById(d.shipments);
+      const arriving3 = groupedShips.filter(function (s) { return s.dEta <= 3; });
+      const todayArrCnt = arriving3.filter(function (s) { return s.dEta === 0; }).length;
+
       const brief = '<div class="brief"><div class="brief-stats">'
+        + '<div class="bstat" onclick="S.pMode=\'freight\';S.frFil=\'arriving3\';goTab(\'pacing\')"><div class="bstat-l">近3天货件到货</div><div class="bstat-v tnum ' + (todayArrCnt > 0 ? 'td' : 'tw') + '">' + arriving3.length + '<span class="sub" style="margin-left:3px">票' + (todayArrCnt > 0 ? (' · 今日' + todayArrCnt) : '') + '</span></div></div>'
         + '<div class="bstat" onclick="goTab(\'pacing\')"><div class="bstat-l">窗口/四季需控速</div><div class="bstat-v tnum td">' + sig.paceUrg.length + '<span class="sub" style="margin-left:3px">款</span></div></div>'
         + '<div class="bstat" onclick="S.anWin=\'d7\';goTab(\'anomaly\')"><div class="bstat-l">7d 利润异常 (窗口/四季)</div><div class="bstat-v tnum td">' + sig.profAbn.d7.length + '<span class="sub" style="margin-left:3px">款</span></div></div>'
         + '<div class="bstat" onclick="S.adView=\'product\';goTab(\'ads\')"><div class="bstat-l">广告异常产品</div><div class="bstat-v tnum tw">' + sig.abnAsins.length + '<span class="sub" style="margin-left:3px">款</span></div></div>'
         + '<div class="bstat" onclick="S.lScope=\'need_img\';goTab(\'listing\')"><div class="bstat-l">抢图未来新品 (双店)</div><div class="bstat-v tnum tw">' + sig.imgSprint.length + '<span class="sub" style="margin-left:3px">款</span></div></div>'
         + '<div class="bstat" onclick="goTab(\'daily\')"><div class="bstat-l">未完成复盘待办</div><div class="bstat-v tnum tt">' + sig.openTasks.length + '<span class="sub" style="margin-left:3px">条</span></div></div>'
         + '</div><div class="row-w"><span class="sub">今日已处理 <b class="tok tnum">' + doneCnt + '</b> 项</span><button class="btn btn-p btn-sm" onclick="goTab(\'daily\')">📝 进每日复盘</button></div></div>';
+
+      // 0. 3-Day FBA Shipment Arrival Reminder (Today's arrivals strictly highlighted RED!)
+      const sArr3 = '<div class="card" style="' + (todayArrCnt > 0 ? 'border-color:#FCA5A5;' : '') + 'overflow:hidden"><div class="c-head" style="' + (todayArrCnt > 0 ? 'background:#FEF2F2;' : '') + '">'
+        + '<h2>🚚 近 3 天 FBA 货件到货提醒 <span class="sub">(当天到货标红 · 含已超预计未签收货件 · 共 ' + arriving3.length + ' 票' + (todayArrCnt > 0 ? (' · <b class="td">🔴 今日到货 ' + todayArrCnt + ' 票</b>') : '') + ')</span></h2>'
+        + '<div class="row-w">'
+        + '<button class="btn btn-sm btn-soft" onclick="S.pMode=\'freight\';S.frFil=\'arriving3\';goTab(\'pacing\')">🚛 进 YT/NZ 物流信息跟进 →</button>'
+        + '</div></div>'
+        + (arriving3.length
+          ? ('<div class="tw" style="max-height:260px"><table class="ct"><thead><tr><th>货代 / FBA货件号 / 名称</th><th>预计到仓日</th><th>目的仓 &amp; 件数</th><th>包含款号</th><th>货代最新轨迹 (YT/NZ)</th></tr></thead><tbody>'
+            + arriving3.slice(0, 12).map(function (sh) {
+              const isRed = sh.dEta === 0;
+              const isOver = sh.dEta < 0;
+              const rowStyle = isRed
+                ? 'background:#FEF2F2;border-left:4px solid #DC2626;'
+                : (isOver ? 'background:#FFF1F2;border-left:4px solid #F43F5E;' : '');
+              const skuPreview = sh.skus.slice(0, 4).map(function (k) { return k.model + '×' + k.qty; }).join(' · ') + (sh.skus.length > 4 ? (' 等' + sh.skus.length + '款') : '');
+              return '<tr style="' + rowStyle + '">'
+                + '<td><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier) + '<b style="font-family:monospace;' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b></div>'
+                + '<div class="sub">' + esc(sh.store + ' · ' + sh.site + ' · ' + sh.name) + '</div></td>'
+                + '<td class="tnum">' + etaAlertTag(sh.dEta) + '<div class="sub" style="margin-top:2px">' + esc(sh.etaDate) + (sh.etaSource === 'freight_edd' ? ' <b class="tok">(货代EDD)</b>' : ' (发货+30天)') + '</div></td>'
+                + '<td class="tnum"><b class="tt">' + sh.totalQty + ' 件</b><div class="sub">' + esc(sh.destWh || '—') + (sh.waybillNo ? (' · ' + esc(sh.waybillNo)) : '') + '</div></td>'
+                + '<td class="sub" style="max-width:220px;white-space:normal">' + esc(skuPreview) + '</td>'
+                + '<td style="max-width:250px;white-space:normal">'
+                + (sh.hasFreightTrack
+                  ? ('<span class="tag tag-ac" style="font-size:10.5px">' + esc(sh.fStatus || '已同步') + '</span> <span class="sub" style="color:var(--ink)">' + esc(sh.latestTrack || '—') + '</span>')
+                  : '<span class="sub">尚未同步货代轨迹 · 点右侧进物流面板同步</span>')
+                + '</td></tr>';
+            }).join('') + '</tbody></table></div>')
+          : '<div class="empty" style="padding:16px"><b>🎉 未来 3 天内暂无待到货的 FBA 货件</b>（同步 YT/NZ 货代真实 EDD 后会自动联动提醒）</div>')
+        + '</div>';
 
       // 1. Pacing (Strictly 窗口期 + 四季常青, avail > 0 & vel >= 0.3!)
       const sPace = '<div class="card"><div class="c-head"><h2>🚢 需控速 SKU <span class="sub">(聚焦窗口期/四季 · 在售且有日销)</span></h2><button class="btn btn-ghost btn-sm" onclick="goTab(\'pacing\')">50天数字表 →</button></div><div class="q-list">'
@@ -1082,7 +1223,7 @@
             + '<div class="q-act"><select class="ctl" style="padding:4px 7px;font-size:12px" onchange="updLP(\'' + k + '\',{stage:this.value})">' + STAGES.map(function (st) { return '<option value="' + st[0] + '"' + (lp.stage === st[0] ? ' selected' : '') + '>' + st[1] + '</option>'; }).join('') + '</select></div></div>';
         }).join('') || '<div class="empty"><b>🎉 未来窗口新品主图已全部就绪</b></div>') + '</div></div>';
 
-      return '<div class="stack">' + brief + '<div class="g2">' + sPace + sProf + '</div><div class="g2">' + sAds + sImg + '</div></div>';
+      return '<div class="stack">' + brief + sArr3 + '<div class="g2">' + sPace + sProf + '</div><div class="g2">' + sAds + sImg + '</div></div>';
     }
 
     // ==================== 1. DAILY OPS & MULTI-SKU LINKED REVIEW (ZERO 200-ITEM DROPDOWNS!) ====================
@@ -1450,10 +1591,98 @@
       exportSpBulkCsv(entries, 'goose-sku-neg-' + info.msku);
     }
 
+    // ==================== EXACT NEGATION & WORD CLOUD BATCH HELPERS (v5.7) ====================
+    function matchThemeWord(qLower, phrase) {
+      const p = String(phrase || '').toLowerCase().trim();
+      if (!p) return false;
+      const escP = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp('(?:^|[^a-z0-9])' + escP + '(?:$|[^a-z0-9])', 'i').test(qLower);
+    }
+    function evalClientThemeConflict(query, seasonId, presets) {
+      const ql = String(query || '').toLowerCase().trim();
+      const pr = (presets && (presets[seasonId] || presets.spring)) || { ip: [], diy: [], religion: [], crossSeason: [], mismatch: [] };
+      const custom = (S.enCustomWords && S.enCustomWords[seasonId]) || [];
+      const hits = [];
+      let cat = '';
+      const checkList = function (arr, cName) {
+        (arr || []).forEach(function (w) {
+          if (matchThemeWord(ql, w)) {
+            if (hits.indexOf(w) === -1) hits.push(w);
+            if (!cat) cat = cName;
+          }
+        });
+      };
+      checkList(custom, 'custom');
+      checkList(pr.ip, 'ip');
+      checkList(pr.diy, 'diy');
+      checkList(pr.religion, 'season');
+      if (seasonId && seasonId !== 'evergreen') checkList(pr.crossSeason, 'season');
+      checkList(pr.mismatch, 'mismatch');
+      return { conflict: hits.length > 0, cat: cat, hits: hits.slice(0, 4) };
+    }
+    function addCustomNegWords(seasonId) {
+      const el = document.getElementById('enCustomInp');
+      if (!el) return;
+      const raw = String(el.value || '').trim();
+      if (!raw) return;
+      const words = raw.split(/[,，;\n]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+      if (!words.length) return;
+      const cur = (S.enCustomWords && S.enCustomWords[seasonId]) ? S.enCustomWords[seasonId].slice() : [];
+      words.forEach(function (w) { if (cur.indexOf(w) === -1) cur.push(w); });
+      S.enCustomWords[seasonId] = cur;
+      sSet('goose_en_custom_v1', S.enCustomWords);
+      el.value = '';
+      render();
+      toast('已为当前季节新增 ' + words.length + ' 个自定义否词规则');
+    }
+    function removeCustomNegWord(seasonId, word) {
+      const cur = (S.enCustomWords && S.enCustomWords[seasonId]) ? S.enCustomWords[seasonId].slice() : [];
+      S.enCustomWords[seasonId] = cur.filter(function (w) { return w !== word; });
+      sSet('goose_en_custom_v1', S.enCustomWords);
+      render();
+    }
+    function copyExactNegPicked() {
+      const rows = window._enRows || [];
+      const picked = rows.filter(function (r) { return S.enPick[r._k]; });
+      const list = picked.length ? picked : rows;
+      const uniq = [];
+      list.forEach(function (r) { if (uniq.indexOf(r.q) === -1) uniq.push(r.q); });
+      if (!uniq.length) return toast('当前没有可复制的精准否词');
+      copyTxt(uniq.join('\n'), '精准否词 (' + uniq.length + ' 词)');
+    }
+    function exportExactNegBulk() {
+      const rows = window._enRows || [];
+      const picked = rows.filter(function (r) { return S.enPick[r._k]; });
+      if (!picked.length) return toast('请先勾选至少 1 条要精准否定的搜索词');
+      const entries = picked.map(function (t) {
+        return { entity: 'Negative Keyword', op: 'Create', cid: t.cid, agid: t.agid, cn: t.cn, gn: t.gn, state: 'enabled', kw: t.q, match: 'Negative Exact' };
+      });
+      exportSpBulkCsv(entries, 'goose-exact-neg-' + (S.enTab === 'theme' ? S.enSea : S.enMetric));
+    }
+    function copyWcPicked() {
+      const rows = window._wcRows || [];
+      const picked = rows.filter(function (r) { return S.wcPick[r.q]; });
+      const list = picked.length ? picked : rows.slice(0, 30);
+      if (!list.length) return toast('暂无可复制的出单词');
+      copyTxt(list.map(function (r) { return r.q; }).join('\n'), '出单词 (' + list.length + ' 词)');
+    }
+    function exportWcBatchBulk() {
+      const rows = window._wcRows || [];
+      const picked = rows.filter(function (r) { return S.wcPick[r.q]; });
+      if (!picked.length) return toast('请先在下方列表勾选要建精准组的出单词');
+      const entries = picked.map(function (it) {
+        return { entity: 'Keyword', op: 'Create', cn: '【精准拓词】' + (it.sName || '鹅服'), gn: '高转化精准组', state: 'enabled', kw: it.q, match: 'Exact', bid: it.sugBid || 0.65 };
+      });
+      exportSpBulkCsv(entries, 'goose-wordcloud-exact-batch');
+    }
+
     function rAds(d, sig) {
       window._adSnapPool = {};
       const regSnap = function (k, obj) { window._adSnapPool[k] = obj; return k; };
 
+      const w = S.adWin || 'd7';
+      const wDays = w === 'd30' ? 30 : w === 'd14' ? 14 : 7;
+      const wLbl = '近' + wDays + '天';
       const shopOk = function (st) { return S.adShop === 'all' || (st || 'Giga') === S.adShop; };
       const allCamps = (d.ads.campaigns || []).filter(function (c) { return shopOk(c.store); });
       const activeCamps = S.adShowPaused ? allCamps : allCamps.filter(function (c) { return c.state === 'enabled'; });
@@ -1467,19 +1696,29 @@
         return (t.b === 'negate' || t.b === 'cross_season' || (t.ord === 0 && t.spn >= 4));
       });
       const bleedCamps = activeCamps.filter(function (c) {
-        return c.state === 'enabled' && (c.dg.d7.status === 'inefficient' || (c.delta >= 10 && c.w.d7.spends >= 10));
-      });
+        const dgW = (c.dg && c.dg[w]) || c.dg.d7;
+        const mW = (c.w && c.w[w]) || c.w.d7;
+        return c.state === 'enabled' && (dgW.status === 'inefficient' || (w === 'd7' && c.delta >= 10 && mW.spends >= 10));
+      }).sort(function (a, b) { return ((b.w[w] || b.w.d7).spends) - ((a.w[w] || a.w.d7).spends); });
       const stockBrakes = (d.ads.stockBrake || []).filter(function (x) { return shopOk(x.store); });
       const scaleCamps = activeCamps.filter(function (c) {
         if (c.state !== 'enabled') return false;
-        const st = c.dg.d7.status;
+        const dgW = (c.dg && c.dg[w]) || c.dg.d7;
+        const mW = (c.w && c.w[w]) || c.w.d7;
+        const st = dgW.status;
         if (st === 'budget_capped' || st === 'winner') return true;
         const tight = c.oob || c.oobHrs >= 1.5 || (c.tibPct !== null && c.tibPct < 85);
-        return tight && c.w.d7.orders >= 2 && c.w.d7.acos <= (c.tAcos || c.be) * 1.05;
-      }).sort(function (a, b) { return b.w.d7.orders - a.w.d7.orders || b.oobHrs - a.oobHrs; });
+        return tight && mW.orders >= 2 && mW.acos <= (c.tAcos || c.be) * 1.05;
+      }).sort(function (a, b) { return ((b.w[w] || b.w.d7).orders) - ((a.w[w] || a.w.d7).orders) || b.oobHrs - a.oobHrs; });
 
       const wc = d.ads.wordCloud || { queries: [], roots: [] };
       const asinTerms = (d.ads.asinTerms || []).filter(function (t) { return shopOk(t.store); });
+      const exactNegAll = (d.ads.exactNegPool || []).filter(function (t) { return shopOk(t.store); });
+      const enDataHitCnt = exactNegAll.filter(function (t) {
+        if (!S.enShowNegged && t.alreadyNeg) return false;
+        const okV = S.enMetric === 'ctr' ? (t.ctr > S.enMinVal) : (t.cl > S.enMinVal);
+        return okV && t.cvr < S.enMaxCvr;
+      }).length;
       const snaps = S.ops.adSnaps || [];
 
       const sa = d.ads.structureAudit || { totalSpend30: 0, totalOverBudgetActive: 0, broadAutoPct: 0, mix: [], alerts: [], overBudgetWinners: [], skuGaps: [], sbGroups: [], sdPlaybook: { hasSd: false, pastBuyerOrders30: 0, promoteTargets: [] }, ownTrafficHeroes: [] };
@@ -1489,8 +1728,9 @@
       const saSkuGapsAll = (sa.skuGaps || []).filter(function (x) { return shopOk(x.store); });
       const saMissingCoreCnt = saSkuGapsAll.filter(function (x) { return !x.hasExact || !x.hasAsinPt || !x.hasSb; }).length;
 
-      const subBar = '<div class="row-b" style="gap:10px"><div class="pills">'
+      const subBar = '<div class="row-b" style="gap:10px;flex-wrap:wrap"><div class="pills">'
         + '<button class="pill ' + (S.adView === 'desk' ? 'on-dg' : '') + '" onclick="S.adView=\'desk\';render()">⚡ 今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'exact_neg' ? 'on-dg' : '') + '" onclick="S.adView=\'exact_neg\';render()">🎯 精准否词 <span class="pcnt">' + enDataHitCnt + '</span></button>'
         + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" onclick="S.adView=\'structure\';render()">🏗️ 结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
         + '<button class="pill ' + (S.adView === 'cloud' ? 'on-ac' : '') + '" onclick="S.adView=\'cloud\';render()">☁️ 出单词云 <span class="pcnt">' + (wc.queries || []).length + '</span></button>'
         + '<button class="pill ' + (S.adView === 'product' ? 'on-ac' : '') + '" onclick="S.adView=\'product\';render()">🔍 按产品调优 <span class="pcnt">' + sig.abnAsins.length + '</span></button>'
@@ -1500,17 +1740,196 @@
         + '<button class="pill ' + (S.adView === 'campaigns' ? 'on' : '') + '" onclick="S.adView=\'campaigns\';render()">📊 全部活动 <span class="pcnt">' + activeCamps.length + '</span></button>'
         + '<button class="pill ' + (S.adView === 'track' ? 'on-ac' : '') + '" onclick="S.adView=\'track\';render()">📈 7天追踪 <span class="pcnt">' + snaps.length + '</span></button>'
         + '</div>'
-        + '<div class="row-w">'
+        + '<div class="row-w" style="gap:8px">'
+        + (S.owner !== 'all' ? ('<span class="tag tag-ac" style="font-size:11.5px;padding:4px 8px">👤 ' + esc(S.owner) + '</span>') : '')
+        + '<div class="seg" style="width:156px" title="切换近7天 / 近14天 / 近30天广告活动数据">'
+        + '<button class="seg-b ' + (w === 'd7' ? 'on' : '') + '" onclick="S.adWin=\'d7\';render()">近7天</button>'
+        + '<button class="seg-b ' + (w === 'd14' ? 'on' : '') + '" onclick="S.adWin=\'d14\';render()">近14天</button>'
+        + '<button class="seg-b ' + (w === 'd30' ? 'on' : '') + '" onclick="S.adWin=\'d30\';render()">近30天</button>'
+        + '</div>'
         + '<div class="seg" style="width:196px">'
         + '<button class="seg-b ' + (S.adShop === 'all' ? 'on' : '') + '" onclick="S.adShop=\'all\';render()">双店</button>'
         + '<button class="seg-b ' + (S.adShop === 'Giga' ? 'on' : '') + '" onclick="S.adShop=\'Giga\';render()">Giga</button>'
         + '<button class="seg-b ' + (S.adShop === 'InGozen' ? 'on' : '') + '" onclick="S.adShop=\'InGozen\';render()">InGozen(' + igCampCnt + ')</button>'
         + '</div></div></div>';
 
+      // ==================== VIEW 0C: EXACT NEGATION MODULE (DATA-DRIVEN + SEASON/THEME PRESETS) ====================
+      if (S.adView === 'exact_neg') {
+        const presets = d.ads.seasonNegPresets || {};
+        const enQ = (S.enQ || '').trim().toLowerCase();
+        const catMeta = {
+          ip: { lbl: '🎬 IP/卡通品牌', cls: 'tag-dg' },
+          diy: { lbl: '🧵 DIY/缝纫图纸', cls: 'tag-wn' },
+          season: { lbl: '🎄 跨季/宗教节日', cls: 'tag-dg' },
+          mismatch: { lbl: '🚫 品类/尺寸错配', cls: 'tag-in' },
+          custom: { lbl: '✨ 自定义否词', cls: 'tag-ac' },
+        };
+
+        // 1) Data-driven Exact Negation list
+        const dataRows = exactNegAll.filter(function (t) {
+          if (!S.enShowNegged && t.alreadyNeg) return false;
+          if (!S.adShowPaused && t.cState && t.cState !== 'enabled') return false;
+          const okV = S.enMetric === 'ctr' ? (t.ctr > S.enMinVal) : (t.cl > S.enMinVal);
+          if (!okV || t.cvr >= S.enMaxCvr) return false;
+          if (enQ && (t.q + ' ' + t.cn + ' ' + t.gn + ' ' + t.msku + ' ' + t.sName).toLowerCase().indexOf(enQ) === -1) return false;
+          return true;
+        }).map(function (t, i) {
+          return Object.assign({}, t, { _k: 'end_' + t.cid + '_' + t.agid + '_' + t.q + '_' + i });
+        }).sort(function (a, b) {
+          return (S.enMetric === 'ctr' ? (b.ctr - a.ctr) : (b.cl - a.cl)) || b.spn - a.spn;
+        });
+
+        // 2) Season/Holiday Pre-defined Thematic Exact Negation list
+        const selSea = S.enSea || 'spring';
+        const themeRows = exactNegAll.reduce(function (acc, t, i) {
+          if (!S.enShowNegged && t.alreadyNeg) return acc;
+          if (!S.adShowPaused && t.cState && t.cState !== 'enabled') return acc;
+          if (S.enScope === 'season_only' && t.sid !== selSea) return acc;
+          const ev = evalClientThemeConflict(t.q, selSea, presets);
+          if (!ev.conflict) return acc;
+          if (S.enCat !== 'all' && ev.cat !== S.enCat) return acc;
+          if (enQ && (t.q + ' ' + t.cn + ' ' + t.msku + ' ' + ev.hits.join(' ')).toLowerCase().indexOf(enQ) === -1) return acc;
+          acc.push(Object.assign({}, t, { _k: 'ent_' + selSea + '_' + t.cid + '_' + t.agid + '_' + t.q + '_' + i, _cat: ev.cat, _hits: ev.hits }));
+          return acc;
+        }, []).sort(function (a, b) { return b.spn - a.spn || b.cl - a.cl || b.impr - a.impr; });
+
+        const curRows = S.enTab === 'theme' ? themeRows : dataRows;
+        curRows.forEach(function (r) { if (S.enPick[r._k] === undefined && !r.alreadyNeg) S.enPick[r._k] = true; });
+        window._enRows = curRows;
+        const pickedCnt = curRows.filter(function (r) { return S.enPick[r._k]; }).length;
+        const curSpendSum = curRows.reduce(function (s, r) { return s + (r.spn || 0); }, 0);
+
+        const enTop = '<div class="card c-pad" style="display:flex;flex-direction:column;gap:10px">'
+          + '<div class="row-b" style="flex-wrap:wrap;gap:8px"><div class="row-w" style="gap:8px">'
+          + '<div class="seg" style="width:340px">'
+          + '<button class="seg-b ' + (S.enTab === 'data' ? 'on' : '') + '" onclick="S.enTab=\'data\';render()">📊 数据精准否词 (' + dataRows.length + ')</button>'
+          + '<button class="seg-b ' + (S.enTab === 'theme' ? 'on' : '') + '" onclick="S.enTab=\'theme\';render()">🏷️ 季节主题前置否词 (' + themeRows.length + ')</button>'
+          + '</div>'
+          + '<span class="sub">搜索词基于近30天报表 · 已按当前负责人(' + esc(S.owner === 'all' ? '全部' : S.owner) + ')过滤</span>'
+          + '</div>'
+          + '<div class="row-w" style="gap:6px">'
+          + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.enShowNegged ? 'checked' : '') + ' onchange="S.enShowNegged=this.checked;render()"/> 含后台已否</label>'
+          + '<input data-fk="en_q" class="ctl" style="width:165px;padding:4px 8px" value="' + esc(S.enQ) + '" oninput="onSearchInp(function(){S.enQ=event.target.value})" oncompositionend="window._ime=false;S.enQ=this.value;render()" placeholder="搜搜索词/活动/款号..." />'
+          + '<button class="btn btn-sm" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=true});render()">全选</button>'
+          + '<button class="btn btn-sm btn-ghost" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=false});render()">清空</button>'
+          + '<button class="btn btn-sm btn-soft" onclick="copyExactNegPicked()">📋 复制精准否词 (' + pickedCnt + ')</button>'
+          + '<button class="btn btn-sm btn-dg" ' + (pickedCnt === 0 ? 'disabled' : '') + ' onclick="exportExactNegBulk()">⬇ 导出 Negative Exact Bulk (' + pickedCnt + ')</button>'
+          + '</div></div>';
+
+        let filterBox = '';
+        if (S.enTab === 'data') {
+          filterBox = '<div class="row-b" style="padding-top:8px;border-top:1px dashed var(--line);flex-wrap:wrap;gap:8px">'
+            + '<div class="row-w" style="gap:8px;flex-wrap:wrap">'
+            + '<span class="b" style="font-size:12px">⚙️ 精准否词数据阈值：</span>'
+            + '<div class="seg" style="width:210px">'
+            + '<button class="seg-b ' + (S.enMetric === 'clicks' ? 'on' : '') + '" onclick="S.enMetric=\'clicks\';render()">点击量 &gt; 阈值</button>'
+            + '<button class="seg-b ' + (S.enMetric === 'ctr' ? 'on' : '') + '" onclick="S.enMetric=\'ctr\';render()">点击率 CTR &gt; %</button>'
+            + '</div>'
+            + '<label class="row-w" style="font-size:12px;gap:4px">' + (S.enMetric === 'ctr' ? 'CTR &gt;' : '点击量 &gt;')
+            + '<input type="number" class="ctl tnum" style="width:66px;padding:4px 6px" value="' + S.enMinVal + '" onchange="S.enMinVal=Math.max(1,Number(this.value)||20);render()"/>' + (S.enMetric === 'ctr' ? '%' : '次') + '</label>'
+            + '<label class="row-w" style="font-size:12px;gap:4px">且 转化率 CVR &lt; '
+            + '<input type="number" step="0.5" class="ctl tnum" style="width:62px;padding:4px 6px" value="' + S.enMaxCvr + '" onchange="S.enMaxCvr=Math.max(0.5,Number(this.value)||4);render()"/>%</label>'
+            + '</div>'
+            + '<div class="sub">命中 <b class="td tnum">' + dataRows.length + '</b> 条高点低转词 · 累计消耗 <b class="td tnum">' + fM(curSpendSum, d.sym) + '</b></div></div>';
+        } else {
+          const curPr = presets[selSea] || presets.spring || { ip: [], diy: [], religion: [], crossSeason: [], mismatch: [] };
+          const curCustom = (S.enCustomWords && S.enCustomWords[selSea]) || [];
+          const seaList = (d.seasons || []).filter(function (s) { return s.id !== 'evergreen'; });
+          const seaPills = '<div class="pills">'
+            + seaList.map(function (s) {
+              return '<button class="pill ' + (selSea === s.id ? 'on-ac' : '') + '" onclick="S.enSea=\'' + s.id + '\';render()">' + esc(s.name) + '</button>';
+            }).join('') + '</div>';
+          const catPills = '<div class="row-b" style="flex-wrap:wrap;gap:8px"><div class="pills">'
+            + '<button class="pill ' + (S.enCat === 'all' ? 'on' : '') + '" onclick="S.enCat=\'all\';render()">全部不相关</button>'
+            + '<button class="pill ' + (S.enCat === 'ip' ? 'on-dg' : '') + '" onclick="S.enCat=\'ip\';render()">🎬 IP/卡通品牌 (disney/dr seuss...)</button>'
+            + '<button class="pill ' + (S.enCat === 'diy' ? 'on-ac' : '') + '" onclick="S.enCat=\'diy\';render()">🧵 DIY/图纸 (sewing patterns...)</button>'
+            + '<button class="pill ' + (S.enCat === 'season' ? 'on-dg' : '') + '" onclick="S.enCat=\'season\';render()">🎄 跨季/宗教节日 (hanukkah/mrs claus...)</button>'
+            + '<button class="pill ' + (S.enCat === 'mismatch' ? 'on' : '') + '" onclick="S.enCat=\'mismatch\';render()">🚫 品类/尺寸错配</button>'
+            + '</div>'
+            + '<div class="seg" style="width:236px">'
+            + '<button class="seg-b ' + (S.enScope === 'all' ? 'on' : '') + '" onclick="S.enScope=\'all\';render()">扫描全店搜索词</button>'
+            + '<button class="seg-b ' + (S.enScope === 'season_only' ? 'on' : '') + '" onclick="S.enScope=\'season_only\';render()">仅看本季活动词</button>'
+            + '</div></div>';
+          const ruleSummary = '<div style="padding:8px 10px;border-radius:8px;background:var(--subtle);border:1px solid var(--line);font-size:11.5px;display:flex;flex-direction:column;gap:6px">'
+            + '<div class="row-b" style="flex-wrap:wrap;gap:6px"><span><b>🛡️ 当前前置规则（' + esc((seaList.find(function (x) { return x.id === selSea; }) || { name: selSea }).name) + '）：</b>'
+            + 'IP品牌 ' + (curPr.ip || []).length + ' 词 · DIY图纸 ' + (curPr.diy || []).length + ' 词 · 宗教/跨季 ' + ((curPr.religion || []).length + (curPr.crossSeason || []).length) + ' 词 · 品类错配 ' + (curPr.mismatch || []).length + ' 词</span>'
+            + '<div class="row-w" style="gap:4px"><input id="enCustomInp" class="ctl" style="width:220px;padding:3px 7px;font-size:11.5px" placeholder="补充本季否词，逗号隔开如: easter, grinch..." onkeydown="if(event.key===\'Enter\')addCustomNegWords(\'' + selSea + '\')" /><button class="btn btn-sm btn-p" onclick="addCustomNegWords(\'' + selSea + '\')">+ 加入前置词</button></div></div>'
+            + (curCustom.length ? ('<div class="row-w" style="gap:5px;flex-wrap:wrap"><span class="sub">✨ 自定义规则：</span>' + curCustom.map(function (w) { return '<span class="tag tag-ac" style="cursor:pointer" title="点击删除" onclick="removeCustomNegWord(\'' + selSea + '\',\'' + jsq(w) + '\')">' + esc(w) + ' ✕</span>'; }).join('') + '</div>') : '')
+            + '</div>';
+          filterBox = '<div style="padding-top:8px;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:8px">' + seaPills + catPills + ruleSummary + '</div>';
+        }
+
+        const enTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
+          + '<h2>' + (S.enTab === 'theme' ? '🏷️ 主题不相关 · 精准否词清单（可直接批量加 G 精准否定）' : '📊 高点击低转化 · 精准否词清单') + '（共 ' + curRows.length + ' 条 · 累计花费 ' + fM(curSpendSum, d.sym) + '）</h2>'
+          + '<span class="sub">导出格式严格为 Amazon SP Bulk 「Negative Exact」</span></div>'
+          + '<div class="tw" style="max-height:60vh"><table class="ct"><thead><tr>'
+          + '<th style="width:32px">选</th><th>用户搜索词（精准否定目标）</th>'
+          + (S.enTab === 'theme' ? '<th>命中不相关分类 &amp; 触发词</th>' : '<th>曝光 / 点击 / CTR</th>')
+          + '<th>单量 / 转化率 CVR</th><th>花费 / CPC / ACoS</th><th>所属活动 / 广告组 / 店铺</th><th>快捷操作</th></tr></thead><tbody>'
+          + (curRows.slice(0, 150).map(function (t) {
+            const on = Boolean(S.enPick[t._k]);
+            const shB = t.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:3px">IG</span>' : '';
+            const cm = S.enTab === 'theme' ? (catMeta[t._cat] || { lbl: '不相关', cls: 'tag-dg' }) : null;
+            return '<tr style="' + (t.alreadyNeg ? 'opacity:.52' : '') + '">'
+              + '<td><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="S.enPick[\'' + jsq(t._k) + '\']=this.checked;render()"/></td>'
+              + '<td><div class="b" style="font-size:12.5px">' + shB + esc(t.q) + (t.alreadyNeg ? ' <span class="tag tag-n">后台已否</span>' : ' <span class="tag" style="background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;font-size:10px">G 精准否定</span>') + '</div>'
+              + '<div class="sub">' + esc((t.msku || t.sName) + (t.owner ? (' · ' + t.owner) : '')) + '</div></td>'
+              + (S.enTab === 'theme'
+                ? ('<td><span class="tag ' + cm.cls + '">' + cm.lbl + '</span><div class="sub" style="margin-top:3px">命中：<b>' + esc((t._hits || []).join(' / ')) + '</b></div></td>')
+                : ('<td class="tnum"><b class="' + (S.enMetric === 'clicks' ? 'td' : '') + '">' + t.cl + ' 点击</b> · <b class="' + (S.enMetric === 'ctr' ? 'td' : '') + '">CTR ' + t.ctr + '%</b><div class="sub">曝光 ' + (t.impr || 0).toLocaleString('en-US') + '</div></td>'))
+              + '<td class="tnum"><b class="' + (t.cvr < S.enMaxCvr ? 'td' : 'tok') + '">' + t.cvr + '%</b><div class="sub">' + t.ord + ' 单' + (S.enTab === 'theme' ? (' · ' + t.cl + '点 / CTR ' + t.ctr + '%') : '') + '</div></td>'
+              + '<td class="tnum"><b class="td">' + fM(t.spn, t.sym || d.sym) + '</b><div class="sub">CPC ' + fM(t.cpc, t.sym || d.sym) + ' · ACoS ' + fP(t.acos) + '</div></td>'
+              + '<td style="max-width:210px"><div class="b" style="font-size:11.5px">' + esc(t.cn) + '</div><div class="sub">' + esc(t.gn + ' · ' + t.site) + '</div></td>'
+              + '<td><button class="btn btn-sm btn-ghost" onclick="copyTxt(\'' + jsq(t.q) + '\',\'精准否词\')">📋 复制</button></td></tr>';
+          }).join('') || '<tr><td colspan="7" class="empty"><b>🎉 当前条件下暂无需要精准否定的搜索词</b>可放宽上方阈值或切换「扫描全店搜索词」查看</td></tr>')
+          + '</tbody></table></div></div>';
+
+        return '<div class="stack">' + subBar + enTop + filterBox + '</div>' + enTable + '</div>';
+      }
+
       // ==================== VIEW 0B: AD STRUCTURE GAP AUDIT & OVER-BUDGET WINNERS ====================
       if (S.adView === 'structure') {
+        // Dynamically compute spend mix for the active 7/14/30d window AND current owner/shop filter!
+        const classifyMixB = function (c) {
+          const nm = String(c.name || ''), sp = String(c.sp || '').toUpperCase();
+          if (sp === 'SB' || sp === 'SBV' || /^SB[-_\s]/i.test(nm)) return 'sb';
+          if (sp === 'SD' || /^SD[-_\s]/i.test(nm)) return 'sd';
+          if (c.tt === '自动' || /自动|auto|\-AT\-|\-AT\b/i.test(nm)) return 'auto';
+          if (/asin|定投|定位|竞品|防守|关联|\-PT\b/i.test(nm)) return 'asinPt';
+          if (/精准|精确|exact|\-EX\-|\-EX\b/i.test(nm)) return 'exact';
+          if (/词组|phrase|\-PH\-|\-PH\b|\sPH$/i.test(nm)) return 'phrase';
+          return 'broad';
+        };
+        const dynMixMap = {
+          broad: { id: 'broad', label: 'SP 广泛', target: '35~50%', spend: 0, sales: 0, orders: 0, enabled: 0 },
+          auto: { id: 'auto', label: 'SP 自动', target: '15~25%', spend: 0, sales: 0, orders: 0, enabled: 0 },
+          exact: { id: 'exact', label: 'SP 精准', target: '15~25%', spend: 0, sales: 0, orders: 0, enabled: 0 },
+          phrase: { id: 'phrase', label: 'SP 词组', target: '5~10%', spend: 0, sales: 0, orders: 0, enabled: 0 },
+          asinPt: { id: 'asinPt', label: 'ASIN 定投', target: '8~15%', spend: 0, sales: 0, orders: 0, enabled: 0 },
+          sb: { id: 'sb', label: 'SB 品牌/视频', target: '10~15%', spend: 0, sales: 0, orders: 0, enabled: 0 },
+          sd: { id: 'sd', label: 'SD 老客再营销', target: '3~8%', spend: 0, sales: 0, orders: 0, enabled: 0 },
+        };
+        let dynTotalSpend = 0, dynOobCnt = 0;
+        const fxRate = (DATA && DATA.fx) || 0.73;
+        allCamps.forEach(function (c) {
+          const mb = dynMixMap[classifyMixB(c)];
+          const mw = (c.w && c.w[w]) || c.w.d30;
+          const mult = (S.site === 'ALL' && c.site === 'CA') ? fxRate : 1;
+          const spV = (mw.spends || 0) * mult, saV = (mw.sales || 0) * mult;
+          mb.spend += spV; mb.sales += saV; mb.orders += (mw.orders || 0);
+          if (c.state === 'enabled') { mb.enabled++; if (c.oob || c.oobHrs >= 1) dynOobCnt++; }
+          dynTotalSpend += spV;
+        });
+        const dynMixList = Object.keys(dynMixMap).map(function (k) {
+          const x = dynMixMap[k];
+          return Object.assign({}, x, {
+            spend: Math.round(x.spend * 100) / 100,
+            pct: dynTotalSpend > 0 ? Math.round((x.spend / dynTotalSpend) * 1000) / 10 : 0,
+            acos: x.sales > 0 ? Math.round((x.spend / x.sales) * 1000) / 10 : 0,
+          });
+        });
         const mixColors = { broad: '#2563EB', auto: '#7C3AED', exact: '#0D7A6F', phrase: '#0EA5E9', asinPt: '#D97706', sb: '#10B981', sd: '#EC4899' };
-        const mixRows = (sa.mix || []).map(function (m) {
+        const mixRows = dynMixList.map(function (m) {
           const col = mixColors[m.id] || '#64748B';
           const isAlert = (m.id === 'broad' && m.pct > 60) || (m.id === 'exact' && m.pct < 8) || (m.id === 'asinPt' && m.pct < 5) || (m.id === 'sb' && m.pct < 6) || (m.id === 'sd' && m.pct === 0);
           return '<div class="hbar-row" style="cursor:default">'
@@ -1526,7 +1945,7 @@
           return '<span class="tag ' + cls + '" style="font-size:11.5px;padding:4px 9px">' + esc(a.text) + '</span>';
         }).join('');
 
-        const mixCard = '<div class="card"><div class="c-head"><h2>📊 全盘广告结构健康度（近30天总花费 ' + fM0(sa.totalSpend30, d.sym) + ' · 撞预算开启活动 ' + (sa.totalOverBudgetActive || 0) + ' 个）</h2>'
+        const mixCard = '<div class="card"><div class="c-head"><h2>📊 全盘广告结构健康度（' + wLbl + '总花费 ' + fM0(dynTotalSpend, d.sym) + ' · 撞预算开启活动 ' + dynOobCnt + ' 个' + (S.owner !== 'all' ? (' · ' + esc(S.owner)) : '') + '）</h2>'
           + '<span class="sub">红字 = 偏离鹅服类目健康区间</span></div>'
           + '<div class="c-pad"><div style="display:flex;flex-direction:column;gap:7px">' + mixRows + '</div>'
           + (alertChips ? ('<div class="row-w" style="gap:6px;margin-top:10px;padding-top:9px;border-top:1px dashed var(--line);flex-wrap:wrap">' + alertChips + '</div>') : '')
@@ -1699,10 +2118,11 @@
         });
         bleedCamps.forEach(function (c) {
           const k = 'bc_' + c.id;
-          const dg = c.dg.d7;
+          const m = (c.w && c.w[w]) || c.w.d7;
+          const dg = (c.dg && c.dg[w]) || c.dg.d7;
           bulkMap[k] = {
             bulk: { entity: 'Campaign', op: 'Update', cid: c.id, cn: c.name, state: 'enabled', bud: Math.max(2, Math.round(c.bud * 0.75)) },
-            snap: { type: 'camp', cid: c.id, store: c.store, label: c.name, msku: c.msku, action: dg.tag + ' 降价至' + fM(dg.sugBid, c.sym), acos7: c.w.d7.acos, cpc7: c.w.d7.cpc, cvr7: c.w.d7.cvr, sp7: c.w.d7.spends, ord7: c.w.d7.orders }
+            snap: { type: 'camp', cid: c.id, store: c.store, label: c.name, msku: c.msku, action: dg.tag + ' 降价至' + fM(dg.sugBid, c.sym), acos7: m.acos, cpc7: m.cpc, cvr7: m.cvr, sp7: m.spends, ord7: m.orders }
           };
         });
         stockBrakes.forEach(function (x) {
@@ -1719,19 +2139,22 @@
         scaleCamps.forEach(function (c) {
           const k = 'sc_' + c.id;
           deskKeys.scale.push(k);
-          const newBud = c.dg.d7.sugBud || Math.round(c.bud * 1.3);
+          const m = (c.w && c.w[w]) || c.w.d7;
+          const dg = (c.dg && c.dg[w]) || c.dg.d7;
+          const newBud = dg.sugBud || Math.round(c.bud * 1.3);
           bulkMap[k] = {
             bulk: { entity: 'Campaign', op: 'Update', cid: c.id, cn: c.name, state: 'enabled', bud: newBud },
-            snap: { type: 'camp', cid: c.id, store: c.store, label: c.name, msku: c.msku, action: '盈利放量 预算 ' + fM0(c.bud, c.sym) + '→' + fM0(newBud, c.sym), acos7: c.w.d7.acos, cpc7: c.w.d7.cpc, cvr7: c.w.d7.cvr, sp7: c.w.d7.spends, ord7: c.w.d7.orders }
+            snap: { type: 'camp', cid: c.id, store: c.store, label: c.name, msku: c.msku, action: '盈利放量 预算 ' + fM0(c.bud, c.sym) + '→' + fM0(newBud, c.sym), acos7: m.acos, cpc7: m.cpc, cvr7: m.cvr, sp7: m.spends, ord7: m.orders }
           };
         });
+        const scaleOrdWin = scaleCamps.reduce(function (s, c) { return s + (((c.w && c.w[w]) || c.w.d7).orders || 0); }, 0);
         window._deskBulkMap = bulkMap;
         window._deskKeyGroups = deskKeys;
         const pickedCnt = Object.keys(bulkMap).filter(function (k) { return S.adBulkPick[k]; }).length;
 
         const kpiCards = '<div class="g3">'
           + '<button class="card c-pad desk-kpi ' + (S.adDeskTab === 'bleed' ? 'on-dg' : '') + '" onclick="S.adDeskTab=\'bleed\';render()">'
-          + '<div class="row-b"><span class="b td">🔴 1. 立刻止血（未否废词 + 低效活动）</span><span class="tag tag-dg">' + bleedTerms.length + '词 · ' + bleedCamps.length + '活动</span></div>'
+          + '<div class="row-b"><span class="b td">🔴 1. 立刻止血（未否废词 + ' + wLbl + '低效活动）</span><span class="tag tag-dg">' + bleedTerms.length + '词 · ' + bleedCamps.length + '活动</span></div>'
           + '<div class="b tnum td" style="font-size:22px;margin-top:6px">' + fM(bleedWaste, d.sym) + ' <span class="sub">可立刻砍掉未否废耗</span></div>'
           + '<div class="sub" style="margin-top:4px">已自动隐藏 <b>' + (d.ads.alreadyNegHiddenCnt || 0) + '</b> 个后台已否词 · 推广期新品放宽目标ACoS防误杀</div></button>'
 
@@ -1742,7 +2165,7 @@
 
           + '<button class="card c-pad desk-kpi ' + (S.adDeskTab === 'scale' ? 'on-ok' : '') + '" onclick="S.adDeskTab=\'scale\';render()">'
           + '<div class="row-b"><span class="b tok">🚀 3. 盈利放量抢单（撞预算盈利 ' + saWinners.length + ' 个）</span><span class="tag tag-ok">' + scaleCamps.length + ' 个活动</span></div>'
-          + '<div class="b tnum tok" style="font-size:22px;margin-top:6px">' + scaleOrd7 + ' 单 <span class="sub">近7天贡献' + (saLostOrdDay > 0 ? (' · 撞顶日漏 ~' + saLostOrdDay + '单') : '') + '</span></div>'
+          + '<div class="b tnum tok" style="font-size:22px;margin-top:6px">' + scaleOrdWin + ' 单 <span class="sub">' + wLbl + '贡献' + (saLostOrdDay > 0 ? (' · 撞顶日漏 ~' + saLostOrdDay + '单') : '') + '</span></div>'
           + '<div class="sub" style="margin-top:4px">结合日均断预算时长、FBA库存护栏 &amp; 首页顶部份额，直接给建议日预算</div></button>'
           + '</div>';
 
@@ -1785,10 +2208,10 @@
                 + '<td><span class="tag ' + (t.ord === 0 ? 'tag-dg' : 'tag-wn') + '">' + esc(t.act) + '</span></td></tr>';
             }).join('') || '<tr><td colspan="6" class="empty">🎉 当前无未否的烧钱废词！</td></tr>') + '</tbody></table></div></div>'
 
-            + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🛑 7天低效/飙升开启活动（' + bleedCamps.length + ' 个 · 按生命周期目标ACoS精准算竞价）</h2></div>'
-            + '<div class="tw"><table class="ct"><thead><tr><th style="width:32px">选</th><th>广告活动 / 阶段</th><th>7d花费/单(连带)</th><th>ACoS (7/14/30d)</th><th>公式建议竞价</th><th>诊断与追踪</th></tr></thead><tbody>'
+            + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🛑 ' + wLbl + '低效/飙升开启活动（' + bleedCamps.length + ' 个 · 按生命周期目标ACoS精准算竞价）</h2></div>'
+            + '<div class="tw"><table class="ct"><thead><tr><th style="width:32px">选</th><th>广告活动 / 阶段</th><th>' + wLbl + '花费/单(连带)</th><th>ACoS (7/14/30d)</th><th>公式建议竞价</th><th>诊断与追踪</th></tr></thead><tbody>'
             + (bleedCamps.slice(0, 45).map(function (c) {
-              const k = 'bc_' + c.id, m = c.w.d7, dg = c.dg.d7;
+              const k = 'bc_' + c.id, m = (c.w && c.w[w]) || c.w.d7, dg = (c.dg && c.dg[w]) || c.dg.d7;
               const shB = c.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:3px">IG</span>' : '';
               const sk = regSnap('dbc_' + c.id, { type: 'camp', cid: c.id, store: c.store, label: c.name, msku: c.msku, action: dg.tag + ' 降竞价→' + fM(dg.sugBid, c.sym), acos7: m.acos, cpc7: m.cpc, cvr7: m.cvr, sp7: m.spends, ord7: m.orders });
               return '<tr><td><input type="checkbox" ' + (S.adBulkPick[k] ? 'checked' : '') + ' onchange="togAdBulk(\'' + jsq(k) + '\')"/></td>'
@@ -1798,7 +2221,7 @@
                 + '<td>' + bidMoveHtml(m.cpc, dg.sugBid, c.sym) + '<div class="sub">预算 ' + fM0(c.bud, c.sym) + '</div></td>'
                 + '<td style="max-width:230px"><span class="tag ' + (dg.tone === 'danger' ? 'tag-dg' : 'tag-wn') + '">' + esc(dg.tag) + '</span><div class="sub" style="margin-top:2px">' + esc(dg.advice) + '</div>'
                 + '<button class="btn btn-sm btn-soft" style="margin-top:4px" onclick="recordAdSnapByKey(\'' + sk + '\')">📸 已调·记7天追踪</button></td></tr>';
-            }).join('') || '<tr><td colspan="6" class="empty">✅ 近期无低效烧钱活动</td></tr>') + '</tbody></table></div></div>';
+            }).join('') || '<tr><td colspan="6" class="empty">✅ ' + wLbl + '无低效烧钱活动</td></tr>') + '</tbody></table></div></div>';
         } else if (S.adDeskTab === 'stock') {
           deskBody = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📦 库存联动刹车清单（' + stockBrakes.length + ' 个开启活动 · 关联SKU实时可售 ≤10 件）</h2>'
             + '<div class="row-w"><button class="btn btn-sm" onclick="setAllDeskBulk(\'stock\',true)">全选导出暂停/降预算Bulk</button>'
@@ -1815,13 +2238,13 @@
                 + '<td class="sub" style="max-width:240px">' + esc(x.reason) + '</td></tr>';
             }).join('') || '<tr><td colspan="6" class="empty">🎉 当前没有可售 ≤10 件却仍在烧广告的活动！</td></tr>') + '</tbody></table></div></div>';
         } else {
-          deskBody = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚀 盈利放量抢单清单（' + scaleCamps.length + ' 个活动 · 结合断预算时长 &amp; 首页顶部份额）</h2>'
+          deskBody = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚀 ' + wLbl + '盈利放量抢单清单（' + scaleCamps.length + ' 个活动 · 结合断预算时长 &amp; 首页顶部份额）</h2>'
             + '<div class="row-w"><button class="btn btn-sm" onclick="setAllDeskBulk(\'scale\',true)">全选导出加预算Bulk</button>'
             + '<button class="btn btn-sm btn-ghost" onclick="setAllDeskBulk(\'scale\',false)">取消全选</button>'
             + '<button class="btn btn-sm btn-soft" onclick="S.adView=\'structure\';render()">🔥 去撞预算急诊表（含库存护栏）</button></div></div>'
-            + '<div class="tw"><table class="ct"><thead><tr><th style="width:32px">选</th><th>广告活动 / 阶段</th><th>7d单量 / ACoS / CVR</th><th>预算健康度 &amp; 顶位份额</th><th>建议新预算 &amp; 竞价</th><th>追踪</th></tr></thead><tbody>'
+            + '<div class="tw"><table class="ct"><thead><tr><th style="width:32px">选</th><th>广告活动 / 阶段</th><th>' + wLbl + '单量 / ACoS / CVR</th><th>预算健康度 &amp; 顶位份额</th><th>建议新预算 &amp; 竞价</th><th>追踪</th></tr></thead><tbody>'
             + (scaleCamps.map(function (c) {
-              const k = 'sc_' + c.id, m = c.w.d7, dg = c.dg.d7;
+              const k = 'sc_' + c.id, m = (c.w && c.w[w]) || c.w.d7, dg = (c.dg && c.dg[w]) || c.dg.d7;
               const newBud = dg.sugBud || Math.round(c.bud * 1.3);
               const shB = c.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:3px">IG</span>' : '';
               const oobBadge = c.oobHrs >= 1 ? ('<span class="tag tag-dg">日均断预算 ' + c.oobHrs + 'h</span>')
@@ -1839,105 +2262,103 @@
         return '<div class="stack">' + subBar + kpiCards + structBanner + bulkBar + deskBody + '</div>';
       }
 
-      // ==================== VIEW 1: INTERACTIVE CONVERTING-KEYWORDS WORD CLOUD ====================
+      // ==================== VIEW 1: CONVERTING KEYWORDS WORKBENCH (CLEAN HIGH-EXTRACTION REDESIGN v5.7) ====================
       if (S.adView === 'cloud') {
         const rawList = (S.wcMode === 'roots' ? wc.roots : wc.queries) || [];
         const sCnt = {};
         rawList.forEach(function (it) { (it.sids || []).forEach(function (sid) { sCnt[sid] = (sCnt[sid] || 0) + 1; }); });
+        const wcQ = (S.wcQ || '').trim().toLowerCase();
         const fil = rawList.filter(function (it) {
           if (S.wcSea !== 'all' && (it.sids || []).indexOf(S.wcSea) === -1) return false;
           if (S.wcOnlyProfit && it.acos > 25) return false;
+          if (S.wcOnlyNew && it.alreadyExact) return false;
           if (S.wcMetric === 'indOrd' && (it.indOrd || 0) <= 0) return false;
+          if (wcQ && (it.q + ' ' + (it.models || []).join(' ') + ' ' + (it.sName || '') + ' ' + (it.sampleQ || []).join(' ')).toLowerCase().indexOf(wcQ) === -1) return false;
           return true;
         }).sort(function (a, b) {
           return S.wcMetric === 'sales' ? (b.sales - a.sales) : S.wcMetric === 'indOrd' ? (b.indOrd - a.indOrd || b.ord - a.ord) : (b.ord - a.ord || b.sales - a.sales);
         });
-
-        const vals = fil.map(function (x) { return S.wcMetric === 'sales' ? x.sales : S.wcMetric === 'indOrd' ? x.indOrd : x.ord; });
-        const maxV = Math.max(1, vals[0] || 1);
-        const minV = Math.min.apply(null, vals.length ? vals : [1]);
-        const logMax = Math.log(maxV + 1), logMin = Math.log(Math.max(1, minV));
-
-        // Interleave large & medium words deterministically so cloud looks organic and balanced (biggest near center!)
-        const cloudOrdered = [];
-        fil.slice(0, 75).forEach(function (it, idx) {
-          if (idx % 2 === 0) cloudOrdered.push(it); else cloudOrdered.unshift(it);
-        });
+        window._wcRows = fil;
 
         const selObj = fil.find(function (x) { return x.q === S.wcSel; }) || fil[0] || null;
         if (selObj) S.wcSel = selObj.q;
+        const wcPickedCnt = fil.filter(function (it) { return S.wcPick[it.q]; }).length;
+        const totOrd = fil.reduce(function (s, x) { return s + (x.ord || 0); }, 0);
+        const newExactCnt = fil.filter(function (x) { return !x.alreadyExact; }).length;
+        const profitCnt = fil.filter(function (x) { return x.acos <= 25; }).length;
 
-        const wcCtl = '<div class="row-b"><div class="row-w">'
+        const wcBar = '<div class="card c-pad" style="display:flex;flex-direction:column;gap:9px">'
+          + '<div class="row-b" style="flex-wrap:wrap;gap:8px"><div class="row-w" style="gap:8px;flex-wrap:wrap">'
           + '<div class="seg" style="width:210px">'
           + '<button class="seg-b ' + (S.wcMode === 'queries' ? 'on' : '') + '" onclick="S.wcMode=\'queries\';S.wcSel=\'\';render()">🔎 完整出单词 (' + (wc.queries || []).length + ')</button>'
-          + '<button class="seg-b ' + (S.wcMode === 'roots' ? 'on' : '') + '" onclick="S.wcMode=\'roots\';S.wcSel=\'\';render()">🧩 核心主题词根 (' + (wc.roots || []).length + ')</button></div>'
-          + '<div class="seg" style="width:236px">'
-          + '<button class="seg-b ' + (S.wcMetric === 'ord' ? 'on' : '') + '" onclick="S.wcMetric=\'ord\';render()">按出单量</button>'
+          + '<button class="seg-b ' + (S.wcMode === 'roots' ? 'on' : '') + '" onclick="S.wcMode=\'roots\';S.wcSel=\'\';render()">🧩 核心词根 (' + (wc.roots || []).length + ')</button></div>'
+          + '<div class="seg" style="width:228px">'
+          + '<button class="seg-b ' + (S.wcMetric === 'ord' ? 'on' : '') + '" onclick="S.wcMetric=\'ord\';render()">按出单</button>'
           + '<button class="seg-b ' + (S.wcMetric === 'sales' ? 'on' : '') + '" onclick="S.wcMetric=\'sales\';render()">按销售额</button>'
-          + '<button class="seg-b ' + (S.wcMetric === 'indOrd' ? 'on' : '') + '" onclick="S.wcMetric=\'indOrd\';render()">✨按连带引流</button></div>'
-          + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.wcOnlyProfit ? 'checked' : '') + ' onchange="S.wcOnlyProfit=this.checked;render()"/> 仅看暴利词(ACoS≤25%)</label>'
-          + '</div><div class="row-w sub" style="gap:10px">'
-          + '<span style="color:#047857;font-weight:700">● ≤20%暴利</span>'
-          + '<span style="color:#0D7A6F;font-weight:700">● 20-35%健康</span>'
-          + '<span style="color:#6941C6;font-weight:700">● ≥35%高连带</span>'
-          + '<span style="color:#B45309;font-weight:700">● 35-50%偏高</span>'
-          + '<span style="color:#D92D20;font-weight:700">● &gt;50%警戒</span></div></div>';
-
-        const wcSeaBar = '<div class="pills">'
+          + '<button class="seg-b ' + (S.wcMetric === 'indOrd' ? 'on' : '') + '" onclick="S.wcMetric=\'indOrd\';render()">✨按连带</button></div>'
+          + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.wcOnlyNew ? 'checked' : '') + ' onchange="S.wcOnlyNew=this.checked;render()"/> ✨仅看未建精准(' + newExactCnt + ')</label>'
+          + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.wcOnlyProfit ? 'checked' : '') + ' onchange="S.wcOnlyProfit=this.checked;render()"/> 💰仅看盈利≤25%(' + profitCnt + ')</label>'
+          + '</div>'
+          + '<div class="row-w" style="gap:6px">'
+          + '<input data-fk="wc_q" class="ctl" style="width:165px;padding:4px 8px" value="' + esc(S.wcQ) + '" oninput="onSearchInp(function(){S.wcQ=event.target.value})" oncompositionend="window._ime=false;S.wcQ=this.value;render()" placeholder="搜出单词/款号..." />'
+          + '<button class="btn btn-sm" onclick="(window._wcRows||[]).slice(0,30).forEach(function(r){S.wcPick[r.q]=true});render()">全选Top30</button>'
+          + '<button class="btn btn-sm btn-ghost" onclick="S.wcPick={};render()">清空</button>'
+          + '<button class="btn btn-sm btn-soft" onclick="copyWcPicked()">📋 复制已选 (' + (wcPickedCnt || Math.min(30, fil.length)) + ')</button>'
+          + '<button class="btn btn-sm btn-p" ' + (wcPickedCnt === 0 ? 'disabled' : '') + ' onclick="exportWcBatchBulk()">⬇ 批量建精准 Bulk (' + wcPickedCnt + ')</button>'
+          + '</div></div>'
+          + '<div class="pills" style="padding-top:7px;border-top:1px dashed var(--line)">'
           + '<button class="pill ' + (S.wcSea === 'all' ? 'on' : '') + '" onclick="S.wcSea=\'all\';render()">全部季节 (' + rawList.length + ')</button>'
           + d.seasons.filter(function (s) { return sCnt[s.id]; }).map(function (s) {
             return '<button class="pill ' + (S.wcSea === s.id ? 'on-ac' : '') + '" onclick="S.wcSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
-          }).join('') + '</div>';
+          }).join('')
+          + '<span class="sub" style="margin-left:auto">当前筛选共 <b>' + fil.length + '</b> 词 · 合计 <b>' + totOrd + '</b> 单（30d搜索词 · 已按负责人过滤）</span></div></div>';
 
-        const cloudHtml = '<div class="wc-canvas">'
-          + (cloudOrdered.map(function (it) {
-            const v = S.wcMetric === 'sales' ? it.sales : S.wcMetric === 'indOrd' ? it.indOrd : it.ord;
-            const norm = logMax > logMin ? (Math.log(v + 1) - logMin) / (logMax - logMin) : 0.5;
-            const fs = Math.round(13 + norm * 25);
-            const fw = norm >= 0.65 ? 800 : norm >= 0.3 ? 700 : 600;
-            const colCls = (it.indOrd >= 2 && it.haloPct >= 35) ? 'wc-halo'
-              : it.acos <= 20 ? 'wc-best'
-              : it.acos <= 35 ? 'wc-good'
-              : it.acos <= 50 ? 'wc-warn' : 'wc-bad';
-            const badgeVal = S.wcMetric === 'sales' ? fM0(it.sales, d.sym) : S.wcMetric === 'indOrd' ? ('连' + it.indOrd) : (it.ord + '单');
-            return '<span class="wc-word ' + colCls + (selObj && selObj.q === it.q ? ' sel' : '') + '" style="font-size:' + fs + 'px;font-weight:' + fw + '" '
-              + 'title="' + esc(it.q + ' | 出单 ' + it.ord + '（直接' + it.dirOrd + '+连带' + it.indOrd + '）| ACoS ' + it.acos + '% | CVR ' + it.cvr + '% | 建议竞价 ' + fM(it.sugBid, d.sym)) + '" '
-              + 'onclick="S.wcSel=\'' + jsq(it.q) + '\';render()">'
-              + esc(it.q) + '<span class="wc-cnt">' + badgeVal + '</span></span>';
-          }).join('') || '<div class="empty">当前筛选下暂无出单词</div>') + '</div>';
+        // Compact Top-24 High-Signal Tag Strip (readable uniform sizing, click to toggle pick & inspect!)
+        const topStrip = '<div class="card c-pad"><div class="row-b" style="margin-bottom:8px"><span class="b" style="font-size:12.5px">🔥 Top 24 高频出单词速览（点击标签即可勾选/取消，方便快速挑词）</span>'
+          + '<div class="row-w sub" style="gap:10px;font-size:11px"><span style="color:#047857;font-weight:700">● ≤20%暴利</span><span style="color:#0D7A6F;font-weight:700">● 20-35%健康</span><span style="color:#6941C6;font-weight:700">● 高连带</span><span style="color:#B45309;font-weight:700">● &gt;35%偏高</span></div></div>'
+          + '<div style="display:flex;flex-wrap:wrap;gap:6px">'
+          + (fil.slice(0, 24).map(function (it) {
+            const picked = Boolean(S.wcPick[it.q]);
+            const bdCol = (it.indOrd >= 2 && it.haloPct >= 35) ? '#7C3AED' : it.acos <= 20 ? '#047857' : it.acos <= 35 ? '#0D7A6F' : '#B45309';
+            const bgCol = picked ? '#102A27' : (it.acos <= 20 ? '#ECFDF5' : it.acos <= 35 ? '#F0FDFA' : '#FFFBEB');
+            const fgCol = picked ? '#FFFFFF' : bdCol;
+            const badgeV = S.wcMetric === 'sales' ? fM0(it.sales, d.sym) : S.wcMetric === 'indOrd' ? ('连' + it.indOrd) : (it.ord + '单');
+            return '<button style="padding:5px 10px;border-radius:999px;border:1.5px solid ' + (picked ? '#102A27' : bdCol) + ';background:' + bgCol + ';color:' + fgCol + ';font-size:12px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .12s" '
+              + 'title="' + esc(it.q + ' | 出单 ' + it.ord + ' · CVR ' + it.cvr + '% · ACoS ' + it.acos + '% · 建议竞价 ' + fM(it.sugBid, d.sym)) + '" '
+              + 'onclick="S.wcPick[\'' + jsq(it.q) + '\']=!S.wcPick[\'' + jsq(it.q) + '\'];S.wcSel=\'' + jsq(it.q) + '\';render()">'
+              + (picked ? '✓ ' : '') + esc(it.q)
+              + '<span style="font-size:10.5px;opacity:.85;padding:1px 5px;border-radius:999px;background:' + (picked ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.06)') + '">' + badgeV + ' · ' + it.acos + '%</span>'
+              + (!it.alreadyExact ? '<span style="font-size:10px">✨</span>' : '') + '</button>';
+          }).join('') || '<div class="empty" style="width:100%;padding:12px">当前筛选下暂无出单词</div>')
+          + '</div></div>';
 
-        const inspHtml = selObj ? ('<div class="wc-inspect">'
-          + '<div class="row-b" style="gap:12px">'
-          + '<div><div class="b" style="font-size:17px">🔎 ' + esc(selObj.q) + ' '
-          + (selObj.alreadyExact ? '<span class="tag tag-n">已有精准投放</span>' : '<span class="tag tag-ok">✨ 可建精准组</span>')
-          + haloTag(selObj.indOrd, selObj.haloPct) + '</div>'
-          + '<div class="sub" style="margin-top:4px">出单款式：<b>' + esc((selObj.models || []).join(' · ') || selObj.sName || '全店') + '</b>'
-          + (selObj.sampleQ && selObj.sampleQ.length ? (' ｜ 包含搜索词：' + esc(selObj.sampleQ.join(' / '))) : '') + '</div></div>'
-          + '<div class="row-w">'
-          + '<button class="btn btn-sm" onclick="copyTxt(\'' + jsq(selObj.q) + '\',\'出单词\')">📋 复制该词</button>'
-          + '<button class="btn btn-sm btn-p" onclick="exportWcExactBulk(\'' + jsq(selObj.q) + '\',' + (selObj.sugBid || 0.65) + ')">⬇ 导出精准Bulk(' + fM(selObj.sugBid, d.sym) + ')</button>'
-          + '</div></div>'
-          + '<div class="g5" style="margin-top:12px">'
-          + '<div class="stat-box"><div class="l">总出单 (直接 + 连带)</div><div class="v tnum tok">' + selObj.ord + ' 单 <span class="sub">(' + selObj.dirOrd + '+' + selObj.indOrd + ')</span></div></div>'
-          + '<div class="stat-box"><div class="l">广告销售额 / 花费</div><div class="v tnum">' + fM0(selObj.sales, d.sym) + ' <span class="sub">/ ' + fM0(selObj.spn, d.sym) + '</span></div></div>'
-          + '<div class="stat-box"><div class="l">综合 ACoS</div><div class="v tnum ' + (selObj.acos <= 25 ? 'tok' : selObj.acos <= 40 ? 'tw' : 'td') + '">' + selObj.acos + '%</div></div>'
-          + '<div class="stat-box"><div class="l">点击转化率 CVR</div><div class="v tnum">' + selObj.cvr + '% <span class="sub">(' + selObj.cl + '点)</span></div></div>'
-          + '<div class="stat-box"><div class="l">现CPC → 公式建议竞价</div><div class="v tnum" style="font-size:14px">' + bidMoveHtml(selObj.cpc, selObj.sugBid, d.sym) + '</div></div>'
-          + '</div></div>') : '';
-
-        // Top 15 leaderboard table right below for quick comparison
-        const topTbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🏆 Top 20 出单词明细（点击任意词云气泡可聚焦上方详情）</h2></div>'
-          + '<div class="tw"><table class="ct"><thead><tr><th>出单词 / 词根</th><th>总出单 (直接+连带)</th><th>销售额 / 花费</th><th>CVR / ACoS</th><th>现CPC → 建议竞价</th><th>关联款式</th></tr></thead><tbody>'
-          + fil.slice(0, 20).map(function (it) {
-            return '<tr style="cursor:pointer" onclick="S.wcSel=\'' + jsq(it.q) + '\';render()"><td><b>' + esc(it.q) + '</b>' + haloTag(it.indOrd, it.haloPct) + '</td>'
-              + '<td class="tnum"><b class="tok">' + it.ord + '单</b> <span class="sub">(' + it.dirOrd + '直+' + it.indOrd + '连)</span></td>'
-              + '<td class="tnum"><b>' + fM0(it.sales, d.sym) + '</b> <span class="sub">/ ' + fM0(it.spn, d.sym) + '</span></td>'
-              + '<td class="tnum"><b>' + it.cvr + '%</b> · <b class="' + (it.acos <= 25 ? 'tok' : it.acos <= 40 ? 'tw' : 'td') + '">' + it.acos + '%</b></td>'
+        // Full Structured Extraction Table (replaces hard-to-extract giant floating cloud!)
+        const extractTbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📋 出单词结构化提取表（共 ' + fil.length + ' 词 · 勾选后右上角一键复制或批量导出 SP Bulk）</h2>'
+          + '<span class="sub">✨ = 尚未建立精准投放，优先勾选拓词</span></div>'
+          + '<div class="tw" style="max-height:58vh"><table class="ct"><thead><tr>'
+          + '<th style="width:32px">选</th><th>出单词 / 精准状态</th><th>出单 (直接+连带)</th><th>销售额 / 花费</th><th>CVR / ACoS</th><th>现CPC → 建议精准竞价</th><th>关联款号 / 示例词</th><th>单行操作</th>'
+          + '</tr></thead><tbody>'
+          + (fil.slice(0, 80).map(function (it) {
+            const on = Boolean(S.wcPick[it.q]);
+            return '<tr style="' + (on ? 'background:#F0FDFA;' : '') + '">'
+              + '<td><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="S.wcPick[\'' + jsq(it.q) + '\']=this.checked;render()"/></td>'
+              + '<td><div class="b" style="font-size:12.5px">' + esc(it.q) + ' '
+              + (it.alreadyExact ? '<span class="tag tag-n" style="font-size:10px">已有精准</span>' : '<span class="tag tag-ok" style="font-size:10px">✨可建精准</span>')
+              + haloTag(it.indOrd, it.haloPct) + '</div></td>'
+              + '<td class="tnum"><b class="tok">' + it.ord + ' 单</b><div class="sub">' + it.dirOrd + '直 + ' + it.indOrd + '连</div></td>'
+              + '<td class="tnum"><b>' + fM0(it.sales, d.sym) + '</b><div class="sub">花 ' + fM0(it.spn, d.sym) + '</div></td>'
+              + '<td class="tnum"><b>' + it.cvr + '%</b> <span class="sub">(' + it.cl + '点)</span><div class="b ' + (it.acos <= 25 ? 'tok' : it.acos <= 40 ? 'tw' : 'td') + '">ACoS ' + it.acos + '%</div></td>'
               + '<td>' + bidMoveHtml(it.cpc, it.sugBid, d.sym) + '</td>'
-              + '<td class="sub">' + esc((it.models || []).slice(0, 3).join(', ') || it.sName) + '</td></tr>';
-          }).join('') + '</tbody></table></div></div>';
+              + '<td class="sub" style="max-width:210px;white-space:normal"><b>' + esc((it.models || []).slice(0, 4).join(', ') || it.sName) + '</b>'
+              + (it.sampleQ && it.sampleQ.length ? ('<div>' + esc(it.sampleQ.slice(0, 2).join(' / ')) + '</div>') : '') + '</td>'
+              + '<td style="white-space:nowrap"><div class="row-w" style="gap:4px">'
+              + '<button class="btn btn-sm btn-ghost" onclick="copyTxt(\'' + jsq(it.q) + '\',\'出单词\')">📋</button>'
+              + '<button class="btn btn-sm btn-soft" onclick="exportWcExactBulk(\'' + jsq(it.q) + '\',' + (it.sugBid || 0.65) + ')">⬇Bulk</button>'
+              + '</div></td></tr>';
+          }).join('') || '<tr><td colspan="8" class="empty">当前筛选下暂无出单词</td></tr>')
+          + '</tbody></table></div></div>';
 
-        return '<div class="stack">' + subBar + wcCtl + wcSeaBar + cloudHtml + inspHtml + topTbl + '</div>';
+        return '<div class="stack">' + subBar + wcBar + topStrip + extractTbl + '</div>';
       }
 
       // ==================== VIEW 2: COMPETITOR ASIN ATTACK / DEFENSE ====================
@@ -2184,7 +2605,6 @@
       }
 
       // ==================== VIEW 7: ALL CAMPAIGNS TABLE (ENABLED-FIRST + INGOZEN + FORMULA BID + TOS IS) ====================
-      const w = S.adWin;
       const fil = activeCamps.filter(function (c) {
         if (S.adFil === 'inefficient' && c.dg[w].status !== 'inefficient') return false;
         if (S.adFil === 'budget_capped' && c.dg[w].status !== 'budget_capped') return false;
@@ -2193,8 +2613,8 @@
       return '<div class="stack">' + subBar + viz
         + '<div class="row-b"><div class="pills"><button class="pill ' + (S.adFil === 'inefficient' ? 'on-dg' : '') + '" onclick="S.adFil=\'inefficient\';render()">🛑 止损烧钱</button><button class="pill ' + (S.adFil === 'budget_capped' ? 'on-ac' : '') + '" onclick="S.adFil=\'budget_capped\';render()">⚡ 盈利超预算</button><button class="pill ' + (S.adFil === 'all' ? 'on' : '') + '" onclick="S.adFil=\'all\';render()">全部开启(' + activeCamps.length + ')</button></div>'
         + '<div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.adShowPaused ? 'checked' : '') + ' onchange="S.adShowPaused=this.checked;render()"/> 含已暂停(' + pausedCnt + ')</label>'
-        + '<div class="seg" style="width:156px"><button class="seg-b ' + (w === 'd7' ? 'on' : '') + '" onclick="S.adWin=\'d7\';render()">7天</button><button class="seg-b ' + (w === 'd14' ? 'on' : '') + '" onclick="S.adWin=\'d14\';render()">14天</button><button class="seg-b ' + (w === 'd30' ? 'on' : '') + '" onclick="S.adWin=\'d30\';render()">30天</button></div></div></div>'
-        + '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr><th>广告活动 / 阶段</th><th>花费 / 单(连带)</th><th>ACoS (7/14/30d)</th><th>现CPC → 建议竞价</th><th>预算 &amp; 顶位份额</th><th>建议 / 追踪</th></tr></thead><tbody>'
+        + '<span class="sub">当前窗口：<b>' + wLbl + '</b></span></div></div>'
+        + '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr><th>广告活动 / 阶段</th><th>' + wLbl + '花费 / 单(连带)</th><th>ACoS (7/14/30d)</th><th>现CPC → 建议竞价</th><th>预算 &amp; 顶位份额</th><th>建议 / 追踪</th></tr></thead><tbody>'
         + fil.slice(0, 100).map(function (c) {
           const m = c.w[w], dg = c.dg[w];
           const shB = c.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:3px">IG</span>' : '';
@@ -2209,10 +2629,71 @@
         }).join('') + '</tbody></table></div></div></div>';
     }
 
-    // ==================== 3. 50-DAY PACING (FULL-WIDTH 50-DAY DAILY NUMBERS MATRIX + ACTIVE SHIPMENTS) ====================
+    // ==================== 3. 50-DAY PACING + YT/NZ FREIGHT LOGISTICS TRACKER (v5.7) ====================
     function hasSalesOrInbound(p) {
       return Boolean((p.w && p.w.d30 && p.w.d30.vol > 0) || p.vel > 0 || p.inb > 0 || p.avail > 0);
     }
+    async function submitFreightPaste() {
+      const text = String(S.frPasteText || '').trim();
+      if (!text) return toast('请先粘贴 YT（云驼跨境）或 NZ（大货运单）表格内容，或上传 CSV 文件');
+      S.frSyncing = true; render();
+      try {
+        const r = await fetch('/api/freight/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: text, carrier: S.frPasteCarrier || 'AUTO', source: 'ui_paste' }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        S.frPasteText = '';
+        S.frPasteOpen = false;
+        toast('✅ 物流同步成功（' + j.detectedCarrier + '）：解析 ' + j.parsedCount + ' 票（新增 ' + j.added + ' · 更新 ' + j.updated + '），正在刷新预测...');
+        await loadLive(false);
+      } catch (e) {
+        toast('❌ 物流解析失败：' + e.message);
+      } finally {
+        S.frSyncing = false; render();
+      }
+    }
+    function handleFreightFileUpload(inp) {
+      const file = inp && inp.files && inp.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function (ev) {
+        S.frPasteText = String(ev.target.result || '');
+        S.frPasteOpen = true;
+        render();
+        toast('已读取文件「' + file.name + '」，请点击「⚡ 立即解析并同步」');
+      };
+      reader.readAsText(file, 'utf-8');
+    }
+    async function saveInlineFreightEdit(fbaId) {
+      const getVal = function (id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+      const payload = {
+        shipmentId: fbaId,
+        waybillNo: getVal('fr_wb_' + fbaId),
+        status: getVal('fr_st_' + fbaId),
+        latestTrack: getVal('fr_tr_' + fbaId),
+        sailDate: getVal('fr_sail_' + fbaId),
+        portEta: getVal('fr_port_' + fbaId),
+        edd: getVal('fr_edd_' + fbaId),
+      };
+      try {
+        const r = await fetch('/api/freight/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        S.frEditId = '';
+        toast('✅ 已保存 ' + fbaId + ' 物流轨迹与 EDD，50天控速已联动更新');
+        await loadLive(false);
+      } catch (e) {
+        toast('❌ 保存失败：' + e.message);
+      }
+    }
+
     function rPacing(d, sig) {
       const gigaRows = sig.pRows.filter(function (x) { return x.p.store === 'Giga' || x.p.inb > 0 || x.p.avail > 0 || (x.p.w && x.p.w.d30 && x.p.w.d30.vol > 0); });
       const baseRows = gigaRows.filter(function (x) {
@@ -2220,6 +2701,9 @@
         if (!S.pShowZero && !hasSalesOrInbound(x.p)) return false;
         return true;
       });
+      const groupedShips = groupShipmentsById(d.shipments);
+      const arr3Cnt = groupedShips.filter(function (s) { return s.dEta <= 3; }).length;
+      const todayArrCnt = groupedShips.filter(function (s) { return s.dEta === 0; }).length;
 
       const sCnt = {};
       baseRows.forEach(function (x) { sCnt[x.p.seasonId] = (sCnt[x.p.seasonId] || 0) + 1; });
@@ -2229,8 +2713,9 @@
           return '<button class="pill ' + (S.pSea === s.id ? 'on-ac' : '') + '" onclick="S.pSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
         }).join('') + '</div>';
 
-      const ctl = '<div class="row-b"><div class="pills">'
-        + '<button class="pill ' + (S.pMode !== 'shipments' ? 'on-ac' : '') + '" onclick="S.pMode=\'matrix\';render()">📅 50天每日库存数字表</button>'
+      const ctl = '<div class="row-b" style="flex-wrap:wrap;gap:8px"><div class="pills">'
+        + '<button class="pill ' + (S.pMode === 'matrix' ? 'on-ac' : '') + '" onclick="S.pMode=\'matrix\';render()">📅 50天每日库存数字表</button>'
+        + '<button class="pill ' + (S.pMode === 'freight' ? 'on-ac' : '') + '" onclick="S.pMode=\'freight\';render()">🚛 物流信息跟进 YT/NZ <span class="pcnt">' + groupedShips.length + (todayArrCnt > 0 ? (' · 🔴' + todayArrCnt) : '') + '</span></button>'
         + '<button class="pill ' + (S.pMode === 'shipments' ? 'on' : '') + '" onclick="S.pMode=\'shipments\';render()">🚢 在途货件改天数 (' + d.shipments.length + ')</button>'
         + '</div><div class="row-w">'
         + '<button class="btn btn-sm ' + (S.pFil === 'urgent' ? 'btn-dg' : '') + '" onclick="S.pFil=(S.pFil===\'urgent\'?\'all\':\'urgent\');render()">' + (S.pFil === 'urgent' ? '🚨 仅看需控速 (已开)' : '只看需控速') + '</button>'
@@ -2240,12 +2725,151 @@
         + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.pShowZero ? 'checked' : '') + ' onchange="S.pShowZero=this.checked;render()"/> 含0销0在途</label>'
         + '<input data-fk="p_q" class="ctl" style="width:145px;padding:4px 8px" value="' + esc(S.pQ) + '" oninput="onSearchInp(function(){S.pQ=event.target.value})" oncompositionend="window._ime=false;S.pQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
 
+      // ==================== SUB-VIEW: YT / NZ FREIGHT LOGISTICS TRACKER ====================
+      if (S.pMode === 'freight') {
+        const ytCnt = groupedShips.filter(function (s) { return s.carrier === 'YT'; }).length;
+        const nzCnt = groupedShips.filter(function (s) { return s.carrier === 'NZ'; }).length;
+        const trackedCnt = groupedShips.filter(function (s) { return s.hasFreightTrack; }).length;
+        const sailedCnt = groupedShips.filter(function (s) { return /开船|到港|清关|派送|转运/.test(s.fStatus || '') || Boolean(s.sailDate); }).length;
+        const untrackedCnt = groupedShips.length - trackedCnt;
+        const fq = (S.frQ || '').trim().toLowerCase();
+
+        const filShips = groupedShips.filter(function (sh) {
+          if (S.frCarrier !== 'all' && sh.carrier !== S.frCarrier) return false;
+          if (S.frFil === 'arriving3' && sh.dEta > 3) return false;
+          if (S.frFil === 'sailed' && !(/开船|到港|清关|派送/.test(sh.fStatus || '') || Boolean(sh.sailDate))) return false;
+          if (S.frFil === 'untracked' && sh.hasFreightTrack) return false;
+          if (fq) {
+            const hay = (sh.id + ' ' + sh.name + ' ' + sh.waybillNo + ' ' + sh.destWh + ' ' + sh.fStatus + ' ' + sh.latestTrack + ' ' + sh.skus.map(function (k) { return k.msku + ' ' + k.model; }).join(' ')).toLowerCase();
+            if (hay.indexOf(fq) === -1) return false;
+          }
+          return true;
+        });
+
+        const fMeta = (DATA && DATA.freightMeta) || {};
+        const lastSyncLbl = fMeta.lastSyncAt ? fmtBoardShortTime(fMeta.lastSyncAt) : '尚未同步';
+
+        const frKpi = '<div class="g4">'
+          + '<div class="stat-box"><div class="l">🚛 在途 FBA 货件总数</div><div class="v tnum">' + groupedShips.length + ' <span class="sub">票</span></div><div class="sub">YT 云驼 <b>' + ytCnt + '</b> 票 · NZ 大货 <b>' + nzCnt + '</b> 票</div></div>'
+          + '<div class="stat-box" style="cursor:pointer;' + (todayArrCnt > 0 ? 'border-color:#FCA5A5;background:#FEF2F2' : '') + '" onclick="S.frFil=\'arriving3\';render()"><div class="l">🔴 近 3 天到货（今日标红）</div><div class="v tnum ' + (todayArrCnt > 0 ? 'td' : 'tw') + '">' + arr3Cnt + ' <span class="sub">票</span></div><div class="sub">' + (todayArrCnt > 0 ? ('<b class="td">今日到货 ' + todayArrCnt + ' 票！</b>点此筛选') : '同步货代 EDD 自动触发提醒') + '</div></div>'
+          + '<div class="stat-box"><div class="l">📡 已同步 YT/NZ 轨迹</div><div class="v tnum tok">' + trackedCnt + ' <span class="sub">/ ' + groupedShips.length + ' 票</span></div><div class="sub">最近同步：' + esc(lastSyncLbl) + '</div></div>'
+          + '<div class="stat-box"><div class="l">🚢 已开船 / 到港 / 待同步</div><div class="v tnum tt">' + sailedCnt + ' <span class="sub">票已发船</span></div><div class="sub">未同步轨迹 ' + untrackedCnt + ' 票</div></div>'
+          + '</div>';
+
+        const syncBar = '<div class="card c-pad" style="display:flex;flex-direction:column;gap:9px">'
+          + '<div class="row-b" style="flex-wrap:wrap;gap:8px">'
+          + '<div class="pills">'
+          + '<button class="pill ' + (S.frCarrier === 'all' && S.frFil === 'all' ? 'on' : '') + '" onclick="S.frCarrier=\'all\';S.frFil=\'all\';render()">全部在途 <span class="pcnt">' + groupedShips.length + '</span></button>'
+          + '<button class="pill ' + (S.frCarrier === 'YT' ? 'on-ac' : '') + '" onclick="S.frCarrier=(S.frCarrier===\'YT\'?\'all\':\'YT\');render()">🟦 YT 云驼跨境 <span class="pcnt">' + ytCnt + '</span></button>'
+          + '<button class="pill ' + (S.frCarrier === 'NZ' ? 'on-ac' : '') + '" onclick="S.frCarrier=(S.frCarrier===\'NZ\'?\'all\':\'NZ\');render()">🟧 NZ 大货运单 <span class="pcnt">' + nzCnt + '</span></button>'
+          + '<button class="pill ' + (S.frFil === 'arriving3' ? 'on-dg' : '') + '" onclick="S.frFil=(S.frFil===\'arriving3\'?\'all\':\'arriving3\');render()">🔴 近3天到货 <span class="pcnt">' + arr3Cnt + '</span></button>'
+          + '<button class="pill ' + (S.frFil === 'sailed' ? 'on-ac' : '') + '" onclick="S.frFil=(S.frFil===\'sailed\'?\'all\':\'sailed\');render()">🚢 已开船/到港 <span class="pcnt">' + sailedCnt + '</span></button>'
+          + '<button class="pill ' + (S.frFil === 'untracked' ? 'on' : '') + '" onclick="S.frFil=(S.frFil===\'untracked\'?\'all\':\'untracked\');render()">⏳ 未同步轨迹 <span class="pcnt">' + untrackedCnt + '</span></button>'
+          + '</div>'
+          + '<div class="row-w" style="gap:6px">'
+          + '<input data-fk="fr_q" class="ctl" style="width:185px;padding:4px 8px" value="' + esc(S.frQ) + '" oninput="onSearchInp(function(){S.frQ=event.target.value})" oncompositionend="window._ime=false;S.frQ=this.value;render()" placeholder="搜FBA单号/运单/仓库/款号..." />'
+          + '<button class="btn btn-sm btn-p" onclick="S.frPasteOpen=!S.frPasteOpen;render()">' + (S.frPasteOpen ? '▲ 收起导入框' : '📥 粘贴 / 导入 YT·NZ 物流') + '</button>'
+          + '<button class="btn btn-sm btn-soft" onclick="S.frGuideOpen=!S.frGuideOpen;render()">🧩 浏览器一键插件</button>'
+          + '</div></div>'
+          + (S.frGuideOpen
+            ? ('<div style="padding:10px 12px;border-radius:8px;background:#F0FDFA;border:1px solid #99F6E4;font-size:12px;line-height:1.65">'
+              + '<div class="b" style="margin-bottom:4px">🧩 配套 Chrome / Edge 插件「GooseOps 货代物流同步助手 (YT/NZ)」使用说明</div>'
+              + '<div>1. 浏览器打开 <code>chrome://extensions/</code>（Edge 为 <code>edge://extensions/</code>）→ 打开右上角「开发者模式」→ 点「加载已解压的扩展程序」→ 选择项目目录里的 <b><code>freight-sync-extension</code></b> 文件夹。</div>'
+              + '<div>2. 每天登录 <b>YT 云驼跨境（专线订单）</b> 或 <b>NZ 大货运单（转运中）</b> 后，点浏览器右上角插件图标 → 点「🔄 一键抓取当前页并同步」，插件会自动按 <b>FBA 单号</b> 推送到本机 <code>http://localhost:3456/api/freight/sync</code>！</div>'
+              + '<div>3. 同步后的 <b>货代真实 EDD</b> 会自动覆盖默认 30 天预测，同时更新 <b>50 天断货控速数字表</b> 与 <b>今日聚焦·近 3 天到货提醒</b>！</div></div>')
+            : '')
+          + (S.frPasteOpen
+            ? ('<div style="padding:10px 12px;border-radius:8px;background:var(--subtle);border:1px solid var(--line);display:flex;flex-direction:column;gap:8px">'
+              + '<div class="row-b" style="flex-wrap:wrap;gap:6px"><span class="b" style="font-size:12px">📋 直接在 YT（云驼跨境）或 NZ（大货运单）网页全选复制表格粘贴到下方，或上传货代网页导出的 CSV：</span>'
+              + '<div class="row-w" style="gap:6px">'
+              + '<select class="ctl" style="padding:3px 7px;font-size:12px" onchange="S.frPasteCarrier=this.value">'
+              + '<option value="AUTO"' + (S.frPasteCarrier === 'AUTO' ? ' selected' : '') + '>自动识别 YT / NZ</option>'
+              + '<option value="YT"' + (S.frPasteCarrier === 'YT' ? ' selected' : '') + '>强制按 YT 云驼解析</option>'
+              + '<option value="NZ"' + (S.frPasteCarrier === 'NZ' ? ' selected' : '') + '>强制按 NZ 大货解析</option></select>'
+              + '<label class="btn btn-sm" style="cursor:pointer">📂 选 CSV 文件<input type="file" accept=".csv,.tsv,.txt" style="display:none" onchange="handleFreightFileUpload(this)"/></label>'
+              + '<button class="btn btn-sm btn-p" ' + (S.frSyncing ? 'disabled' : '') + ' onclick="submitFreightPaste()">' + (S.frSyncing ? '⏳ 解析中...' : '⚡ 立即解析并同步') + '</button>'
+              + '</div></div>'
+              + '<textarea class="ctl" rows="4" style="width:100%;font-family:monospace;font-size:11.5px" placeholder="示例：直接从 YT 云驼跨境或 NZ 大货运单页面 Ctrl+A / Ctrl+C 粘贴（自动按 FBA1B0... 单号匹配状态、路由轨迹、开船/到港与 EDD）" oninput="S.frPasteText=this.value">' + esc(S.frPasteText) + '</textarea>'
+              + '</div>')
+            : '')
+          + '</div>';
+
+        const frTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
+          + '<h2>🚛 在途 FBA 物流信息跟进明细（共 ' + filShips.length + ' 票 · YT 云驼 / NZ 大货 · 当天到货标红）</h2>'
+          + '<span class="sub">货代真实 EDD 自动联动 50 天库存表与近 3 天提醒 · 点右侧「✏️」可手动补录</span></div>'
+          + '<div class="tw" style="max-height:66vh"><table class="ct"><thead><tr>'
+          + '<th>货代 / FBA货件号 / 名称</th><th>运单号 / 渠道 / 目的仓</th><th>包含款号 &amp; 总件数</th><th>货代状态 &amp; 最新轨迹</th><th>开船 / 预计到港 / EDD</th><th style="width:76px">操作</th>'
+          + '</tr></thead><tbody>'
+          + (filShips.map(function (sh) {
+            const isRed = sh.dEta === 0;
+            const isOver = sh.dEta < 0;
+            const rowStyle = isRed
+              ? 'background:#FEF2F2;border-left:4px solid #DC2626;'
+              : (isOver ? 'background:#FFF1F2;border-left:4px solid #F43F5E;' : (sh.dEta <= 3 ? 'background:#FFFBEB;' : ''));
+            const editing = S.frEditId === sh.id;
+            const skuChips = sh.skus.slice(0, 5).map(function (k) {
+              return '<span class="tag tag-n" style="font-size:10.5px;margin:1px 3px 1px 0">' + esc(k.model) + '×' + k.qty + '</span>';
+            }).join('') + (sh.skus.length > 5 ? ('<span class="sub">+' + (sh.skus.length - 5) + '款</span>') : '');
+
+            if (editing) {
+              return '<tr style="background:#F0FDFA">'
+                + '<td><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier) + '<b style="font-family:monospace">' + esc(sh.id) + '</b></div><div class="sub">' + esc(sh.name) + '</div></td>'
+                + '<td><input id="fr_wb_' + esc(sh.id) + '" class="ctl" style="width:130px;padding:3px 6px;font-size:11.5px" value="' + esc(sh.waybillNo) + '" placeholder="运单号(NZ/999...)"/><div class="sub" style="margin-top:3px">仓：' + esc(sh.destWh || '—') + '</div></td>'
+                + '<td class="tnum"><b class="tt">' + sh.totalQty + ' 件</b><div class="sub">' + sh.skus.length + ' 款</div></td>'
+                + '<td><select id="fr_st_' + esc(sh.id) + '" class="ctl" style="padding:3px 6px;font-size:11.5px;margin-bottom:4px">'
+                + ['已收货', '已装柜/报关', '已出货', '已开船', '转运中', '已到港', '已清关', '派送中', '已签收'].map(function (st) {
+                  return '<option value="' + st + '"' + ((sh.fStatus || '转运中') === st ? ' selected' : '') + '>' + st + '</option>';
+                }).join('') + '</select>'
+                + '<input id="fr_tr_' + esc(sh.id) + '" class="ctl" style="width:100%;min-width:190px;padding:3px 6px;font-size:11.5px" value="' + esc(sh.latestTrack) + '" placeholder="最新轨迹，如：已开船 预计12/29到港"/></td>'
+                + '<td><div style="display:flex;flex-direction:column;gap:3px;font-size:11px">'
+                + '<label>开船 <input id="fr_sail_' + esc(sh.id) + '" type="date" class="ctl" style="padding:2px 4px;font-size:11px" value="' + esc(sh.sailDate) + '"/></label>'
+                + '<label>到港 <input id="fr_port_' + esc(sh.id) + '" type="date" class="ctl" style="padding:2px 4px;font-size:11px" value="' + esc(sh.portEta) + '"/></label>'
+                + '<label><b>EDD</b> <input id="fr_edd_' + esc(sh.id) + '" type="date" class="ctl" style="padding:2px 4px;font-size:11px" value="' + esc(sh.edd || sh.etaDate) + '"/></label>'
+                + '</div></td>'
+                + '<td><div style="display:flex;flex-direction:column;gap:4px"><button class="btn btn-sm btn-p" onclick="saveInlineFreightEdit(\'' + jsq(sh.id) + '\')">保存</button><button class="btn btn-sm btn-ghost" onclick="S.frEditId=\'\';render()">取消</button></div></td>'
+                + '</tr>';
+            }
+
+            return '<tr style="' + rowStyle + '">'
+              + '<td style="min-width:210px"><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier)
+              + '<b style="font-family:monospace;' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b>'
+              + '<span class="tag tag-n" style="font-size:10px">' + esc(sh.site) + '</span></div>'
+              + '<div class="sub" style="margin-top:2px">' + esc(sh.name) + '</div>'
+              + '<div class="sub">' + esc(sh.store + ' · 建单 ' + sh.cr + ' · ' + sh.st) + '</div></td>'
+              + '<td style="min-width:140px"><div class="b" style="font-family:monospace;font-size:12px">' + esc(sh.waybillNo || '未同步运单号') + '</div>'
+              + '<div class="sub">目的仓：<b>' + esc(sh.destWh || '—') + '</b></div>'
+              + '<div class="sub">' + esc(sh.fService || sh.mode || '—') + '</div></td>'
+              + '<td style="max-width:230px;white-space:normal"><div class="b tnum tt" style="margin-bottom:3px">' + sh.totalQty + ' 件 <span class="sub">(' + sh.skus.length + ' 款)</span></div><div>' + skuChips + '</div></td>'
+              + '<td style="max-width:260px;white-space:normal">'
+              + (sh.hasFreightTrack
+                ? ('<div><span class="tag tag-ac" style="font-size:10.5px">' + esc(sh.fStatus || '转运中') + '</span>' + (sh.latestTrackTime ? (' <span class="sub tnum">' + esc(sh.latestTrackTime) + '</span>') : '') + '</div>'
+                  + '<div style="font-size:12px;margin-top:3px;color:var(--ink)">' + esc(sh.latestTrack || '—') + '</div>'
+                  + (sh.appointmentTime ? ('<div class="sub tok">预约送仓：' + esc(sh.appointmentTime) + '</div>') : ''))
+                : '<span class="sub">尚未同步货代轨迹（可用插件或点上方粘贴同步）</span>')
+              + '</td>'
+              + '<td class="tnum" style="min-width:155px">'
+              + '<div>' + etaAlertTag(sh.dEta) + '</div>'
+              + '<div style="margin-top:3px"><b>EDD ' + esc(sh.etaDate) + '</b>' + (sh.etaSource === 'freight_edd' ? ' <span class="tag tag-ok" style="font-size:9.5px;padding:0 4px">实测</span>' : ' <span class="sub">(+30天)</span>') + '</div>'
+              + (sh.sailDate ? ('<div class="sub">开船：' + esc(sh.sailDate) + '</div>') : '')
+              + (sh.portEta ? ('<div class="sub">到港：' + esc(sh.portEta) + '</div>') : '')
+              + '</td>'
+              + '<td><button class="btn btn-sm btn-ghost" onclick="S.frEditId=\'' + jsq(sh.id) + '\';render()">✏️ 编辑</button></td>'
+              + '</tr>';
+          }).join('') || '<tr><td colspan="6" class="empty">当前筛选下暂无在途 FBA 货件</td></tr>')
+          + '</tbody></table></div></div>';
+
+        return '<div class="stack">' + ctl + frKpi + syncBar + frTable + '</div>';
+      }
+
       if (S.pMode === 'shipments') {
-        return '<div class="stack">' + seasonBar + ctl + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚢 仅展示真实在途货件（已剔除 RECEIVING 接收中 &amp; CLOSED 已关闭 · 默认发货+30天到仓）</h2></div><div class="tw"><table class="ct"><thead><tr><th>货件号 / 店铺</th><th>MSKU</th><th>状态 / 发货日 / 方式</th><th>真在途件数</th><th>在途天数(可改)</th><th>预计到仓日</th></tr></thead><tbody>'
+        return '<div class="stack">' + seasonBar + ctl + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚢 仅展示真实在途货件（已剔除 RECEIVING 接收中 &amp; CLOSED 已关闭 · 当天到货标红 · 货代EDD自动联动）</h2></div><div class="tw"><table class="ct"><thead><tr><th>货代 / 货件号 / 店铺</th><th>MSKU</th><th>状态 / 发货日 / 方式</th><th>真在途件数</th><th>在途天数(可改)</th><th>预计到仓日</th></tr></thead><tbody>'
           + (d.shipments.map(function (sh) {
-            const td = S.ops.shipTd[sh.id] || sh.td || 30;
-            const dEta = Math.max(1, sh.dEta + (td - (sh.td || 30)));
-            return '<tr><td><b>' + esc(sh.id) + '</b><div class="sub">' + esc(sh.store + ' · ' + sh.name) + '</div></td><td><b>' + esc(sh.msku) + '</b></td><td class="tnum"><span class="tag tag-in">' + esc(sh.st) + '</span> ' + esc(sh.cr + ' · ' + sh.mode) + '</td><td class="tnum b tt">' + sh.qty + ' 件</td><td><input type="number" class="ctl tnum" style="width:66px;padding:4px 6px" value="' + td + '" onchange="setShipTd(\'' + esc(sh.id) + '\',this.value)" /> 天</td><td class="tnum b">' + addDaysMD(dEta) + ' (D+' + dEta + ')</td></tr>';
+            const customTd = S.ops.shipTd && S.ops.shipTd[sh.id] ? Number(S.ops.shipTd[sh.id]) : null;
+            const td = customTd || sh.td || 30;
+            const dEta = (sh.etaSource === 'freight_edd' && !customTd) ? sh.dEta : (sh.dEta + (td - (sh.td || 30)));
+            const isRed = dEta === 0;
+            const rowStyle = isRed ? 'background:#FEF2F2;border-left:4px solid #DC2626;' : (dEta < 0 ? 'background:#FFF1F2;' : '');
+            return '<tr style="' + rowStyle + '"><td><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier) + '<b style="' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b></div><div class="sub">' + esc(sh.store + ' · ' + sh.name) + '</div></td><td><b>' + esc(sh.msku) + '</b></td><td class="tnum"><span class="tag tag-in">' + esc(sh.st) + '</span> ' + esc(sh.cr + ' · ' + sh.mode) + '</td><td class="tnum b tt">' + sh.qty + ' 件</td><td><input type="number" class="ctl tnum" style="width:66px;padding:4px 6px" value="' + td + '" onchange="setShipTd(\'' + esc(sh.id) + '\',this.value)" /> 天</td><td class="tnum b">' + etaAlertTag(dEta) + ' <span class="sub">' + (sh.etaSource === 'freight_edd' && !customTd ? sh.etaDate : addDaysMD(dEta)) + '</span></td></tr>';
           }).join('') || '<tr><td colspan="6" class="empty">当前无未接收在途货件</td></tr>') + '</tbody></table></div></div></div>';
       }
 

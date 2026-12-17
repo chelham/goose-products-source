@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>GooseOps 货代同步助手</title>
+<style>
+  body { width: 350px; margin: 0; padding: 14px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #16191D; background: #F7F8FA; font-size: 13px; }
+  h1 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+  .sub { font-size: 11.5px; color: #5C6573; margin-bottom: 12px; }
+  .card { background: #fff; border: 1px solid #E2E6EC; border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  label { display: block; font-size: 11.5px; font-weight: 600; color: #4A5260; margin-bottom: 4px; }
+  input, select { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid #D0D7E2; border-radius: 7px; font-size: 12.5px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  button { flex: 1; padding: 9px 12px; border: none; border-radius: 8px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+  .btn-p { background: #0F766E; color: #fff; }
+  .btn-p:hover { background: #0B5E58; }
+  .btn-p:disabled { opacity: .55; cursor: not-allowed; }
+  .btn-s { background: #fff; color: #16191D; border: 1px solid #D0D7E2; flex: 0 0 auto; }
+  .status { font-size: 12px; line-height: 1.5; padding: 9px 10px; border-radius: 8px; background: #F0F4F8; color: #2D3748; white-space: pre-wrap; }
+  .ok { background: #ECFDF3; color: #067647; border: 1px solid #ABEFC6; }
+  .err { background: #FEF3F2; color: #B42318; border: 1px solid #FECDCA; }
+  .hint { font-size: 11px; color: #6B7280; margin-top: 8px; line-height: 1.5; }
+</style>
+</head>
+<body>
+  <h1>🚛 GooseOps 货代物流同步</h1>
+  <div class="sub">支持 <b>YT 云驼跨境</b> &amp; <b>NZ 大货运单</b>（自动识别 FBA 单号）</div>
+
+  <div class="card">
+    <label>GooseOps 本地/内网地址</label>
+    <input id="apiBase" type="text" placeholder="http://localhost:3456" />
+    <label style="margin-top:8px">当前页面货代类型</label>
+    <select id="carrierHint">
+      <option value="AUTO">自动识别（推荐：同时支持 YT &amp; NZ）</option>
+      <option value="YT">YT — 云驼跨境（专线订单）</option>
+      <option value="NZ">NZ — 大货运单（转运中/已签收）</option>
+    </select>
+    <div class="row">
+      <button id="btnSync" class="btn-p">🔄 一键抓取当前页并同步</button>
+      <button id="btnPing" class="btn-s">测试连接</button>
+    </div>
+  </div>
+
+  <div id="statusBox" class="status">打开 YT 云驼跨境或 NZ 大货运单列表页，点上方按钮即可抓取本页全部 FBA 物流状态、最新轨迹与 EDD。</div>
+  <div class="hint">小技巧：在云驼跨境右下角可切到「1000条/页」，在 NZ 切到「转运中」，一次点同步即可拉完所有在途货件！</div>
+  <script src="popup.js"></script>
+</body>
+</html>

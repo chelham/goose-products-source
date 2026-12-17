@@ -114,7 +114,7 @@ export function computeFutureWindowInfo(season, today = new Date()) {
 /**
  * Parse open FBA shipments (from get_fba_shipment_list) grouped by ASIN for a specific site (sid).
  */
-export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides = {}, today = new Date() }) {
+export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides = {}, freightTracks = {}, today = new Date() }) {
   const byAsin = new Map();
   const flatShipments = [];
 
@@ -125,14 +125,25 @@ export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides
     const statusUpper = String(sh.shipment_status || '').toUpperCase();
     if (String(sh.is_closed) === '1' || !ACTIVE_SHIPMENT_STATUSES.has(statusUpper)) continue;
 
-    const shipmentId = String(sh.shipment_id || sh.id || '');
+    const shipmentId = String(sh.shipment_id || sh.id || '').trim().toUpperCase();
+    const localStaName = String(sh.local_sta_name || sh.shipment_name || shipmentId);
     const createDate = String(sh.gmt_create || sh.create_time || '').slice(0, 10) || today.toISOString().slice(0, 10);
     const override = shipmentOverrides[shipmentId] || null;
+    const freight = freightTracks[shipmentId] || null;
+
+    const carrier = /^YT/i.test(localStaName)
+      ? 'YT'
+      : (/^NZ/i.test(localStaName) ? 'NZ' : (freight?.carrier || 'OTHER'));
+
     const transitDays = override?.transitDays || 30; // Default 30 days arrival per user spec
-    const etaDate = addDaysUtc(createDate, transitDays);
+    const defaultEtaDate = addDaysUtc(createDate, transitDays);
+    const etaDate = (freight?.edd && /^\d{4}-\d{2}-\d{2}$/.test(freight.edd)) ? freight.edd : defaultEtaDate;
     const rawDaysUntil = diffDaysUtc(etaDate, today);
-    const isOverdue = rawDaysUntil <= 0;
-    const daysUntilEta = isOverdue ? 3 : rawDaysUntil; // If already past 30d, expect imminent check-in (~D+3) & flag overdue
+    const isOverdue = rawDaysUntil < 0;
+    const isTodayEta = rawDaysUntil === 0;
+    // Preserve exact 0 for today's arrival (red alert!) and negative for overdue; pacing clamps to day 1..50
+    const daysUntilEta = rawDaysUntil;
+    const destWh = String(freight?.destWh || sh.destination_fulfillment_center_id || '').trim().toUpperCase();
 
     const items = Array.isArray(sh.item_list) ? sh.item_list : [];
     for (const it of items) {
@@ -146,15 +157,30 @@ export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides
 
       const rec = {
         shipmentId,
-        localStaName: String(sh.local_sta_name || sh.shipment_name || shipmentId),
+        localStaName,
+        carrier,
+        destWh,
         status: String(sh.shipment_status || 'IN_TRANSIT'),
-        mode: String(sh.sta_transportation_mode || '海运'),
+        mode: String(sh.sta_transportation_mode || freight?.service || '海运'),
         createDate,
         transitDays,
         customTransit: Boolean(override),
         etaDate,
+        etaSource: freight?.edd ? 'freight_edd' : (override ? 'override' : 'default_30d'),
         daysUntilEta,
+        isTodayEta,
         isOverdue,
+        hasFreightTrack: Boolean(freight),
+        waybillNo: freight?.waybillNo || '',
+        fService: freight?.service || '',
+        fStatus: freight?.status || '',
+        latestTrack: freight?.latestTrack || '',
+        latestTrackTime: freight?.latestTrackTime || '',
+        sailDate: freight?.sailDate || '',
+        portEta: freight?.portEta || '',
+        edd: freight?.edd || '',
+        appointmentTime: freight?.appointmentTime || '',
+        fUpdatedAt: freight?.updatedAt || '',
         asin,
         msku,
         sku: String(it.sku || ''),

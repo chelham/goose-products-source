@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "GooseOps 货代物流同步助手 (YT/NZ)",
+  "version": "1.0.0",
+  "description": "在云驼跨境 (YT) 或大货运单 (NZ) 网页一键抓取当前页 FBA 物流轨迹与 EDD，自动同步到 GooseOps 断货控速看板。",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "http://localhost:*/*",
+    "http://127.0.0.1:*/*",
+    "http://192.168.*:*/*",
+    "http://10.*:*/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "同步 YT/NZ 物流轨迹到 GooseOps"
+  }
+}

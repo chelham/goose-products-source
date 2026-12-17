@@ -15,6 +15,7 @@ import {
   resolvePrincipal,
   indexShipmentsByAsin,
 } from './opsEngine.mjs';
+import { loadFreightTracks } from './freightTracker.mjs';
 
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const CACHE_PATH = path.join(DATA_DIR, 'cache.json');
@@ -1266,15 +1267,17 @@ export class GooseDataService {
       return classifyProductSeason({ item_name: title, categories: [] }, cfg.seasons, null);
     };
 
+    const freightTracks = loadFreightTracks().tracks || {};
+
     const packSite = (d, gigaSid, igSid, igPerf = null, igAds = null) => {
       if (!d) {
-        return { shop: { alias: '未授权', country: 'US', currency: 'USD' }, sym: '$', dr: {}, seasons: [], products: [], shipments: [], ads: { campaigns: [], byAsin: [], roots: [], exp: { head: [], lt: [] }, actionTerms: [], wordCloud: { queries: [], roots: [] }, stockBrake: [], alreadyNegHiddenCnt: 0 } };
+        return { shop: { alias: '未授权', country: 'US', currency: 'USD' }, sym: '$', dr: {}, seasons: [], products: [], shipments: [], ads: { campaigns: [], byAsin: [], roots: [], exp: { head: [], lt: [] }, actionTerms: [], asinTerms: [], convTerms: [], exactNegPool: [], seasonNegPresets: {}, wordCloud: { queries: [], roots: [] }, stockBrake: [], alreadyNegHiddenCnt: 0 } };
       }
       const sym = d.shop.currency === 'CAD' ? 'CA$' : '$';
       const site = d.shop.country;
       const domain = site === 'CA' ? 'amazon.ca' : 'amazon.com';
-      const gigaShipIdx = indexShipmentsByAsin({ rawShipments: allShipments, sid: gigaSid, today });
-      const igShipIdx = igSid ? indexShipmentsByAsin({ rawShipments: allShipments, sid: igSid, today }) : { byAsin: new Map(), flatShipments: [] };
+      const gigaShipIdx = indexShipmentsByAsin({ rawShipments: allShipments, sid: gigaSid, freightTracks, today });
+      const igShipIdx = igSid ? indexShipmentsByAsin({ rawShipments: allShipments, sid: igSid, freightTracks, today }) : { byAsin: new Map(), flatShipments: [] };
 
       const products = d.products.map((p) => {
         const lm = listAgg.get(`${gigaSid}_${p.asin}`);
@@ -1484,13 +1487,25 @@ export class GooseDataService {
         }))
         .sort((a, b) => b.count - a.count || b.maxPur - a.maxPur);
 
-      const shipments = gigaShipIdx.flatShipments.map((sh) => ({
-        id: sh.shipmentId, store: 'Giga', name: (sh.localStaName || '').slice(0, 30), site, msku: sh.msku,
-        st: sh.status, mode: sh.mode, cr: sh.createDate, sh: sh.qtyShipped, rc: sh.qtyReceived, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta,
-      })).concat(igShipIdx.flatShipments.map((sh) => ({
-        id: sh.shipmentId, store: 'InGozen', name: (sh.localStaName || '').slice(0, 30), site, msku: sh.msku,
-        st: sh.status, mode: sh.mode, cr: sh.createDate, sh: sh.qtyShipped, rc: sh.qtyReceived, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta,
-      }))).sort((a, b) => a.dEta - b.dEta);
+      const prodOwnerByAsin = new Map(products.map((p) => [p.asin, p.principal]));
+      const packShip = (sh, storeLabel) => ({
+        id: sh.shipmentId, store: storeLabel, name: (sh.localStaName || '').slice(0, 48), site,
+        msku: sh.msku, asin: sh.asin, model: extractModelCode(sh.msku),
+        owner: prodOwnerByAsin.get(sh.asin) || resolvePrincipal('', sh.msku) || '未分配',
+        carrier: sh.carrier || 'OTHER', destWh: sh.destWh || '',
+        st: sh.status, mode: sh.mode, cr: sh.createDate, sh: sh.qtyShipped, rc: sh.qtyReceived,
+        qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta,
+        etaDate: sh.etaDate || '', etaSource: sh.etaSource || 'default_30d',
+        isTodayEta: Boolean(sh.isTodayEta), isOverdue: Boolean(sh.isOverdue),
+        hasFreightTrack: Boolean(sh.hasFreightTrack),
+        waybillNo: sh.waybillNo || '', fService: sh.fService || '', fStatus: sh.fStatus || '',
+        latestTrack: sh.latestTrack || '', latestTrackTime: sh.latestTrackTime || '',
+        sailDate: sh.sailDate || '', portEta: sh.portEta || '', edd: sh.edd || '',
+        appointmentTime: sh.appointmentTime || '', fUpdatedAt: sh.fUpdatedAt || '',
+      });
+      const shipments = gigaShipIdx.flatShipments.map((sh) => packShip(sh, 'Giga'))
+        .concat(igShipIdx.flatShipments.map((sh) => packShip(sh, 'InGozen')))
+        .sort((a, b) => a.dEta - b.dEta);
 
       // Merge InGozen live ad campaigns & search terms if present!
       const igProdLookup = products
@@ -1603,24 +1618,146 @@ export class GooseDataService {
       }
       stockBrake.sort((a, b) => b.d7Sp - a.d7Sp || b.d30Sp - a.d30Sp);
 
-      // Merge Giga + InGozen terms for Action Desk, Competitor ASIN Attack/Defense, and Converting Word Cloud!
+      // Merge Giga + InGozen terms for Action Desk, Competitor ASIN Attack/Defense, Converting Word Cloud, and Exact Negation!
       const allTerms = [
         ...(d.ads.terms || []).map((t) => ({ ...t, _store: 'Giga' })),
         ...igTermsRaw,
       ];
 
+      const campOwnerById = new Map(allCampaignsFull.map((c) => [String(c.id), c.owner]));
+      const resolveTermOwner = (t) => {
+        const linkedAsin = t.linkedProduct?.asin || (t.attributedAsins || [])[0] || '';
+        const pHit = (linkedAsin && (prodByStoreAsin.get(`${t._store || 'Giga'}:${linkedAsin}`) || prodByAsinAny.get(linkedAsin))) || null;
+        if (pHit?.principal && pHit.principal !== '未分配') return pHit.principal;
+        const cOwn = campOwnerById.get(String(t.campaignId || ''));
+        if (cOwn && cOwn !== '未分配') return cOwn;
+        return resolvePrincipal('', t.linkedProduct?.msku || t.campaignName || '') || '未分配';
+      };
+
+      // Pre-defined Thematic Exact Negation Dictionaries (matches user's Spring G-精准否定 examples:
+      // disney / hanukkah / mrs claus / sewing patterns / dr seuss + cross-season + category mismatch)
+      const THEME_IP_WORDS = [
+        'disney', 'dr seuss', 'seuss', 'grinch', 'mickey', 'minnie', 'snoopy', 'peanuts', 'charlie brown',
+        'barbie', 'harry potter', 'hogwarts', 'star wars', 'yoda', 'darth vader', 'marvel', 'spiderman',
+        'batman', 'superman', 'pokemon', 'pikachu', 'hello kitty', 'taylor swift', 'bluey', 'spongebob',
+        'frozen', 'elsa', 'mario', 'luigi', 'garfield', 'scooby', 'shrek', 'minions', 'wednesday',
+        'beetlejuice', 'jack skellington', 'nightmare before christmas', 'hocus pocus', 'winnie the pooh',
+        'sesame street', 'elmo', 'lorax', 'cat in the hat', 'stitch', 'lilo', 'care bears',
+        'nfl', 'nba', 'mlb', 'ncaa', 'lsu', 'eagles', 'chiefs', 'cowboys', 'steelers', 'packers', 'yankees',
+      ];
+      const THEME_DIY_WORDS = [
+        'sewing pattern', 'sewing patterns', 'sewing', 'pattern', 'patterns', 'crochet', 'knit', 'knitting',
+        'template', 'templates', 'diy', 'tutorial', 'pdf', 'printable', 'svg', 'how to make', 'fabric',
+      ];
+      const THEME_RELIGION_OTHER = [
+        'hanukkah', 'chanukah', 'menorah', 'kwanzaa', 'diwali', 'passover', 'ramadan', 'eid',
+        'oktoberfest', 'juneteenth', 'cinco de mayo', 'mardi gras', 'purim', 'rosh hashanah', 'dia de los muertos',
+      ];
+      const THEME_MISMATCH_WORDS = [
+        'concrete goose', 'cement goose', 'plastic goose', 'goose statue', 'lawn statue', 'statue only',
+        '7 inch', '17 inch', 'desk goose', 'mini goose', 'baby', 'toddler', 'dog', 'cat', 'pet',
+        'plush', 'doll', 'american girl', 'build a bear', 't-shirt', 'tshirt', 'sweatshirt', 'hoodie',
+        'pajamas', 'socks', 'mug', 'tumbler', 'sticker', 'decal', 'doormat', 'pillow', 'blanket', 'ornament',
+      ];
+      const SEASON_OWN_WORDS = {
+        christmas: ['christmas', 'xmas', 'santa', 'mrs claus', 'claus', 'reindeer', 'elf', 'snowman', 'frosty', 'nutcracker', 'gingerbread', 'nativity', 'grinch', 'holiday', 'winter', 'snowflake', 'scarf', 'ugly sweater'],
+        winter: ['winter', 'snow', 'snowman', 'snowflake', 'scarf', 'beanie', 'coat', 'sweater', 'christmas', 'santa', 'mrs claus', 'polar', 'ice'],
+        halloween: ['halloween', 'witch', 'vampire', 'skeleton', 'ghost', 'zombie', 'spooky', 'scary', 'trick or treat', 'pumpkin', 'bat', 'mummy', 'frankenstein', 'dracula'],
+        thanksgiving: ['thanksgiving', 'pilgrim', 'turkey', 'harvest', 'pumpkin', 'autumn', 'fall', 'scarecrow', 'cornucopia'],
+        fall: ['fall', 'autumn', 'pumpkin', 'scarecrow', 'harvest', 'maple', 'leaf', 'leaves', 'thanksgiving', 'pilgrim', 'turkey', 'flannel'],
+        valentine: ['valentine', 'valentines', 'cupid', 'heart', 'hearts', 'love', 'rose', 'kiss', 'galentine', 'be mine'],
+        st_patrick: ['st patrick', 'st patricks', 'saint patrick', 'shamrock', 'leprechaun', 'irish', 'clover', 'lucky', 'green'],
+        easter: ['easter', 'bunny', 'rabbit', 'egg', 'eggs', 'pastel', 'chick', 'peep', 'he is risen'],
+        spring: ['spring', 'floral', 'flower', 'garden', 'gardener', 'bee', 'butterfly', 'rain', 'raincoat', 'frog', 'duck', 'daisy', 'tulip', 'picnic', 'pastel'],
+        patriotic: ['patriotic', '4th of july', 'fourth of july', 'july 4', 'independence', 'uncle sam', 'americana', 'usa', 'american flag', 'memorial', 'veterans', 'red white blue'],
+        summer: ['summer', 'beach', 'hawaiian', 'luau', 'bikini', 'swimsuit', 'mermaid', 'flamingo', 'pineapple', 'tropical', 'pool', 'sun', 'sunglasses', 'watermelon', 'lemon', 'surfing', 'sailor', 'nautical'],
+        graduation: ['graduation', 'grad', 'graduate', 'class of', 'diploma', 'cap and gown', 'congrats'],
+        evergreen: [],
+      };
+      const ALL_SEASON_CONFLICT_BANK = Object.entries(SEASON_OWN_WORDS);
+      const buildSeasonNegPreset = (seasonId) => {
+        const sid = String(seasonId || 'spring');
+        const own = new Set(SEASON_OWN_WORDS[sid] || []);
+        const cross = [];
+        for (const [otherId, words] of ALL_SEASON_CONFLICT_BANK) {
+          if (otherId === sid || otherId === 'evergreen') continue;
+          // Allow natural adjacent pairs where overlap is expected
+          if ((sid === 'christmas' && otherId === 'winter') || (sid === 'winter' && otherId === 'christmas')) continue;
+          if ((sid === 'fall' && otherId === 'thanksgiving') || (sid === 'thanksgiving' && otherId === 'fall')) continue;
+          for (const w of words) {
+            if (!own.has(w) && !cross.includes(w)) cross.push(w);
+          }
+        }
+        return {
+          ip: THEME_IP_WORDS,
+          diy: THEME_DIY_WORDS,
+          religion: THEME_RELIGION_OTHER,
+          crossSeason: cross,
+          mismatch: THEME_MISMATCH_WORDS,
+        };
+      };
+      const seasonNegPresets = {};
+      for (const s of cfg.seasons || []) {
+        seasonNegPresets[s.id] = {
+          id: s.id,
+          name: s.name,
+          ...buildSeasonNegPreset(s.id),
+        };
+      }
+      if (!seasonNegPresets.spring) {
+        seasonNegPresets.spring = { id: 'spring', name: '春季', ...buildSeasonNegPreset('spring') };
+      }
+
+      const wordMatch = (qLower, phrase) => {
+        const p = String(phrase || '').toLowerCase().trim();
+        if (!p) return false;
+        const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(qLower);
+      };
+
+      const evalThemeConflict = (query, seasonId) => {
+        const ql = String(query || '').toLowerCase().trim();
+        const preset = seasonNegPresets[seasonId] || buildSeasonNegPreset(seasonId);
+        const hits = [];
+        let cat = '';
+        for (const w of preset.ip || THEME_IP_WORDS) {
+          if (wordMatch(ql, w)) { hits.push(w); if (!cat) cat = 'ip'; }
+        }
+        for (const w of preset.diy || THEME_DIY_WORDS) {
+          if (wordMatch(ql, w)) { hits.push(w); if (!cat) cat = 'diy'; }
+        }
+        for (const w of preset.religion || THEME_RELIGION_OTHER) {
+          if (wordMatch(ql, w)) { hits.push(w); if (!cat) cat = 'season'; }
+        }
+        if (seasonId && seasonId !== 'evergreen' && seasonId !== 'unclassified') {
+          for (const w of preset.crossSeason || []) {
+            if (wordMatch(ql, w)) { hits.push(w); if (!cat) cat = 'season'; }
+          }
+        }
+        for (const w of preset.mismatch || THEME_MISMATCH_WORDS) {
+          if (wordMatch(ql, w)) { hits.push(w); if (!cat) cat = 'mismatch'; }
+        }
+        return { conflict: hits.length > 0, cat, hits: [...new Set(hits)].slice(0, 4) };
+      };
+
       let alreadyNegHiddenCnt = 0;
       const actionTerms = [];
+      const exactNegPool = [];
+      const convTerms = [];
+
       for (const t of allTerms) {
+        const owner = resolveTermOwner(t);
+        const impr = Number(t.impressions || 0);
+        const ctr = r2(t.ctr ?? (impr > 0 ? (t.clicks / impr) * 100 : 0));
         const isNegCandidate = t.bucket === 'negate' || t.bucket === 'cross_season' || (t.orders === 0 && t.spends >= 4);
         if (isNegCandidate && t.alreadyNeg) alreadyNegHiddenCnt++;
         if (isNegCandidate || t.isAsinQuery || t.bucket === 'harvest' || t.orders >= 2) {
           actionTerms.push({
-            q: t.query, isAsin: Boolean(t.isAsinQuery), store: t._store || 'Giga',
+            q: t.query, isAsin: Boolean(t.isAsinQuery), store: t._store || 'Giga', owner,
             cid: t.campaignId, cn: (t.campaignName || '').slice(0, 52),
             agid: t.adGroupId, gn: (t.adGroupName || '').slice(0, 44),
             cState: t.campaignState || 'enabled', alreadyNeg: Boolean(t.alreadyNeg),
-            spn: r2(t.spends), cl: t.clicks, ord: t.orders,
+            impr, ctr, spn: r2(t.spends), cl: t.clicks, ord: t.orders,
             dirOrd: t.directOrders || 0, indOrd: t.indirectOrders || 0, haloPct: t.haloPct || 0, isHalo: Boolean(t.isHaloHero),
             sales: r2(t.sales), acos: r1(t.acos), cvr: r1(t.cvr), cpc: r2(t.cpc),
             sugBid: r2(t.suggestedBid), tAcos: r1(t.targetAcos || t.breakEvenAcos),
@@ -1631,8 +1768,37 @@ export class GooseDataService {
             alreadyExact: Boolean(t.alreadyExact),
           });
         }
+
+        // Non-ASIN search terms for Exact Negation workbench & Owner-aware Word Cloud
+        if (!t.isAsinQuery) {
+          const tc = evalThemeConflict(t.query, t.campaignSeasonId);
+          if (tc.conflict || t.clicks >= 5 || ctr >= 12 || (t.orders === 0 && t.spends >= 2)) {
+            exactNegPool.push({
+              q: t.query, store: t._store || 'Giga', site, sym, owner,
+              cid: t.campaignId, cn: (t.campaignName || '').slice(0, 52),
+              agid: t.adGroupId, gn: (t.adGroupName || '').slice(0, 44),
+              cState: t.campaignState || 'enabled', alreadyNeg: Boolean(t.alreadyNeg),
+              impr, cl: t.clicks, ctr, spn: r2(t.spends), ord: t.orders,
+              sales: r2(t.sales), cvr: r1(t.cvr), acos: r1(t.acos), cpc: r2(t.cpc),
+              asin: t.linkedProduct?.asin || (t.attributedAsins || [])[0] || '',
+              msku: t.linkedProduct?.msku || t.linkedProduct?.model || '',
+              sid: t.campaignSeasonId || 'evergreen', sName: t.campaignSeasonName || '未分类',
+              tc: tc.conflict, tcCat: tc.cat, tcHits: tc.hits,
+            });
+          }
+          if ((t.orders || 0) > 0) {
+            convTerms.push({
+              q: String(t.query || '').trim(), store: t._store || 'Giga', owner,
+              ord: t.orders, dirOrd: t.directOrders || 0, indOrd: t.indirectOrders || 0,
+              sales: r2(t.sales), spn: r2(t.spends), cl: t.clicks, impr, ctr,
+              sid: t.campaignSeasonId || 'evergreen', sName: t.campaignSeasonName || '',
+              model: t.linkedProduct?.model || '', alreadyExact: Boolean(t.alreadyExact),
+            });
+          }
+        }
       }
       actionTerms.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || b.spn - a.spn || b.ord - a.ord);
+      exactNegPool.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || b.spn - a.spn || b.cl - a.cl);
 
       // Build Converting-Keywords & Converting-Roots Word Cloud (from ALL orders >= 1 non-ASIN search terms!)
       const WC_GENERIC = new Set([
@@ -1643,21 +1809,21 @@ export class GooseDataService {
       ]);
       const wcQueryMap = new Map();
       const wcRootMap = new Map();
-      for (const t of allTerms) {
-        if (t.isAsinQuery || (t.orders || 0) <= 0) continue;
-        const ql = String(t.query || '').toLowerCase().trim();
+      for (const t of convTerms) {
+        const ql = String(t.q || '').toLowerCase().trim();
         if (!ql) continue;
         if (!wcQueryMap.has(ql)) {
           wcQueryMap.set(ql, {
-            q: t.query.trim(), ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0,
-            sids: new Set(), sName: t.campaignSeasonName || '', models: new Set(), alreadyExact: false,
+            q: t.q, ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0,
+            sids: new Set(), sName: t.sName || '', models: new Set(), owners: new Set(), alreadyExact: false,
           });
         }
         const qe = wcQueryMap.get(ql);
-        qe.ord += t.orders; qe.dirOrd += (t.directOrders || 0); qe.indOrd += (t.indirectOrders || 0);
-        qe.sales += t.sales; qe.spn += t.spends; qe.cl += t.clicks;
-        if (t.campaignSeasonId) qe.sids.add(t.campaignSeasonId);
-        if (t.linkedProduct?.model) qe.models.add(t.linkedProduct.model);
+        qe.ord += t.ord; qe.dirOrd += (t.dirOrd || 0); qe.indOrd += (t.indOrd || 0);
+        qe.sales += t.sales; qe.spn += t.spn; qe.cl += t.cl;
+        if (t.sid) qe.sids.add(t.sid);
+        if (t.model) qe.models.add(t.model);
+        if (t.owner) qe.owners.add(t.owner);
         if (t.alreadyExact) qe.alreadyExact = true;
 
         const toks = ql.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && !WC_GENERIC.has(w));
@@ -1666,15 +1832,16 @@ export class GooseDataService {
           if (!wcRootMap.has(rt)) {
             wcRootMap.set(rt, {
               q: rt, ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0,
-              termCnt: 0, sampleQ: [], sids: new Set(), sName: t.campaignSeasonName || '', models: new Set(),
+              termCnt: 0, sampleQ: [], sids: new Set(), sName: t.sName || '', models: new Set(), owners: new Set(),
             });
           }
           const re = wcRootMap.get(rt);
-          re.ord += t.orders; re.dirOrd += (t.directOrders || 0); re.indOrd += (t.indirectOrders || 0);
-          re.sales += t.sales; re.spn += t.spends; re.cl += t.clicks; re.termCnt += 1;
-          if (re.sampleQ.length < 4 && !re.sampleQ.includes(t.query)) re.sampleQ.push(t.query);
-          if (t.campaignSeasonId) re.sids.add(t.campaignSeasonId);
-          if (t.linkedProduct?.model) re.models.add(t.linkedProduct.model);
+          re.ord += t.ord; re.dirOrd += (t.dirOrd || 0); re.indOrd += (t.indOrd || 0);
+          re.sales += t.sales; re.spn += t.spn; re.cl += t.cl; re.termCnt += 1;
+          if (re.sampleQ.length < 4 && !re.sampleQ.includes(t.q)) re.sampleQ.push(t.q);
+          if (t.sid) re.sids.add(t.sid);
+          if (t.model) re.models.add(t.model);
+          if (t.owner) re.owners.add(t.owner);
         }
       }
       const finalizeWc = (entries, limit) => entries
@@ -1688,7 +1855,7 @@ export class GooseDataService {
           return {
             q: e.q, ord: e.ord, dirOrd: e.dirOrd, indOrd: e.indOrd, haloPct,
             sales: r2(e.sales), spn: r2(e.spn), cl: e.cl, acos, cvr, cpc, sugBid,
-            sids: [...e.sids], sName: e.sName, models: [...e.models].slice(0, 5),
+            sids: [...e.sids], sName: e.sName, models: [...e.models].slice(0, 5), owners: [...(e.owners || [])],
             alreadyExact: Boolean(e.alreadyExact), termCnt: e.termCnt || 1, sampleQ: e.sampleQ || [],
           };
         })
@@ -2061,8 +2228,11 @@ export class GooseDataService {
         ads: {
           campaigns, byAsin, roots,
           exp: { head: packExp(d.ads.expansionPool?.headTerms), lt: packExp(d.ads.expansionPool?.longTailTerms) },
-          actionTerms: actionTerms.filter((t) => !t.isAsin).slice(0, 240),
+          actionTerms: actionTerms.filter((t) => !t.isAsin).slice(0, 260),
           asinTerms,
+          convTerms: convTerms.slice(0, 500),
+          exactNegPool: exactNegPool.slice(0, 600),
+          seasonNegPresets,
           wordCloud,
           stockBrake: stockBrake.slice(0, 60),
           structureAudit,
@@ -2405,7 +2575,7 @@ export class GooseDataService {
       if (!this.v4Sync.version) this.v4Sync.version = 1;
     }
     const bundle = {
-      serverVersion: '5.6',
+      serverVersion: '5.7',
       fx: 0.73,
       baseDate,
       generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),

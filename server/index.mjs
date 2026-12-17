@@ -15,6 +15,12 @@ import {
   updateProcurementBoardConfig,
   pushPoUpdateToBoard,
 } from './procurementBridge.mjs';
+import {
+  loadFreightTracks,
+  parseFreightText,
+  applyFreightRecords,
+  updateFreightTrack,
+} from './freightTracker.mjs';
 
 loadEnv();
 
@@ -33,11 +39,12 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-function sendJson(res, status, data) {
+function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
 }
@@ -131,13 +138,89 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, status: dataService.getSyncStatus() });
     }
 
+    // CORS preflight for local Chrome extension syncing YT/NZ freight portals
+    if (pathname.startsWith('/api/freight/') && req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+      });
+      res.end();
+      return;
+    }
+
+    const freightCors = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    };
+
+    if (pathname === '/api/freight/ping' && req.method === 'GET') {
+      const store = loadFreightTracks();
+      return sendJson(res, 200, {
+        ok: true,
+        app: 'GooseOps 5.7',
+        trackedCount: Object.keys(store.tracks || {}).length,
+        lastSyncAt: store.lastSyncAt,
+      }, freightCors);
+    }
+
+    if (pathname === '/api/freight/tracks' && req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, ...loadFreightTracks() }, freightCors);
+    }
+
+    if (pathname === '/api/freight/sync' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      let records = [];
+      let detectedCarrier = String(body.carrier || 'AUTO').toUpperCase();
+      let warnings = [];
+      if (Array.isArray(body.records)) {
+        records = body.records;
+      } else if (typeof body.text === 'string' && body.text.trim()) {
+        const parsed = parseFreightText(body.text, detectedCarrier);
+        records = parsed.records;
+        detectedCarrier = parsed.detectedCarrier;
+        warnings = parsed.warnings;
+      }
+      if (!records.length) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: warnings[0] || '未解析到有效的 FBA 物流单号，请确认包含 FBA... 单号',
+          warnings,
+        }, freightCors);
+      }
+      const source = String(body.source || (Array.isArray(body.records) ? 'chrome_ext' : 'manual_paste'));
+      const result = applyFreightRecords(records, source);
+      dataService.v4BundleCache = null;
+      return sendJson(res, 200, { ...result, detectedCarrier, parsedCount: records.length, warnings }, freightCors);
+    }
+
+    if (pathname === '/api/freight/update' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = updateFreightTrack(body);
+      if (!result.ok) return sendJson(res, 400, result, freightCors);
+      dataService.v4BundleCache = null;
+      return sendJson(res, 200, result, freightCors);
+    }
+
     if (pathname === '/api/workbench-v4' && req.method === 'GET') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
       const [bundle, procurementBoard] = await Promise.all([
         dataService.getV4Bundle({ forceRefresh: refresh, syncMode: refresh ? 'manual' : 'auto' }),
         fetchProcurementBoardSnapshot({ force: refresh }),
       ]);
-      return sendJson(res, 200, { ...bundle, opsV4: loadOpsV4(), procurementBoard });
+      const fStore = loadFreightTracks();
+      return sendJson(res, 200, {
+        ...bundle,
+        opsV4: loadOpsV4(),
+        procurementBoard,
+        freightMeta: {
+          trackedCount: Object.keys(fStore.tracks || {}).length,
+          lastSyncAt: fStore.lastSyncAt,
+          lastSyncSource: fStore.lastSyncSource,
+          history: (fStore.history || []).slice(0, 8),
+        },
+      });
     }
 
     if (pathname === '/api/procurement-board/sync' && req.method === 'GET') {
