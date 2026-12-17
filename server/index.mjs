@@ -20,6 +20,9 @@ import {
   parseFreightText,
   applyFreightRecords,
   updateFreightTrack,
+  getPublicYtConfig,
+  saveYtConfig,
+  syncYuntuoByFbaIds,
 } from './freightTracker.mjs';
 
 loadEnv();
@@ -203,6 +206,35 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, result, freightCors);
     }
 
+    if (pathname === '/api/freight/yt-config' && req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, ytConfig: getPublicYtConfig() }, freightCors);
+    }
+
+    if (pathname === '/api/freight/yt-config' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const ytConfig = saveYtConfig({
+        account: body.account,
+        secret: body.secret,
+        baseUrl: body.baseUrl,
+      });
+      let syncResult = null;
+      if (body.syncNow && ytConfig.configured) {
+        const ids = Array.isArray(body.fbaIds) && body.fbaIds.length ? body.fbaIds : dataService.getActiveYtFbaIds();
+        syncResult = await syncYuntuoByFbaIds(ids);
+        if (syncResult.ok) dataService.v4BundleCache = null;
+      }
+      return sendJson(res, 200, { ok: true, ytConfig, syncResult }, freightCors);
+    }
+
+    if (pathname === '/api/freight/sync-yt' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const ids = Array.isArray(body.fbaIds) && body.fbaIds.length ? body.fbaIds : dataService.getActiveYtFbaIds();
+      const result = await syncYuntuoByFbaIds(ids);
+      if (!result.ok) return sendJson(res, 400, result, freightCors);
+      dataService.v4BundleCache = null;
+      return sendJson(res, 200, { ...result, ytConfig: getPublicYtConfig() }, freightCors);
+    }
+
     if (pathname === '/api/workbench-v4' && req.method === 'GET') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
       const [bundle, procurementBoard] = await Promise.all([
@@ -218,6 +250,7 @@ const server = http.createServer(async (req, res) => {
           trackedCount: Object.keys(fStore.tracks || {}).length,
           lastSyncAt: fStore.lastSyncAt,
           lastSyncSource: fStore.lastSyncSource,
+          ytConfig: getPublicYtConfig(),
           history: (fStore.history || []).slice(0, 8),
         },
       });

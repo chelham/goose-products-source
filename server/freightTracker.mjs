@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { ROOT_DIR } from './env.mjs';
 
 const FREIGHT_PATH = path.join(ROOT_DIR, 'data', 'freight-tracks.json');
+const FREIGHT_CONFIG_PATH = path.join(ROOT_DIR, 'data', 'freight-config.json');
+const DEFAULT_YT_BASE_URL = 'https://openapi.yjztu.com';
 
 function ensureDataDir() {
   const dir = path.dirname(FREIGHT_PATH);
@@ -373,7 +376,9 @@ export function applyFreightRecords(records = [], source = 'manual_paste') {
       carrier: String(raw.carrier || prev?.carrier || (/^NZ/i.test(raw.waybillNo || '') ? 'NZ' : 'YT')).toUpperCase(),
       waybillNo: String(raw.waybillNo || '').trim() || prev?.waybillNo || '',
       service: String(raw.service || '').trim() || prev?.service || '',
+      cabinetNo: String(raw.cabinetNo || '').trim() || prev?.cabinetNo || '',
       destWh: cleanWhCode(raw.destWh) || prev?.destWh || '',
+      destCity: String(raw.destCity || '').trim() || prev?.destCity || '',
       country: String(raw.country || '').trim() || prev?.country || '',
       status: inferStatusFromTrack(raw.status, latestTrack) || prev?.status || '转运中',
       latestTrack,
@@ -384,6 +389,7 @@ export function applyFreightRecords(records = [], source = 'manual_paste') {
       edd: normalizeDateYmd(raw.edd) || routeInfo.edd || prev?.edd || '',
       appointmentTime: String(raw.appointmentTime || '').trim() || prev?.appointmentTime || '',
       pieces: Number(raw.pieces || 0) || prev?.pieces || 0,
+      pods: Array.isArray(raw.pods) && raw.pods.length ? raw.pods.slice(0, 12) : (prev?.pods || []),
       source,
       updatedAt: nowIso,
     };
@@ -428,3 +434,274 @@ export function updateFreightTrack(patch = {}) {
   saveFreightTracks(store);
   return { ok: true, track: store.tracks[fbaId], tracks: store.tracks };
 }
+
+// ==================== YUNTUO (愿景征途 TMS-OIS) OFFICIAL API CLIENT ====================
+let ytTokenCache = { token: '', fetchedAtMs: 0, account: '' };
+
+export function loadYtConfig() {
+  let fileCfg = {};
+  try {
+    if (fs.existsSync(FREIGHT_CONFIG_PATH)) {
+      fileCfg = JSON.parse(fs.readFileSync(FREIGHT_CONFIG_PATH, 'utf-8')) || {};
+    }
+  } catch {}
+  const account = String(fileCfg.ytAccount || process.env.YT_API_ACCOUNT || '').trim();
+  const secret = String(fileCfg.ytSecret || process.env.YT_API_KEY || '').trim();
+  const baseUrl = String(fileCfg.ytBaseUrl || process.env.YT_API_URL || DEFAULT_YT_BASE_URL).trim().replace(/\/+$/, '');
+  return { account, secret, baseUrl, configured: Boolean(account && secret) };
+}
+
+export function getPublicYtConfig() {
+  const c = loadYtConfig();
+  const masked = c.secret
+    ? (c.secret.length > 8 ? `${c.secret.slice(0, 4)}****${c.secret.slice(-4)}` : '****')
+    : '';
+  return {
+    configured: c.configured,
+    account: c.account,
+    maskedSecret: masked,
+    baseUrl: c.baseUrl,
+  };
+}
+
+export function saveYtConfig({ account, secret, baseUrl } = {}) {
+  const prev = loadYtConfig();
+  const next = {
+    ytAccount: account !== undefined ? String(account).trim() : prev.account,
+    ytSecret: (secret !== undefined && String(secret).trim() && !String(secret).includes('****'))
+      ? String(secret).trim()
+      : prev.secret,
+    ytBaseUrl: (baseUrl !== undefined && String(baseUrl).trim())
+      ? String(baseUrl).trim().replace(/\/+$/, '')
+      : (prev.baseUrl || DEFAULT_YT_BASE_URL),
+    updatedAt: new Date().toISOString(),
+  };
+  ensureDataDir();
+  fs.writeFileSync(FREIGHT_CONFIG_PATH, JSON.stringify(next, null, 2), 'utf-8');
+  ytTokenCache = { token: '', fetchedAtMs: 0, account: '' };
+  return getPublicYtConfig();
+}
+
+function buildYtSignedHeaders({ rawToken, appSecret, formParams = {}, version = '1.0' }) {
+  const ts = Date.now();
+  const nonce = 'slnkda';
+  const tokenObj = { timestamp: ts, nonce, token: rawToken };
+  const tokenB64 = Buffer.from(JSON.stringify(tokenObj), 'utf8').toString('base64');
+  // Official 愿景征途 TMS-OIS 2.3.4 character mask: a->-, c->#, x->^, M->$
+  const maskedToken = tokenB64.replace(/a/g, '-').replace(/c/g, '#').replace(/x/g, '^').replace(/M/g, '$');
+
+  // Official 2.2 signature: sort(formParams + raw headers) -> k=v&... -> Base64 -> MD5(b64 + appSecret).toUpperCase()
+  const signMap = { ...formParams, version, timestamp: String(ts), nonce, token: rawToken };
+  const str = Object.keys(signMap)
+    .filter((k) => signMap[k] !== undefined && signMap[k] !== null && String(signMap[k]) !== '')
+    .sort()
+    .map((k) => `${k}=${signMap[k]}`)
+    .join('&');
+  const b64Str = Buffer.from(str, 'utf8').toString('base64');
+  const sign = crypto.createHash('md5').update(b64Str + appSecret).digest('hex').toUpperCase();
+  return { token: maskedToken, sign, version };
+}
+
+async function getYtAuthToken(cfg, forceRefresh = false) {
+  if (!cfg.configured) throw new Error('尚未配置云驼 API 账号和密钥');
+  if (!forceRefresh && ytTokenCache.token && ytTokenCache.account === cfg.account && (Date.now() - ytTokenCache.fetchedAtMs) < 25 * 60 * 1000) {
+    return ytTokenCache.token;
+  }
+  const fd = new FormData();
+  fd.append('appKey', cfg.account);
+  fd.append('appSecret', cfg.secret);
+  const res = await fetch(`${cfg.baseUrl}/ois/order/getAuth`, { method: 'POST', body: fd });
+  if (!res.ok) throw new Error(`云驼授权 HTTP ${res.status}`);
+  const json = await res.json();
+  if (json?.result_code !== 0 || !json?.body?.token || String(json?.body?.ack) === 'false') {
+    throw new Error(json?.message || '云驼 API 账号或密钥验证失败');
+  }
+  ytTokenCache = { token: json.body.token, fetchedAtMs: Date.now(), account: cfg.account };
+  return ytTokenCache.token;
+}
+
+async function queryYtTraceRaw(cfg, noListArr, retryAuth = true) {
+  const token = await getYtAuthToken(cfg, false);
+  const body1 = JSON.stringify({ queryType: '99', noList: noListArr.join('\n') });
+  const headers = buildYtSignedHeaders({ rawToken: token, appSecret: cfg.secret, formParams: { body1 } });
+  const fd = new FormData();
+  fd.append('body1', body1);
+  const res = await fetch(`${cfg.baseUrl}/tms/expose/queryTraceoutList`, { method: 'POST', headers, body: fd });
+  if (!res.ok) throw new Error(`云驼轨迹查询 HTTP ${res.status}`);
+  const json = await res.json();
+  if ((json?.result_code === 1003 || json?.result_code === 1005) && retryAuth) {
+    await getYtAuthToken(cfg, true);
+    return queryYtTraceRaw(cfg, noListArr, false);
+  }
+  if (json?.result_code !== 0) {
+    throw new Error(json?.message || `云驼接口返回错误码 ${json?.result_code}`);
+  }
+  return Array.isArray(json.body) ? json.body : [];
+}
+
+function fmtCnScanTime(scanTime, tsMs) {
+  if (scanTime) return String(scanTime).replace(/\//g, '-').trim();
+  if (tsMs) {
+    try {
+      const d = new Date(Number(tsMs) + 8 * 3600 * 1000);
+      if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 16).replace('T', ' ');
+    } catch {}
+  }
+  return '';
+}
+
+function parseYtApiItemToTrack(item, fbaId) {
+  const podsRaw = Array.isArray(item.podInfoDTOList) ? item.podInfoDTOList : [];
+  const pods = podsRaw.slice(0, 12).map((p) => ({
+    time: fmtCnScanTime(p.scanTime, p.scanDatetime),
+    status: String(p.scanStatus || p.scanName || '').trim(),
+    remark: String(p.remark || p.scanStatus || p.scanName || '').trim(),
+  }));
+
+  const refYear = new Date().getFullYear();
+  const refMonth = new Date().getMonth() + 1;
+  let sailDate = '';
+  let portEta = '';
+  let appointmentTime = '';
+  let edd = '';
+  let orderDate = '';
+
+  // Pods are newest-first; scan newest-first so latest rescheduled appointment / delayed ETA wins!
+  for (const p of podsRaw) {
+    const st = String(p.scanStatus || p.scanName || '');
+    const rm = String(p.remark || '');
+    const pDate = normalizeDateYmd(p.scanTime || fmtCnScanTime('', p.scanDatetime), refYear, refMonth);
+    const pYear = pDate ? Number(pDate.slice(0, 4)) : refYear;
+    const pMonth = pDate ? Number(pDate.slice(5, 7)) : refMonth;
+
+    if (!orderDate && /收货|入库|下单/.test(st + rm) && pDate) orderDate = pDate;
+
+    // 1) Actual/scheduled delivery appointment ("计划交仓时间" / "亚马逊拒收，新约：2026-12-17" / "计划2026-12-14交仓")
+    if (!appointmentTime && (/交仓|派送|送仓|预约/.test(st + rm))) {
+      const mAppt = rm.match(/(?:新约|当地|计划|预约)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/)
+        || rm.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})/)
+        || rm.match(/(\d{1,2}[-/]\d{1,2})/);
+      const dt = mAppt ? normalizeDateYmd(mAppt[1], pYear, pMonth) : '';
+      if (dt) {
+        appointmentTime = dt;
+        if (!edd) edd = dt;
+      }
+    }
+    if (!edd && /签收|已交仓/.test(st + rm)) {
+      const mDel = rm.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2})/);
+      edd = (mDel ? normalizeDateYmd(mDel[1], pYear, pMonth) : '') || pDate;
+    }
+
+    // 2) Sail date (ETD / 实际开船 / 已开船)
+    if (!sailDate && /开船|ETD/i.test(st + rm)) {
+      const mSail = rm.match(/(?:实际开船时间|ETD|开船时间)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/i)
+        || rm.match(/(\d{1,2}[-/.]\d{1,2})\s*已开船/);
+      if (mSail) sailDate = normalizeDateYmd(mSail[1], pYear, pMonth);
+    }
+
+    // 3) Port ETA (ETA: / 预计到港时间 / 更新预计到港时间 / 预计12/29到港 / 已到港)
+    if (!portEta && /到港|ETA/i.test(st + rm)) {
+      const mPort = rm.match(/(?:更新预计到港时间|预计到港时间|实际到港时间|ETA)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/i)
+        || rm.match(/预计\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)\s*到港/)
+        || rm.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2})\s*已?到港/);
+      if (mPort) portEta = normalizeDateYmd(mPort[1], pYear, pMonth);
+    }
+  }
+
+  const latestStatus = String(item.lastScanStatusName || pods[0]?.status || '').trim() || '转运中';
+  const latestRemark = String(item.lastRemark || pods[0]?.remark || latestStatus).trim();
+  const latestTime = pods[0]?.time || fmtCnScanTime('', item.lastScanDatetime);
+
+  return {
+    shipmentId: fbaId,
+    carrier: 'YT',
+    waybillNo: String(item.jobno || '').trim(),
+    service: String(item.categoryTypeName || '').trim(),
+    cabinetNo: String(item.cabinetNo || '').trim(),
+    destCity: String(item.dest || '').trim(),
+    status: latestStatus,
+    latestTrack: latestRemark,
+    latestTrackTime: latestTime,
+    orderDate,
+    sailDate,
+    portEta,
+    edd,
+    appointmentTime,
+    pieces: Number(item.pcs || 0),
+    pods,
+  };
+}
+
+/**
+ * Automatically query Yuntuo (云驼跨境 / 愿景征途 TMS-OIS) official API by FBA shipment IDs!
+ */
+export async function syncYuntuoByFbaIds(fbaIds = []) {
+  const cfg = loadYtConfig();
+  if (!cfg.configured) {
+    return { ok: false, error: '尚未配置云驼 API 账号或密钥，请先在「配置云驼 API」中填写' };
+  }
+  const uniqIds = [...new Set((fbaIds || []).map((x) => cleanShipmentId(x)).filter(Boolean))];
+  if (!uniqIds.length) {
+    return { ok: false, error: '当前没有在途的 YT FBA 货件可查询' };
+  }
+
+  // Build reverse cache (waybillNo -> fbaId) from existing tracks so blank-referenceno items still match instantly!
+  const existing = loadFreightTracks().tracks || {};
+  const wbToFba = new Map();
+  for (const [id, tr] of Object.entries(existing)) {
+    if (tr?.waybillNo) wbToFba.set(String(tr.waybillNo).trim(), id);
+  }
+
+  const matchedMap = new Map(); // fbaId -> parsed track
+  const unresolved = [];
+
+  // Step 1: Fast batch query in chunks of 15
+  for (let i = 0; i < uniqIds.length; i += 15) {
+    const chunk = uniqIds.slice(i, i + 15);
+    const items = await queryYtTraceRaw(cfg, chunk);
+    for (const item of items) {
+      const explicitFba = cleanShipmentId(item.referenceno || item.refno || '');
+      const cachedFba = (!explicitFba && item.jobno) ? (wbToFba.get(String(item.jobno).trim()) || '') : '';
+      const fbaId = explicitFba || cachedFba;
+      if (fbaId && chunk.includes(fbaId)) {
+        matchedMap.set(fbaId, parseYtApiItemToTrack(item, fbaId));
+      }
+    }
+    for (const id of chunk) {
+      if (!matchedMap.has(id)) unresolved.push(id);
+    }
+  }
+
+  // Step 2: For any FBA IDs where YJZT returned empty referenceno, query 1-by-1 with concurrency 5 (100% exact mapping!)
+  if (unresolved.length > 0) {
+    const CONC = 5;
+    for (let i = 0; i < unresolved.length; i += CONC) {
+      const slice = unresolved.slice(i, i + CONC);
+      await Promise.all(slice.map(async (fbaId) => {
+        try {
+          const items = await queryYtTraceRaw(cfg, [fbaId]);
+          if (items.length > 0) {
+            matchedMap.set(fbaId, parseYtApiItemToTrack(items[0], fbaId));
+          }
+        } catch {}
+      }));
+    }
+  }
+
+  const records = [...matchedMap.values()];
+  if (!records.length) {
+    return { ok: true, queried: uniqIds.length, matched: 0, added: 0, updated: 0, lastSyncAt: new Date().toISOString() };
+  }
+  const saved = applyFreightRecords(records, 'yt_api');
+  return {
+    ok: true,
+    queried: uniqIds.length,
+    matched: records.length,
+    unmatched: uniqIds.length - records.length,
+    added: saved.added,
+    updated: saved.updated,
+    total: saved.total,
+    lastSyncAt: saved.lastSyncAt,
+  };
+}
+

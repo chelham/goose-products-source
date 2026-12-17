@@ -15,7 +15,7 @@ import {
   resolvePrincipal,
   indexShipmentsByAsin,
 } from './opsEngine.mjs';
-import { loadFreightTracks } from './freightTracker.mjs';
+import { loadFreightTracks, syncYuntuoByFbaIds, loadYtConfig } from './freightTracker.mjs';
 
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const CACHE_PATH = path.join(DATA_DIR, 'cache.json');
@@ -194,6 +194,20 @@ export class GooseDataService {
     return this.getSyncStatus();
   }
 
+  getActiveYtFbaIds() {
+    const list = this.cache?.shipmentsCache?.list || [];
+    const ACTIVE = new Set(['IN_TRANSIT', 'SHIPPED', 'WORKING']);
+    const ids = new Set();
+    for (const sh of list) {
+      if (!sh || String(sh.is_closed) === '1') continue;
+      if (!ACTIVE.has(String(sh.shipment_status || '').toUpperCase())) continue;
+      const name = String(sh.local_sta_name || sh.shipment_name || '');
+      const id = String(sh.shipment_id || sh.id || '').trim().toUpperCase();
+      if (id && /^YT/i.test(name)) ids.add(id);
+    }
+    return [...ids];
+  }
+
   triggerBackgroundSync({ source = 'manual', forceAll = false } = {}) {
     if (!this.client.isConfigured()) {
       this.v4Sync.lastSyncError = '未配置 LINGXING_MCP_KEY';
@@ -212,6 +226,19 @@ export class GooseDataService {
     const run = (async () => {
       try {
         console.log(`[GooseOps Sync] Start (${source}, forceAll=${forceAll}) at ${new Date(startedAt).toLocaleTimeString('zh-CN', { hour12: false })}`);
+        if (loadYtConfig().configured) {
+          const ytIds = this.getActiveYtFbaIds();
+          if (ytIds.length) {
+            this.v4Sync.step = `同步云驼 YT 物流轨迹 (${ytIds.length}票)...`;
+            this.v4Sync.progressPct = 10;
+            try {
+              const ytRes = await syncYuntuoByFbaIds(ytIds);
+              if (ytRes.ok) console.log(`[GooseOps YT Sync] Matched ${ytRes.matched}/${ytRes.queried} shipments`);
+            } catch (ytErr) {
+              console.warn(`[GooseOps YT Sync] Skipped: ${ytErr?.message || ytErr}`);
+            }
+          }
+        }
         const bundle = await this.getV4Bundle({
           forceRefresh: true,
           syncMode: forceAll ? 'manual' : 'auto',
@@ -1498,10 +1525,10 @@ export class GooseDataService {
         etaDate: sh.etaDate || '', etaSource: sh.etaSource || 'default_30d',
         isTodayEta: Boolean(sh.isTodayEta), isOverdue: Boolean(sh.isOverdue),
         hasFreightTrack: Boolean(sh.hasFreightTrack),
-        waybillNo: sh.waybillNo || '', fService: sh.fService || '', fStatus: sh.fStatus || '',
+        waybillNo: sh.waybillNo || '', fService: sh.fService || '', cabinetNo: sh.cabinetNo || '', destCity: sh.destCity || '', fStatus: sh.fStatus || '',
         latestTrack: sh.latestTrack || '', latestTrackTime: sh.latestTrackTime || '',
         sailDate: sh.sailDate || '', portEta: sh.portEta || '', edd: sh.edd || '',
-        appointmentTime: sh.appointmentTime || '', fUpdatedAt: sh.fUpdatedAt || '',
+        appointmentTime: sh.appointmentTime || '', pods: Array.isArray(sh.pods) ? sh.pods : [], fUpdatedAt: sh.fUpdatedAt || '',
       });
       const shipments = gigaShipIdx.flatShipments.map((sh) => packShip(sh, 'Giga'))
         .concat(igShipIdx.flatShipments.map((sh) => packShip(sh, 'InGozen')))

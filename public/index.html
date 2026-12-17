@@ -551,7 +551,7 @@
       // Pacing (Season tabs + Model # Asc + 50-day matrix + YT/NZ Freight Logistics Tracker!)
       pSea: 'all', pMode: 'matrix', // matrix | shipments | freight
       pFil: 'all', pShowClear: false, pShowZero: false, pSort: 'num', velMode: 'weighted', pQ: '', pExp: {},
-      frCarrier: 'all', frFil: 'all', frQ: '', frPasteOpen: false, frPasteText: '', frPasteCarrier: 'AUTO', frSyncing: false, frEditId: '', frGuideOpen: false,
+      frCarrier: 'all', frFil: 'all', frQ: '', frPasteOpen: false, frPasteText: '', frPasteCarrier: 'AUTO', frSyncing: false, frYtSyncing: false, frYtCfgOpen: false, frPodOpen: {}, frEditId: '', frGuideOpen: false,
       // Listing (Giga + InGozen, No-image = Future New, Zero Halloween/Fall!)
       lShop: 'all', lScope: 'need_img', // need_img | no_img_all | future_all
       lSea: 'all', lShowReady: false, lQ: '',
@@ -954,10 +954,10 @@
             etaSource: customTd ? 'override' : (sh.etaSource || 'default_30d'),
             isTodayEta: dEta === 0, isOverdue: dEta < 0,
             hasFreightTrack: Boolean(sh.hasFreightTrack),
-            waybillNo: sh.waybillNo || '', fService: sh.fService || '', fStatus: sh.fStatus || '',
+            waybillNo: sh.waybillNo || '', fService: sh.fService || '', cabinetNo: sh.cabinetNo || '', destCity: sh.destCity || '', fStatus: sh.fStatus || '',
             latestTrack: sh.latestTrack || '', latestTrackTime: sh.latestTrackTime || '',
             sailDate: sh.sailDate || '', portEta: sh.portEta || '', edd: sh.edd || '',
-            appointmentTime: sh.appointmentTime || '', fUpdatedAt: sh.fUpdatedAt || '',
+            appointmentTime: sh.appointmentTime || '', pods: Array.isArray(sh.pods) ? sh.pods : [], fUpdatedAt: sh.fUpdatedAt || '',
             totalQty: 0, skus: [],
           };
         }
@@ -2667,6 +2667,55 @@
       };
       reader.readAsText(file, 'utf-8');
     }
+    async function syncYuntuoApi() {
+      if (S.frYtSyncing) return;
+      S.frYtSyncing = true; render();
+      try {
+        const r = await fetch('/api/freight/sync-yt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          if (j.error && j.error.indexOf('未配置') !== -1) S.frYtCfgOpen = true;
+          throw new Error(j.error || ('HTTP ' + r.status));
+        }
+        toast('✅ 云驼 API 同步完成：已按 FBA 单号匹配 ' + j.matched + ' / ' + j.queried + ' 票（更新 ' + j.updated + ' · 新增 ' + j.added + '）');
+        await loadLive(false);
+      } catch (e) {
+        toast('❌ 云驼 API 同步失败：' + e.message);
+      } finally {
+        S.frYtSyncing = false; render();
+      }
+    }
+    async function saveYuntuoApiConfig(syncNow) {
+      const acc = (document.getElementById('ytCfgAccount') || {}).value || '';
+      const sec = (document.getElementById('ytCfgSecret') || {}).value || '';
+      if (!acc.trim()) return toast('请填写云驼 API 账号（如 29626_YJZTCN）');
+      S.frYtSyncing = true; render();
+      try {
+        const r = await fetch('/api/freight/yt-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ account: acc.trim(), secret: sec.trim(), syncNow: Boolean(syncNow) }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        S.frYtCfgOpen = false;
+        if (j.syncResult && j.syncResult.ok) {
+          toast('✅ 云驼 API 已保存并同步完成：匹配 ' + j.syncResult.matched + ' / ' + j.syncResult.queried + ' 票！');
+        } else {
+          toast('✅ 云驼 API 配置已保存');
+        }
+        await loadLive(false);
+      } catch (e) {
+        toast('❌ 保存失败：' + e.message);
+      } finally {
+        S.frYtSyncing = false; render();
+      }
+    }
+
     async function saveInlineFreightEdit(fbaId) {
       const getVal = function (id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
       const payload = {
@@ -2730,30 +2779,31 @@
         const ytCnt = groupedShips.filter(function (s) { return s.carrier === 'YT'; }).length;
         const nzCnt = groupedShips.filter(function (s) { return s.carrier === 'NZ'; }).length;
         const trackedCnt = groupedShips.filter(function (s) { return s.hasFreightTrack; }).length;
-        const sailedCnt = groupedShips.filter(function (s) { return /开船|到港|清关|派送|转运/.test(s.fStatus || '') || Boolean(s.sailDate); }).length;
+        const sailedCnt = groupedShips.filter(function (s) { return /开船|到港|清关|派送|转运|卸船|拆柜|提柜|火车|交仓|签收/.test(s.fStatus || '') || Boolean(s.sailDate); }).length;
         const untrackedCnt = groupedShips.length - trackedCnt;
         const fq = (S.frQ || '').trim().toLowerCase();
 
         const filShips = groupedShips.filter(function (sh) {
           if (S.frCarrier !== 'all' && sh.carrier !== S.frCarrier) return false;
           if (S.frFil === 'arriving3' && sh.dEta > 3) return false;
-          if (S.frFil === 'sailed' && !(/开船|到港|清关|派送/.test(sh.fStatus || '') || Boolean(sh.sailDate))) return false;
+          if (S.frFil === 'sailed' && !(/开船|到港|清关|派送|卸船|拆柜|提柜|火车|交仓|签收/.test(sh.fStatus || '') || Boolean(sh.sailDate))) return false;
           if (S.frFil === 'untracked' && sh.hasFreightTrack) return false;
           if (fq) {
-            const hay = (sh.id + ' ' + sh.name + ' ' + sh.waybillNo + ' ' + sh.destWh + ' ' + sh.fStatus + ' ' + sh.latestTrack + ' ' + sh.skus.map(function (k) { return k.msku + ' ' + k.model; }).join(' ')).toLowerCase();
+            const hay = (sh.id + ' ' + sh.name + ' ' + sh.waybillNo + ' ' + sh.cabinetNo + ' ' + sh.destWh + ' ' + sh.fStatus + ' ' + sh.latestTrack + ' ' + sh.skus.map(function (k) { return k.msku + ' ' + k.model; }).join(' ')).toLowerCase();
             if (hay.indexOf(fq) === -1) return false;
           }
           return true;
         });
 
         const fMeta = (DATA && DATA.freightMeta) || {};
+        const ytCfg = fMeta.ytConfig || { configured: false, account: '', maskedSecret: '' };
         const lastSyncLbl = fMeta.lastSyncAt ? fmtBoardShortTime(fMeta.lastSyncAt) : '尚未同步';
 
         const frKpi = '<div class="g4">'
           + '<div class="stat-box"><div class="l">🚛 在途 FBA 货件总数</div><div class="v tnum">' + groupedShips.length + ' <span class="sub">票</span></div><div class="sub">YT 云驼 <b>' + ytCnt + '</b> 票 · NZ 大货 <b>' + nzCnt + '</b> 票</div></div>'
-          + '<div class="stat-box" style="cursor:pointer;' + (todayArrCnt > 0 ? 'border-color:#FCA5A5;background:#FEF2F2' : '') + '" onclick="S.frFil=\'arriving3\';render()"><div class="l">🔴 近 3 天到货（今日标红）</div><div class="v tnum ' + (todayArrCnt > 0 ? 'td' : 'tw') + '">' + arr3Cnt + ' <span class="sub">票</span></div><div class="sub">' + (todayArrCnt > 0 ? ('<b class="td">今日到货 ' + todayArrCnt + ' 票！</b>点此筛选') : '同步货代 EDD 自动触发提醒') + '</div></div>'
-          + '<div class="stat-box"><div class="l">📡 已同步 YT/NZ 轨迹</div><div class="v tnum tok">' + trackedCnt + ' <span class="sub">/ ' + groupedShips.length + ' 票</span></div><div class="sub">最近同步：' + esc(lastSyncLbl) + '</div></div>'
-          + '<div class="stat-box"><div class="l">🚢 已开船 / 到港 / 待同步</div><div class="v tnum tt">' + sailedCnt + ' <span class="sub">票已发船</span></div><div class="sub">未同步轨迹 ' + untrackedCnt + ' 票</div></div>'
+          + '<div class="stat-box" style="cursor:pointer;' + (todayArrCnt > 0 ? 'border-color:#FCA5A5;background:#FEF2F2' : '') + '" onclick="S.frFil=\'arriving3\';render()"><div class="l">🔴 近 3 天到货（今日标红）</div><div class="v tnum ' + (todayArrCnt > 0 ? 'td' : 'tw') + '">' + arr3Cnt + ' <span class="sub">票</span></div><div class="sub">' + (todayArrCnt > 0 ? ('<b class="td">今日到货 ' + todayArrCnt + ' 票！</b>点此筛选') : '同步货代交仓日/EDD自动触发提醒') + '</div></div>'
+          + '<div class="stat-box"><div class="l">📡 云驼 YT API 直连 &amp; 轨迹</div><div class="v tnum tok">' + trackedCnt + ' <span class="sub">/ ' + groupedShips.length + ' 票</span></div><div class="sub">' + (ytCfg.configured ? ('<b class="tok">✓ API已连 ' + esc(ytCfg.account) + '</b> · ' + esc(lastSyncLbl)) : ('最近同步：' + esc(lastSyncLbl))) + '</div></div>'
+          + '<div class="stat-box"><div class="l">🚢 已开船 / 清关 / 交仓</div><div class="v tnum tt">' + sailedCnt + ' <span class="sub">票在途</span></div><div class="sub">未同步轨迹 ' + untrackedCnt + ' 票</div></div>'
           + '</div>';
 
         const syncBar = '<div class="card c-pad" style="display:flex;flex-direction:column;gap:9px">'
@@ -2766,39 +2816,52 @@
           + '<button class="pill ' + (S.frFil === 'sailed' ? 'on-ac' : '') + '" onclick="S.frFil=(S.frFil===\'sailed\'?\'all\':\'sailed\');render()">🚢 已开船/到港 <span class="pcnt">' + sailedCnt + '</span></button>'
           + '<button class="pill ' + (S.frFil === 'untracked' ? 'on' : '') + '" onclick="S.frFil=(S.frFil===\'untracked\'?\'all\':\'untracked\');render()">⏳ 未同步轨迹 <span class="pcnt">' + untrackedCnt + '</span></button>'
           + '</div>'
-          + '<div class="row-w" style="gap:6px">'
-          + '<input data-fk="fr_q" class="ctl" style="width:185px;padding:4px 8px" value="' + esc(S.frQ) + '" oninput="onSearchInp(function(){S.frQ=event.target.value})" oncompositionend="window._ime=false;S.frQ=this.value;render()" placeholder="搜FBA单号/运单/仓库/款号..." />'
-          + '<button class="btn btn-sm btn-p" onclick="S.frPasteOpen=!S.frPasteOpen;render()">' + (S.frPasteOpen ? '▲ 收起导入框' : '📥 粘贴 / 导入 YT·NZ 物流') + '</button>'
-          + '<button class="btn btn-sm btn-soft" onclick="S.frGuideOpen=!S.frGuideOpen;render()">🧩 浏览器一键插件</button>'
+          + '<div class="row-w" style="gap:6px;flex-wrap:wrap">'
+          + '<input data-fk="fr_q" class="ctl" style="width:170px;padding:4px 8px" value="' + esc(S.frQ) + '" oninput="onSearchInp(function(){S.frQ=event.target.value})" oncompositionend="window._ime=false;S.frQ=this.value;render()" placeholder="搜FBA/运单/柜号/仓库..." />'
+          + '<button class="btn btn-sm btn-p" ' + (S.frYtSyncing ? 'disabled' : '') + ' onclick="syncYuntuoApi()">' + (S.frYtSyncing ? '⏳ 正在拉取云驼 API...' : '⚡ 一键同步云驼 YT API') + '</button>'
+          + '<button class="btn btn-sm" onclick="S.frYtCfgOpen=!S.frYtCfgOpen;render()">🔑 云驼API' + (ytCfg.configured ? '(已连)' : '(配置)') + '</button>'
+          + '<button class="btn btn-sm btn-soft" onclick="S.frPasteOpen=!S.frPasteOpen;render()">📥 粘贴/导入 NZ·YT</button>'
+          + '<button class="btn btn-sm btn-ghost" onclick="S.frGuideOpen=!S.frGuideOpen;render()">🧩 NZ插件</button>'
           + '</div></div>'
+          + (S.frYtCfgOpen
+            ? ('<div style="padding:10px 12px;border-radius:8px;background:#EFF6FF;border:1px solid #BFDBFE;display:flex;flex-direction:column;gap:8px;font-size:12px">'
+              + '<div class="row-b"><span><b>🔑 云驼跨境（愿景征途 TMS-OIS）官方 API 配置</b> · 每 30 分钟随领星自动拉取全部在途 YT FBA 货件</span>'
+              + (ytCfg.configured ? ('<span class="tag tag-ok">✓ 已连接：' + esc(ytCfg.account) + '</span>') : '<span class="tag tag-wn">未配置</span>') + '</div>'
+              + '<div class="row-w" style="gap:8px;flex-wrap:wrap">'
+              + '<label class="row-w" style="gap:5px">API账号 <input id="ytCfgAccount" class="ctl" style="width:180px;padding:4px 8px" value="' + esc(ytCfg.account) + '" placeholder="如 29626_YJZTCN" /></label>'
+              + '<label class="row-w" style="gap:5px">API密钥 <input id="ytCfgSecret" type="password" class="ctl" style="width:240px;padding:4px 8px" value="" placeholder="' + (ytCfg.maskedSecret ? ('已保存(' + esc(ytCfg.maskedSecret) + ')，留空保持不变') : '填入32位API密钥') + '" /></label>'
+              + '<button class="btn btn-sm btn-p" ' + (S.frYtSyncing ? 'disabled' : '') + ' onclick="saveYuntuoApiConfig(true)">💾 保存并立即同步</button>'
+              + '<button class="btn btn-sm btn-ghost" onclick="S.frYtCfgOpen=false;render()">收起</button>'
+              + '</div></div>')
+            : '')
           + (S.frGuideOpen
             ? ('<div style="padding:10px 12px;border-radius:8px;background:#F0FDFA;border:1px solid #99F6E4;font-size:12px;line-height:1.65">'
-              + '<div class="b" style="margin-bottom:4px">🧩 配套 Chrome / Edge 插件「GooseOps 货代物流同步助手 (YT/NZ)」使用说明</div>'
-              + '<div>1. 浏览器打开 <code>chrome://extensions/</code>（Edge 为 <code>edge://extensions/</code>）→ 打开右上角「开发者模式」→ 点「加载已解压的扩展程序」→ 选择项目目录里的 <b><code>freight-sync-extension</code></b> 文件夹。</div>'
-              + '<div>2. 每天登录 <b>YT 云驼跨境（专线订单）</b> 或 <b>NZ 大货运单（转运中）</b> 后，点浏览器右上角插件图标 → 点「🔄 一键抓取当前页并同步」，插件会自动按 <b>FBA 单号</b> 推送到本机 <code>http://localhost:3456/api/freight/sync</code>！</div>'
-              + '<div>3. 同步后的 <b>货代真实 EDD</b> 会自动覆盖默认 30 天预测，同时更新 <b>50 天断货控速数字表</b> 与 <b>今日聚焦·近 3 天到货提醒</b>！</div></div>')
+              + '<div class="b" style="margin-bottom:4px">🧩 配套 Chrome / Edge 插件「GooseOps 货代物流同步助手 (NZ/YT)」使用说明</div>'
+              + '<div>1. YT 云驼已支持 <b>官方 API 自动按 FBA 单号拉取</b>（无需手动打开网页）；NZ 大货运单可使用本插件一键抓取。</div>'
+              + '<div>2. 浏览器打开 <code>chrome://extensions/</code>（Edge 为 <code>edge://extensions/</code>）→ 打开右上角「开发者模式」→「加载已解压的扩展程序」→ 选择项目目录里的 <b><code>freight-sync-extension</code></b>。</div>'
+              + '<div>3. 登录 <b>NZ 大货运单（转运中）</b> 后点右上角插件 →「🔄 一键抓取当前页并同步」，自动推送到本机 <code>http://localhost:3456/api/freight/sync</code>！</div></div>')
             : '')
           + (S.frPasteOpen
             ? ('<div style="padding:10px 12px;border-radius:8px;background:var(--subtle);border:1px solid var(--line);display:flex;flex-direction:column;gap:8px">'
-              + '<div class="row-b" style="flex-wrap:wrap;gap:6px"><span class="b" style="font-size:12px">📋 直接在 YT（云驼跨境）或 NZ（大货运单）网页全选复制表格粘贴到下方，或上传货代网页导出的 CSV：</span>'
+              + '<div class="row-b" style="flex-wrap:wrap;gap:6px"><span class="b" style="font-size:12px">📋 直接在 NZ（大货运单）或 YT（云驼跨境）网页全选复制表格粘贴到下方，或上传导出 CSV：</span>'
               + '<div class="row-w" style="gap:6px">'
               + '<select class="ctl" style="padding:3px 7px;font-size:12px" onchange="S.frPasteCarrier=this.value">'
               + '<option value="AUTO"' + (S.frPasteCarrier === 'AUTO' ? ' selected' : '') + '>自动识别 YT / NZ</option>'
-              + '<option value="YT"' + (S.frPasteCarrier === 'YT' ? ' selected' : '') + '>强制按 YT 云驼解析</option>'
-              + '<option value="NZ"' + (S.frPasteCarrier === 'NZ' ? ' selected' : '') + '>强制按 NZ 大货解析</option></select>'
+              + '<option value="NZ"' + (S.frPasteCarrier === 'NZ' ? ' selected' : '') + '>强制按 NZ 大货解析</option>'
+              + '<option value="YT"' + (S.frPasteCarrier === 'YT' ? ' selected' : '') + '>强制按 YT 云驼解析</option></select>'
               + '<label class="btn btn-sm" style="cursor:pointer">📂 选 CSV 文件<input type="file" accept=".csv,.tsv,.txt" style="display:none" onchange="handleFreightFileUpload(this)"/></label>'
               + '<button class="btn btn-sm btn-p" ' + (S.frSyncing ? 'disabled' : '') + ' onclick="submitFreightPaste()">' + (S.frSyncing ? '⏳ 解析中...' : '⚡ 立即解析并同步') + '</button>'
               + '</div></div>'
-              + '<textarea class="ctl" rows="4" style="width:100%;font-family:monospace;font-size:11.5px" placeholder="示例：直接从 YT 云驼跨境或 NZ 大货运单页面 Ctrl+A / Ctrl+C 粘贴（自动按 FBA1B0... 单号匹配状态、路由轨迹、开船/到港与 EDD）" oninput="S.frPasteText=this.value">' + esc(S.frPasteText) + '</textarea>'
+              + '<textarea class="ctl" rows="4" style="width:100%;font-family:monospace;font-size:11.5px" placeholder="示例：直接从 NZ 大货运单或 YT 云驼页面 Ctrl+A / Ctrl+C 粘贴（自动按 FBA1B0... 单号匹配）" oninput="S.frPasteText=this.value">' + esc(S.frPasteText) + '</textarea>'
               + '</div>')
             : '')
           + '</div>';
 
         const frTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
-          + '<h2>🚛 在途 FBA 物流信息跟进明细（共 ' + filShips.length + ' 票 · YT 云驼 / NZ 大货 · 当天到货标红）</h2>'
-          + '<span class="sub">货代真实 EDD 自动联动 50 天库存表与近 3 天提醒 · 点右侧「✏️」可手动补录</span></div>'
+          + '<h2>🚛 在途 FBA 物流信息跟进明细（共 ' + filShips.length + ' 票 · YT API直连 / NZ 同步 · 当天到货标红）</h2>'
+          + '<span class="sub">云驼计划交仓日/实测EDD自动联动 50 天控速与近 3 天提醒 · 点「📜 节点」看全链路轨迹</span></div>'
           + '<div class="tw" style="max-height:66vh"><table class="ct"><thead><tr>'
-          + '<th>货代 / FBA货件号 / 名称</th><th>运单号 / 渠道 / 目的仓</th><th>包含款号 &amp; 总件数</th><th>货代状态 &amp; 最新轨迹</th><th>开船 / 预计到港 / EDD</th><th style="width:76px">操作</th>'
+          + '<th>货代 / FBA货件号 / 名称</th><th>运单号 / 柜号 / 渠道 / 目的仓</th><th>包含款号 &amp; 总件数</th><th>货代状态 &amp; 最新轨迹（可展开节点）</th><th>开船 / 预计到港 / EDD</th><th style="width:76px">操作</th>'
           + '</tr></thead><tbody>'
           + (filShips.map(function (sh) {
             const isRed = sh.dEta === 0;
@@ -2807,6 +2870,7 @@
               ? 'background:#FEF2F2;border-left:4px solid #DC2626;'
               : (isOver ? 'background:#FFF1F2;border-left:4px solid #F43F5E;' : (sh.dEta <= 3 ? 'background:#FFFBEB;' : ''));
             const editing = S.frEditId === sh.id;
+            const podOpen = Boolean(S.frPodOpen && S.frPodOpen[sh.id]);
             const skuChips = sh.skus.slice(0, 5).map(function (k) {
               return '<span class="tag tag-n" style="font-size:10.5px;margin:1px 3px 1px 0">' + esc(k.model) + '×' + k.qty + '</span>';
             }).join('') + (sh.skus.length > 5 ? ('<span class="sub">+' + (sh.skus.length - 5) + '款</span>') : '');
@@ -2817,7 +2881,7 @@
                 + '<td><input id="fr_wb_' + esc(sh.id) + '" class="ctl" style="width:130px;padding:3px 6px;font-size:11.5px" value="' + esc(sh.waybillNo) + '" placeholder="运单号(NZ/999...)"/><div class="sub" style="margin-top:3px">仓：' + esc(sh.destWh || '—') + '</div></td>'
                 + '<td class="tnum"><b class="tt">' + sh.totalQty + ' 件</b><div class="sub">' + sh.skus.length + ' 款</div></td>'
                 + '<td><select id="fr_st_' + esc(sh.id) + '" class="ctl" style="padding:3px 6px;font-size:11.5px;margin-bottom:4px">'
-                + ['已收货', '已装柜/报关', '已出货', '已开船', '转运中', '已到港', '已清关', '派送中', '已签收'].map(function (st) {
+                + ['已收货', '已装柜/报关', '国内报关放行', '已出货', '已开船', '转运中', '已到港', '已卸船', '已清关', '已提柜', '已拆柜', '计划交仓时间', '派送中', '货物已签收'].map(function (st) {
                   return '<option value="' + st + '"' + ((sh.fStatus || '转运中') === st ? ' selected' : '') + '>' + st + '</option>';
                 }).join('') + '</select>'
                 + '<input id="fr_tr_' + esc(sh.id) + '" class="ctl" style="width:100%;min-width:190px;padding:3px 6px;font-size:11.5px" value="' + esc(sh.latestTrack) + '" placeholder="最新轨迹，如：已开船 预计12/29到港"/></td>'
@@ -2830,22 +2894,35 @@
                 + '</tr>';
             }
 
+            const pods = Array.isArray(sh.pods) ? sh.pods : [];
+            const podsHtml = (podOpen && pods.length)
+              ? ('<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:rgba(15,118,110,.05);border:1px solid #CCFBF1;font-size:11px;display:flex;flex-direction:column;gap:3px">'
+                + pods.slice(0, 8).map(function (pd) {
+                  return '<div><span class="sub tnum">' + esc(pd.time) + '</span> <b>[' + esc(pd.status) + ']</b> ' + esc(pd.remark) + '</div>';
+                }).join('') + '</div>')
+              : '';
+
             return '<tr style="' + rowStyle + '">'
               + '<td style="min-width:210px"><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier)
               + '<b style="font-family:monospace;' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b>'
               + '<span class="tag tag-n" style="font-size:10px">' + esc(sh.site) + '</span></div>'
               + '<div class="sub" style="margin-top:2px">' + esc(sh.name) + '</div>'
               + '<div class="sub">' + esc(sh.store + ' · 建单 ' + sh.cr + ' · ' + sh.st) + '</div></td>'
-              + '<td style="min-width:140px"><div class="b" style="font-family:monospace;font-size:12px">' + esc(sh.waybillNo || '未同步运单号') + '</div>'
-              + '<div class="sub">目的仓：<b>' + esc(sh.destWh || '—') + '</b></div>'
+              + '<td style="min-width:155px"><div class="b" style="font-family:monospace;font-size:12px">' + esc(sh.waybillNo || '未同步运单号') + '</div>'
+              + (sh.cabinetNo ? ('<div class="sub">柜号：<b style="font-family:monospace">' + esc(sh.cabinetNo) + '</b></div>') : '')
+              + '<div class="sub">目的仓：<b>' + esc(sh.destWh || '—') + '</b>' + (sh.destCity ? (' (' + esc(sh.destCity) + ')') : '') + '</div>'
               + '<div class="sub">' + esc(sh.fService || sh.mode || '—') + '</div></td>'
-              + '<td style="max-width:230px;white-space:normal"><div class="b tnum tt" style="margin-bottom:3px">' + sh.totalQty + ' 件 <span class="sub">(' + sh.skus.length + ' 款)</span></div><div>' + skuChips + '</div></td>'
-              + '<td style="max-width:260px;white-space:normal">'
+              + '<td style="max-width:225px;white-space:normal"><div class="b tnum tt" style="margin-bottom:3px">' + sh.totalQty + ' 件 <span class="sub">(' + sh.skus.length + ' 款)</span></div><div>' + skuChips + '</div></td>'
+              + '<td style="max-width:280px;white-space:normal">'
               + (sh.hasFreightTrack
-                ? ('<div><span class="tag tag-ac" style="font-size:10.5px">' + esc(sh.fStatus || '转运中') + '</span>' + (sh.latestTrackTime ? (' <span class="sub tnum">' + esc(sh.latestTrackTime) + '</span>') : '') + '</div>'
+                ? ('<div class="row-w" style="gap:5px;flex-wrap:wrap"><span class="tag ' + (/签收|交仓/.test(sh.fStatus || '') ? 'tag-ok' : 'tag-ac') + '" style="font-size:10.5px">' + esc(sh.fStatus || '转运中') + '</span>'
+                  + (sh.latestTrackTime ? ('<span class="sub tnum">' + esc(sh.latestTrackTime) + '</span>') : '')
+                  + (pods.length > 1 ? ('<button class="btn btn-sm btn-ghost" style="padding:1px 5px;font-size:10.5px" onclick="S.frPodOpen[\'' + jsq(sh.id) + '\']=!S.frPodOpen[\'' + jsq(sh.id) + '\'];render()">' + (podOpen ? '▲ 收起' : ('📜 ' + pods.length + '节点')) + '</button>') : '')
+                  + '</div>'
                   + '<div style="font-size:12px;margin-top:3px;color:var(--ink)">' + esc(sh.latestTrack || '—') + '</div>'
-                  + (sh.appointmentTime ? ('<div class="sub tok">预约送仓：' + esc(sh.appointmentTime) + '</div>') : ''))
-                : '<span class="sub">尚未同步货代轨迹（可用插件或点上方粘贴同步）</span>')
+                  + (sh.appointmentTime ? ('<div class="sub tok"><b>预约/计划交仓：' + esc(sh.appointmentTime) + '</b></div>') : '')
+                  + podsHtml)
+                : '<span class="sub">' + (sh.carrier === 'YT' ? '点上方「⚡ 一键同步云驼 YT API」自动拉取' : '尚未同步轨迹（可用插件或点上方粘贴同步）') + '</span>')
               + '</td>'
               + '<td class="tnum" style="min-width:155px">'
               + '<div>' + etaAlertTag(sh.dEta) + '</div>'

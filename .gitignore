@@ -5,5 +5,7 @@ data/cache.json
 data/user-config.json
 data/ops-store.json
 data/ops-v4.json
+data/freight-tracks.json
+data/freight-config.json
 .DS_Store
 *.log
