@@ -424,7 +424,7 @@
       <div class="brand">
         <div class="logo">G</div>
         <div>
-          <div class="brand-t">GooseOps 5.7</div>
+          <div class="brand-t">GooseOps 5.8</div>
           <div class="brand-s">Giga + InGozen 双店</div>
         </div>
       </div>
@@ -562,8 +562,16 @@
       prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
       // Full-Chain Inventory & Procurement Ledger + Pure Logistics Tracking Sub-view
       inv: { view: 'ledger', sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false, poCode: '', poFilter: 'all', logStage: 'all', logSort: 'date_asc', logSea: 'all', logQ: '', logHideTail: true, logShowOver90: false },
-      // Promo-to-Peak Demand Forecast, Stock Audit, Dual-Site Allocation & Profit Projection (v5.1)
-      fc: { scen: 'base', sea: 'all', act: 'all', sort: 'gp_uncap', scope: 'future', q: '', uncensored: true },
+      // Promo-to-Peak Demand Forecast, Stock Audit, Dual-Site Allocation, Profit Projection & 7d/14d New-Product Reaction Restock (v5.8)
+      fc: {
+        mode: 'full', // full | early
+        scen: 'base', sea: 'all', act: 'all', sort: 'gp_uncap', scope: 'future', q: '', uncensored: true,
+        earlyWin: 'auto', // auto | d7 | d14
+        earlyScope: 'new14', // new14 | active30 | future_all
+        earlySea: 'all', earlyTier: 'all', earlyShip: 'all', earlySort: 'add_desc', earlyQ: '',
+        earlyBenchOpen: false, earlySimOpen: false,
+        sim: { seasonId: 'spring', winDays: 7, vol: 12, sess: 85, ctr: 1.6, preM: 38, nat: 20, tacos: 24, curSupply: 150, price: 19.99 }
+      },
       // Drawer
       dKey: null, sCost: 0, sSea: 0, sAir: 0
     };
@@ -1070,7 +1078,7 @@
       listing: ['新品图片 & Listing 进度', '定位 Giga + InGozen 双店铺：无主图 SKU 全部视为未来新品，剔除万圣/秋季老品'],
       anomaly: ['利润异常监控（7 / 14 / 30 天订单利润）', '默认聚焦未来窗口期 + 四季常青产品，自动标记订单亏损、低毛利(<15%)与7天毛利骤降'],
       profit: ['新品极速定级与备货（14天100分评分卡 · 7/14/30天）', '基于2026秋冬51款实证模型：五维百分制打分 + 7天S种子预警 + 30天自然流防伪爆款门控'],
-      forecast: ['备货推演 · 阶段单量 · 美加拆仓 · 总毛利预测（双站联动）', '基于2026秋冬回测(-0.2%销量误差)三阶段放量模型：实时体检已下单采购缺口/超备、拆解未发池 US/CA 精确发运件数与全季总毛利'],
+      forecast: ['备货推演 · 新品7/14天反应备货 · 美加拆仓 · 总毛利预测', '含「全季供需推演」与「🌱 新品反应备货建议」：基于2026历史51款首7/14天实测中位 + 季节到达时间与海运/空派交期门控，自动给出精准备货与追单量'],
       pricing: ['新品定价与利润测算（按数字编号排序 · 多后缀取 _ZUHE 最高价）', '直连领星本地产品管理：按 HM/IG 数字编号排序，同编号多后缀自动取 _ZUHE/最高采购价与真实毛重测算定价']
     };
 
@@ -1089,7 +1097,7 @@
         const d = getData();
         if (!d) { document.getElementById('app').innerHTML = '<div class="card c-pad">数据未加载</div>'; return; }
         const root = document.getElementById('app');
-        const viewKey = S.tab + '|' + (S.tab === 'pacing' ? (S.pMode + '|' + S.frFil) : (S.tab === 'ads' ? S.adView : ''));
+        const viewKey = S.tab + '|' + (S.tab === 'pacing' ? (S.pMode + '|' + S.frFil) : (S.tab === 'ads' ? S.adView : (S.tab === 'forecast' ? S.fc.mode : '')));
         const sameView = window._lastRenderView === viewKey;
         const prevWinY = sameView ? (window.scrollY || document.documentElement.scrollTop || 0) : 0;
         const prevTwScrolls = [];
@@ -4306,7 +4314,591 @@
       toast('✅ 已导出 ' + rows.length + ' 款美加拆仓与追单预测清单 CSV');
     }
 
+    // ==================== 5B. NEW PRODUCT 7d/14d EARLY REACTION RESTOCK ADVISOR (v5.8) ====================
+    // Grounded in 2026 Fall/Winter 51-SKU real US lifecycle medians aligned to ad/sales start week (W1=7d, W1-W2=14d)
+    const FC_HIST_BENCH_2026 = {
+      d7: [
+        { tier: 'S',    cls: 'tag-ok',   lbl: '🔥 S级爆款胚',   vol: '23单 (3.3/天)', cvr: '13.1%', ctr: '2.03%', nat: '34%', tacos: '12%', prc: '$20.7', full: '1,250~2,300件', ref: 'HM100041 / HM100035' },
+        { tier: 'A',    cls: 'tag-wn',   lbl: '⭐ A级潜力主力', vol: '5单 (0.7/天)',  cvr: '4.3%',  ctr: '1.96%', nat: '0%',  tacos: '40%', prc: '$20.0', full: '460~750件',     ref: 'HM100040 / HM100051' },
+        { tier: 'TRAP', cls: 'tag-trap', lbl: '⚠️ 伪爆款预警',  vol: '9单 (1.3/天)',  cvr: '4.4%',  ctr: '0.42%', nat: '0%',  tacos: '高烧', prc: '$18.5', full: '毛利仅7%·禁追单', ref: 'HM100037 / HM100060' },
+        { tier: 'B',    cls: 'tag-ac',   lbl: '🟡 B级常规观察', vol: '4单 (0.6/天)',  cvr: '4.9%',  ctr: '0.86%', nat: '5%',  tacos: '35%', prc: '$18.0', full: '180~260件',     ref: '小单试销控险' },
+        { tier: 'C',    cls: 'tag-dg',   lbl: '🔴 C级弱反应',   vol: '≤4单',          cvr: '<5%',   ctr: '<0.8%', nat: '0%',  tacos: '>45%', prc: '$15.0', full: '<100件·止损',   ref: '不补单·清库' }
+      ],
+      d14: [
+        { tier: 'S',    cls: 'tag-ok',   lbl: '🔥 S级爆款胚',   vol: '61单 (4.4/天)', cvr: '11.5%', ctr: '2.49%', nat: '56%', tacos: '17%', prc: '$20.7', full: '1,250~2,300件', ref: 'HM100041 / HM100035' },
+        { tier: 'A',    cls: 'tag-wn',   lbl: '⭐ A级潜力主力', vol: '26单 (1.9/天)', cvr: '8.2%',  ctr: '1.69%', nat: '16%', tacos: '27%', prc: '$20.0', full: '460~750件',     ref: 'HM100040 / HM100051' },
+        { tier: 'TRAP', cls: 'tag-trap', lbl: '⚠️ 伪爆款预警',  vol: '20单 (1.4/天)', cvr: '4.5%',  ctr: '1.04%', nat: '6%',  tacos: '46%', prc: '$18.5', full: '毛利仅7%·禁追单', ref: 'HM100037 / HM100060' },
+        { tier: 'B',    cls: 'tag-ac',   lbl: '🟡 B级常规观察', vol: '13单 (0.9/天)', cvr: '4.8%',  ctr: '1.06%', nat: '14%', tacos: '37%', prc: '$18.0', full: '180~260件',     ref: '小单试销控险' },
+        { tier: 'C',    cls: 'tag-dg',   lbl: '🔴 C级弱反应',   vol: '≤8单',          cvr: '<6.5%', ctr: '<1.2%', nat: '<8%', tacos: '>42%', prc: '$15.0', full: '<100件·止损',   ref: '不补单·清库' }
+      ]
+    };
+
+    function evaluateEarlyReaction(inp) {
+      const meta = FC_SEASON_META[inp.seasonId] || FC_SEASON_META.spring;
+      const winDays = inp.winDays === 7 ? 7 : 14;
+      const dLeft = Math.max(1, Number(inp.dLeft || 90));
+      const scenFactor = Number(inp.scenFactor || 1);
+      const unc = inp.uncensored !== false;
+      const multTable = unc ? FC_TIER_MULT_UNCENSORED : FC_TIER_MULT_HIST;
+
+      // 1. Season arrival lead-time demand factor (off-season launches have much lower baseline search volume!)
+      let earlyFactor = 0.90, phaseLabel = '爬坡前夕(提前2~3月)';
+      if (dLeft >= 130) { earlyFactor = 0.55; phaseLabel = '超早淡季(提前4.5月+)'; }
+      else if (dLeft >= 90) { earlyFactor = 0.72; phaseLabel = '早期预热(提前3~4.5月)'; }
+      else if (dLeft >= 60) { earlyFactor = 0.90; phaseLabel = '爬坡前夕(提前2~3月)'; }
+      else { earlyFactor = 1.15; phaseLabel = '临近旺季(<60天)'; }
+
+      const usVol = Math.max(0, Number(inp.usVol || 0));
+      const caVol = Math.max(0, Number(inp.caVol || 0));
+      const winVol = usVol + caVol;
+      const sess = Math.max(0, Number(inp.sess || 0));
+      const impr = Math.max(0, Number(inp.impr || 0));
+      const ctr = Math.max(0, Number(inp.ctr || 0));
+      const nat = Math.max(0, Math.min(100, Number(inp.nat || 0)));
+      const tacos = Math.max(0, Number(inp.tacos || 0));
+      const price = Math.max(0, Number(inp.price || 19.99));
+      const usAvail = Math.max(0, Number(inp.usAvail != null ? inp.usAvail : 50));
+      const curSupply = Math.max(0, Number(inp.curSupply || 0));
+
+      // Effective pre-ad margin (fallback to cost estimate when profit report hasn't settled on brand-new SKU)
+      let effPreM = Number(inp.preM || 0);
+      let isEstMargin = false;
+      if (effPreM === 0 && price > 5) {
+        const c = Number(inp.cost || 3.5), s = Number(inp.sea || 0.6), f = Number(inp.fba || 4.5);
+        effPreM = Math.round(((price * 0.85 - c - s - f) / price) * 1000) / 10;
+        isEstMargin = true;
+      }
+
+      // Small-sample Bayesian shrinkage on CVR (prevents 2/3 sessions = 66.7% fake explosion)
+      const rawCvr = Number(inp.rawCvr || 0);
+      let effCvr = rawCvr;
+      if (sess > 0) effCvr = Math.round((((usVol + 8 * 0.08) / (sess + 8)) * 100) * 10) / 10;
+      else if (usVol < 5) effCvr = Math.min(rawCvr || 8, 11);
+
+      const isLowSample = winVol < 3 && sess < 25 && impr < 2000;
+      const isThinStock = usAvail <= 8 && usVol >= 3 && effCvr >= 11;
+
+      // 2. 5-Dimension Early Reaction Score (0-100, calibrated to 2026 W1 / W1-W2 medians x earlyFactor)
+      const sVolBench = winDays === 7 ? Math.max(8, Math.round(20 * earlyFactor)) : Math.max(18, Math.round(52 * earlyFactor));
+      const aVolBench = winDays === 7 ? Math.max(3, Math.round(7 * earlyFactor)) : Math.max(8, Math.round(22 * earlyFactor));
+      const adjVol = (usVol + caVol * 0.5) * (isThinStock ? 1.25 : 1.0);
+
+      let volPts = 0;
+      if (adjVol >= sVolBench) volPts = 28 + Math.min(4, ((adjVol / Math.max(1, sVolBench)) - 1) * 4);
+      else if (adjVol >= aVolBench) volPts = 16 + 12 * ((adjVol - aVolBench) / Math.max(1, sVolBench - aVolBench));
+      else volPts = 16 * (adjVol / Math.max(1, aVolBench));
+
+      let cvrPts = 0;
+      if (effCvr >= 15) cvrPts = 24;
+      else if (effCvr >= 11.5) cvrPts = 20;
+      else if (effCvr >= 8) cvrPts = 15;
+      else if (effCvr >= 5) cvrPts = 9;
+      else cvrPts = Math.max(0, (effCvr / 5) * 9);
+
+      let ctrPts = 8;
+      if (impr >= 200 || ctr > 0) {
+        if (ctr >= 2.0) ctrPts = 16;
+        else if (ctr >= 1.4) ctrPts = 13;
+        else if (ctr >= 1.0) ctrPts = 9;
+        else if (ctr >= 0.6) ctrPts = 5;
+        else ctrPts = 1;
+      }
+
+      let mgnPts = 0;
+      if (effPreM >= 40) mgnPts = 18;
+      else if (effPreM >= 32) mgnPts = 15;
+      else if (effPreM >= 25) mgnPts = 11;
+      else if (effPreM >= 20) mgnPts = 6;
+      else mgnPts = 0;
+
+      let natPts = 5;
+      if (winDays === 7) natPts = nat >= 25 ? 10 : nat >= 10 ? 7 : 5;
+      else natPts = nat >= 40 ? 10 : nat >= 20 ? 8 : nat >= 10 ? 5 : 2;
+
+      const score = isLowSample ? null : Math.min(100, Math.round(volPts + cvrPts + ctrPts + mgnPts + natPts));
+
+      // 3. Tier & 2026 Historical Benchmark Match
+      let earlyTier = 'B', tierLabel = '🟡 B级常规观察', tierCls = 'tag-ac', benchSku = '对标2026 B级常规款(小单控险)';
+      const trapVolGate = winDays === 7 ? 8 : 16;
+      const isThinMarginTrap = effPreM < 21;
+      const isWeakTrafficTrap = winDays === 14 && impr >= 3000 && ctr > 0 && ctr < 0.85 && nat < 18;
+      const isHighTacosTrap = winDays === 14 && tacos > 42 && nat < 15;
+
+      if (isLowSample) {
+        earlyTier = 'WAIT'; tierLabel = '🌱 数据积累中'; tierCls = 'tag-in';
+        benchSku = '样本不足(需≥3单或≥25访客)';
+      } else if (winVol >= trapVolGate && (isThinMarginTrap || isWeakTrafficTrap || isHighTacosTrap)) {
+        earlyTier = 'TRAP'; tierLabel = '⚠️ 伪爆款/薄利'; tierCls = 'tag-trap';
+        benchSku = '警示对标2026 HM100037/HM100060';
+      } else if (score >= 74 && effPreM >= 25 && effCvr >= 9.5) {
+        earlyTier = 'S'; tierLabel = '🔥 S级爆款胚'; tierCls = 'tag-ok';
+        benchSku = meta.isLong ? '对标2026 S级 HM100041/HM100049' : '对标2026 S级 HM100035';
+      } else if (score >= 56 && effPreM >= 22) {
+        earlyTier = 'A'; tierLabel = '⭐ A级潜力主力'; tierCls = 'tag-wn';
+        benchSku = '对标2026 A级 HM100040/HM100051';
+      } else if (score >= 40) {
+        earlyTier = 'B'; tierLabel = '🟡 B级常规观察'; tierCls = 'tag-ac';
+        benchSku = '对标2026 B级常规款';
+      } else {
+        earlyTier = 'C'; tierLabel = '🔴 C级弱反应'; tierCls = 'tag-dg';
+        benchSku = '对标2026 C级低效款(严禁追单)';
+      }
+
+      // 4. Blended Full-Season Recommended Qty (Historical 2026 Prior + 3-Stage Velocity Extrapolation)
+      const histFullMap = meta.isLong
+        ? { S: unc ? 2200 : 1750, A: unc ? 750 : 620, TRAP: 320, B: 240, C: 80, WAIT: 200 }
+        : { S: unc ? 1550 : 1200, A: unc ? 560 : 460, TRAP: 260, B: 180, C: 60, WAIT: 150 };
+      const fullSpan = meta.isLong ? 160 : 105;
+      // Back-loaded seasonal curve: power 0.72 captures heavier demand in final 45 days
+      const timeCapture = Math.max(0.28, Math.min(1.05, Math.pow(Math.min(dLeft, fullSpan) / fullSpan, 0.72)));
+      const histRem = Math.round(histFullMap[earlyTier] * timeCapture * scenFactor);
+
+      const peakD = Math.min(dLeft, meta.isLong ? 50 : 30);
+      const rampD = Math.min(Math.max(0, dLeft - peakD), meta.isLong ? 54 : 35);
+      const promoD = Math.max(0, dLeft - peakD - rampD);
+      const mTier = multTable[dLeft > 70 ? 'promo' : 'ramp'][earlyTier === 'WAIT' ? 'B' : earlyTier] || multTable.promo.B;
+      const peakMult = meta.isLong ? mTier.peakLong : mTier.peakShort;
+      const winDaily = (winVol / winDays) * (isThinStock ? 1.25 : 1.0);
+      const rawVelRem = Math.round(winDaily * (promoD * mTier.promo + rampD * mTier.ramp + peakD * peakMult) * scenFactor);
+      const velRem = Math.max(Math.round(histRem * 0.40), Math.min(Math.round(histRem * 2.15), rawVelRem));
+
+      const wHist = winDays === 7 ? 0.60 : 0.35;
+      const wVel = 1 - wHist;
+      const sugTotalQty = earlyTier === 'WAIT'
+        ? Math.max(50, Math.round(histRem / 50) * 50)
+        : Math.max(50, Math.round((histRem * wHist + velRem * wVel) / 50) * 50);
+
+      // 5. Window Batch Lock Ratio & Supply-Chain Lead-Time Gate (Sea ~50-55d vs Air ~20-25d)
+      let batchPct = 0;
+      if (earlyTier === 'S') batchPct = winDays === 7 ? 0.55 : 0.85;
+      else if (earlyTier === 'A') batchPct = winDays === 7 ? 0.50 : 0.75;
+      else if (earlyTier === 'B') batchPct = winDays === 7 ? 0.45 : 0.60;
+
+      const batchTargetQty = batchPct > 0 ? Math.max(50, Math.round((sugTotalQty * batchPct) / 50) * 50) : 0;
+      const rawAdd = Math.max(0, batchTargetQty - curSupply);
+      const seaWinLeft = dLeft - 55;
+      const lastSeaDate = addDaysYMD(Math.max(0, seaWinLeft));
+
+      let sugAddQty = 0, shipCode = 'wait', shipLabel = '', shipCls = 'tag-n', shipHint = '';
+      if (earlyTier === 'WAIT') {
+        shipCode = 'wait'; shipCls = 'tag-in'; shipLabel = '⏳ 跑满数据再定';
+        shipHint = '起广样本偏小(' + winVol + '单/' + sess + '访客)，当前已有供给 ' + curSupply + ' 件，跑满7天且≥3单/25访客后再触发备货';
+      } else if (earlyTier === 'TRAP') {
+        shipCode = 'block'; shipCls = 'tag-trap'; shipLabel = '🚫 拦截追单·先提价/换图';
+        shipHint = isThinMarginTrap
+          ? ('裸毛仅 ' + effPreM + '% 过薄！严禁按单量盲目追单，先提价 $2~$3 保利后再看转化')
+          : ('CTR(' + ctr + '%)或自然单(' + nat + '%)偏弱靠广告硬拉，先优化主图降TACoS再定追单');
+      } else if (earlyTier === 'C') {
+        shipCode = 'block'; shipCls = 'tag-dg'; shipLabel = '🛑 停止补单·控预算';
+        shipHint = '起广 ' + winDays + ' 天反应偏弱(' + score + '分)，消化现有 ' + curSupply + ' 件供给，严禁新增采购';
+      } else if (rawAdd <= 30) {
+        shipCode = 'enough'; shipCls = 'tag-ok'; shipLabel = '✅ 现供覆盖' + Math.round(batchPct * 100) + '%目标';
+        shipHint = '现供 ' + curSupply + ' 件 ≥ 阶段锁仓目标 ' + batchTargetQty + ' 件' + (winDays === 7 ? '；等满14天数据坐实再决定第二批' : '；按美加配比平稳发运即可');
+      } else if (dLeft >= 60) {
+        sugAddQty = Math.max(50, Math.round(rawAdd / 50) * 50);
+        shipCode = 'sea'; shipCls = 'tag-dg'; shipLabel = '🚢 海运建议下单 +' + sugAddQty;
+        shipHint = '距截单 ' + dLeft + ' 天，海运安全窗剩 ' + seaWinLeft + ' 天(最晚 ' + lastSeaDate.slice(5) + ' 前下单)；'
+          + (winDays === 7 ? '7天先锁 ' + Math.round(batchPct * 100) + '% 首批，留45%等14天复核' : '14天反应坐实，锁足 ' + Math.round(batchPct * 100) + '% 主力备货');
+      } else if (dLeft >= 35) {
+        if (earlyTier === 'S' || (earlyTier === 'A' && effPreM >= 32)) {
+          const capAir = Math.min(rawAdd, Math.round(sugTotalQty * 0.35));
+          sugAddQty = Math.max(50, Math.round(capAir / 50) * 50);
+          shipCode = 'air'; shipCls = 'tag-wn'; shipLabel = '✈️ 海运超时·仅空派 +' + sugAddQty;
+          shipHint = '距截单仅 ' + dLeft + ' 天，海运(45-50天)已赶不上！仅因高裸毛(' + effPreM + '%)建议小批美森限时达/空派补洞，务必先核空派净利';
+        } else {
+          shipCode = 'late'; shipCls = 'tag-n'; shipLabel = '⏰ 海运超时·停下新单';
+          shipHint = '距截单仅 ' + dLeft + ' 天，海运赶不上且毛利难覆盖空派，全力卖完现有 ' + curSupply + ' 件';
+        }
+      } else {
+        shipCode = 'late'; shipCls = 'tag-n'; shipLabel = '🛑 <35天严禁新单';
+        shipHint = '距截单仅 ' + dLeft + ' 天，任何补单均来不及起量，清空现有 ' + curSupply + ' 件库存';
+      }
+
+      // 6. US / CA Split for recommended new order
+      const rawCaShare = winVol >= 8 ? (caVol / winVol) : meta.baseCa;
+      const wB = Math.min(0.65, winVol / 100);
+      const caShare = Math.max(0.15, Math.min(0.40, wB * rawCaShare + (1 - wB) * meta.baseCa));
+      const usShare = 1 - caShare;
+      const addUs = sugAddQty > 0 ? Math.round((sugAddQty * usShare) / 10) * 10 : 0;
+      const addCa = Math.max(0, sugAddQty - addUs);
+
+      return {
+        winDays: winDays, dLeft: dLeft, earlyFactor: earlyFactor, phaseLabel: phaseLabel,
+        usVol: usVol, caVol: caVol, winVol: winVol, sess: sess, impr: impr,
+        ctr: ctr, rawCvr: rawCvr, effCvr: effCvr, nat: nat, tacos: tacos,
+        effPreM: effPreM, isEstMargin: isEstMargin, isLowSample: isLowSample, isThinStock: isThinStock,
+        sVolBench: sVolBench, aVolBench: aVolBench,
+        score: score, bd: { vol: Math.round(volPts), cvr: Math.round(cvrPts), ctr: Math.round(ctrPts), mgn: Math.round(mgnPts), nat: Math.round(natPts) },
+        earlyTier: earlyTier, tierLabel: tierLabel, tierCls: tierCls, benchSku: benchSku,
+        histRem: histRem, velRem: velRem, sugTotalQty: sugTotalQty, batchPct: Math.round(batchPct * 100),
+        batchTargetQty: batchTargetQty, curSupply: curSupply, sugAddQty: sugAddQty,
+        seaWinLeft: seaWinLeft, lastSeaDate: lastSeaDate,
+        shipCode: shipCode, shipLabel: shipLabel, shipCls: shipCls, shipHint: shipHint,
+        usPct: Math.round(usShare * 100), caPct: Math.round(caShare * 100), addUs: addUs, addCa: addCa
+      };
+    }
+
+    function buildNewProductReactionModel() {
+      const scenFactor = S.fc.scen === 'cons' ? 0.75 : S.fc.scen === 'opt' ? 1.30 : 1.00;
+      const unc = S.fc.uncensored !== false;
+      const baseDate = (DATA && DATA.baseDate) || todayStr();
+      const usProds = (DATA && DATA.us && DATA.us.products) || [];
+      const caProds = (DATA && DATA.ca && DATA.ca.products) || [];
+      const ledger = (DATA && DATA.inventoryLedger) || [];
+
+      const ledByAsin = {}, ledByCode = {};
+      ledger.forEach(function (r) {
+        if (r.asin) ledByAsin[r.asin] = r;
+        if (r.code) ledByCode[r.code] = r;
+      });
+      const caByKey = {}, caByStoreModel = {};
+      caProds.forEach(function (p) {
+        caByKey[p.store + ':' + p.asin] = p;
+        const smk = p.store + ':' + p.model;
+        if (!caByStoreModel[smk] || (p.w.d30.vol || 0) > (caByStoreModel[smk].w.d30.vol || 0)) caByStoreModel[smk] = p;
+      });
+
+      const usedLed = {};
+      const sortedUs = usProds.filter(function (p) {
+        if (S.owner !== 'all' && p.principal !== S.owner) return false;
+        if (!FC_SEASON_META[p.seasonId]) return false;
+        const st = p.launchStage || 'prep';
+        if (st === 'prep') return false;
+        const isFuture = Boolean((p.fw && p.fw.f27) || FC_FUTURE_IDS[p.seasonId]);
+        if (!isFuture && p.store !== 'InGozen') return false;
+        if (S.fc.earlyScope === 'new14') return st === 'd7' || st === 'd14';
+        if (S.fc.earlyScope === 'active30') return st === 'd7' || st === 'd14' || st === 'd30';
+        return true;
+      }).sort(function (a, b) {
+        return (b.w.d14.vol || 0) - (a.w.d14.vol || 0) || (b.w.d14.impr || 0) - (a.w.d14.impr || 0);
+      });
+
+      const rows = [];
+      sortedUs.forEach(function (p) {
+        const meta = FC_SEASON_META[p.seasonId];
+        if (!meta) return;
+        const cutInfo = fcNextCutoffDays(meta.mmdd, baseDate);
+        const dLeft = cutInfo.days;
+        if (dLeft <= 3 || dLeft > 265) return;
+
+        const ca = caByKey[p.store + ':' + p.asin] || (!usedLed[p.model] ? caByStoreModel[p.store + ':' + p.model] : null)
+          || { w: { d7: { vol: 0 }, d14: { vol: 0 }, d30: { vol: 0 } }, avail: 0, inb: 0 };
+        let led = ledByAsin[p.asin] || (!usedLed[p.model] ? ledByCode[p.model] : null);
+        if (led && usedLed[led.code]) led = null;
+        if (led) usedLed[led.code] = true;
+
+        const purQty = led ? (led.purQty || 0) : 0;
+        const localTot = led ? (led.localTotal || 0) : 0;
+        const waitQty = led ? (led.waitQty || 0) : 0;
+        const usAvail = p.avail || 0, usInb = p.inb || 0;
+        const caAvail = ca.avail || 0, caInb = ca.inb || 0;
+        const remSupply = usAvail + usInb + caAvail + caInb + localTot + waitQty;
+
+        const st = p.launchStage || 'd14';
+        const winDays = S.fc.earlyWin === 'd7' ? 7 : S.fc.earlyWin === 'd14' ? 14 : (st === 'd7' ? 7 : 14);
+        const wKey = winDays === 7 ? 'd7' : 'd14';
+        const uw = (p.w && p.w[wKey]) || {};
+        const cw = (ca.w && ca.w[wKey]) || {};
+        const preM = uw.preM || (p.w && p.w.d14 && p.w.d14.preM) || (p.w && p.w.d30 && p.w.d30.preM) || (p.grade && p.grade.preAdM) || 0;
+        const prc = uw.prc || (p.w && p.w.d30 && p.w.d30.prc) || p.price || 19.99;
+
+        const ev = evaluateEarlyReaction({
+          winDays: winDays,
+          usVol: uw.vol || 0, caVol: cw.vol || 0,
+          sess: uw.sess || 0, impr: uw.impr || 0,
+          ctr: uw.ctr || 0, rawCvr: uw.cvr || 0,
+          nat: uw.nat || 0, tacos: uw.tacos || 0,
+          preM: preM, price: prc,
+          cost: p.unitPur || p.cost || 3.5, sea: p.unitLog || p.sea || 0.6, fba: p.unitFba || 4.5,
+          usAvail: usAvail, curSupply: remSupply,
+          seasonId: p.seasonId, dLeft: dLeft, cutoffDate: cutInfo.cutoffDate,
+          scenFactor: scenFactor, uncensored: unc, isInGozen: p.store === 'InGozen'
+        });
+
+        const stageBadge = st === 'd7' ? '🌱 7天首测' : st === 'd14' ? '⚡ 14天定级' : st === 'd30' ? '🚀 15-30天爬坡' : '📊 稳定期';
+        const stageCls = st === 'd7' ? 'tag-in' : st === 'd14' ? 'tag-ac' : st === 'd30' ? 'tag-wn' : 'tag-n';
+        const activeMeta = (p.adStartDate ? ('起广 ' + p.adStartDate.slice(5)) : '曝光启量')
+          + (st === 'd7' ? (' · 近7d占' + (p.imprR7 || 0) + '%') : st === 'd14' ? (' · 近14d占' + (p.imprR14 || 0) + '%') : (' · 已广~' + (p.adDaysActive || 20) + '天'));
+
+        rows.push({
+          p: p, store: p.store, msku: p.msku, model: p.model, mNum: p.mNum, asin: p.asin,
+          principal: p.principal, seasonId: p.seasonId, seaName: meta.name,
+          dLeft: dLeft, cutoffDate: cutInfo.cutoffDate,
+          launchStage: st, stageBadge: stageBadge, stageCls: stageCls, activeMeta: activeMeta,
+          usAvail: usAvail, usInb: usInb, caOnWay: caAvail + caInb, localTot: localTot, waitQty: waitQty, purQty: purQty,
+          d7Vol: (p.w.d7.vol || 0) + (ca.w.d7.vol || 0), d14Vol: (p.w.d14.vol || 0) + (ca.w.d14.vol || 0),
+          ev: ev
+        });
+      });
+
+      return { rows: rows };
+    }
+
+    function exportEarlyReactionCsv() {
+      const m = buildNewProductReactionModel();
+      const q = S.fc.earlyQ.trim().toLowerCase();
+      const rows = m.rows.filter(function (r) {
+        if (S.fc.earlySea !== 'all' && r.seasonId !== S.fc.earlySea) return false;
+        if (S.fc.earlyTier !== 'all' && r.ev.earlyTier !== S.fc.earlyTier) return false;
+        if (S.fc.earlyShip !== 'all' && r.ev.shipCode !== S.fc.earlyShip) return false;
+        if (q && (r.msku + ' ' + r.model + ' ' + r.seaName + ' ' + r.principal + ' ' + r.store).toLowerCase().indexOf(q) === -1) return false;
+        return true;
+      });
+      const headers = ['店铺', 'MSKU', '负责人', '季节', '截单日', '距截单(天)', '季节阶段', '起广阶段', '评估窗口(天)', '窗口双站单量', 'US访客', '校准CVR(%)', 'CTR(%)', '自然单(%)', '裸毛(%)', '早筛分', '反应定级', '2026历史对标', '建议全季备货', '阶段锁仓目标', '当前总供给', '本次建议下单', '补US', '补CA', '物流与交期建议', '行动明细'];
+      const escCsv = function (v) { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? ('"' + s.replace(/"/g, '""') + '"') : s; };
+      const lines = [headers.join(',')].concat(rows.map(function (r) {
+        const e = r.ev;
+        return [r.store, r.msku, r.principal, r.seaName, r.cutoffDate, r.dLeft, e.phaseLabel, r.stageBadge + '(' + r.activeMeta + ')', e.winDays, e.winVol, e.sess, e.effCvr, e.ctr, e.nat, e.effPreM, e.score == null ? '' : e.score, e.tierLabel, e.benchSku, e.sugTotalQty, e.batchTargetQty, e.curSupply, e.sugAddQty, e.addUs, e.addCa, e.shipLabel, e.shipHint].map(escCsv).join(',');
+      }));
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'goose-new-product-7d14d-restock-' + todayStr() + '.csv';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      toast('✅ 已导出 ' + rows.length + ' 款新品 7/14 天反应备货建议 CSV');
+    }
+
+    function renderFcSimOutputHtml() {
+      const sim = S.fc.sim;
+      const meta = FC_SEASON_META[sim.seasonId] || FC_SEASON_META.spring;
+      const cutInfo = fcNextCutoffDays(meta.mmdd, (DATA && DATA.baseDate) || todayStr());
+      const scenFactor = S.fc.scen === 'cons' ? 0.75 : S.fc.scen === 'opt' ? 1.30 : 1.00;
+      const ev = evaluateEarlyReaction({
+        winDays: Number(sim.winDays) === 14 ? 14 : 7,
+        usVol: Number(sim.vol) || 0, caVol: 0,
+        sess: Number(sim.sess) || 0, impr: Math.max(500, Math.round((Number(sim.sess) || 0) / Math.max(0.005, (Number(sim.ctr) || 1.2) / 100))),
+        ctr: Number(sim.ctr) || 0, rawCvr: (Number(sim.sess) > 0 ? Math.round((Number(sim.vol) / Number(sim.sess)) * 1000) / 10 : 10),
+        nat: Number(sim.nat) || 0, tacos: Number(sim.tacos) || 0,
+        preM: Number(sim.preM) || 0, price: Number(sim.price) || 19.99,
+        usAvail: 50, curSupply: Number(sim.curSupply) || 0,
+        seasonId: sim.seasonId, dLeft: cutInfo.days, cutoffDate: cutInfo.cutoffDate,
+        scenFactor: scenFactor, uncensored: S.fc.uncensored !== false
+      });
+      return '<div style="margin-top:10px;padding:12px 14px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between">'
+        + '<div style="min-width:240px"><div class="row-w" style="gap:6px"><span class="tag ' + ev.tierCls + '" style="font-size:12.5px">' + ev.tierLabel + (ev.score != null ? (' · ' + ev.score + '分') : '') + '</span>'
+        + '<span class="tag tag-n">' + esc(meta.name) + ' · 剩' + ev.dLeft + '天(' + cutInfo.cutoffDate.slice(5) + ')</span>'
+        + '<span class="sub">' + esc(ev.phaseLabel) + ' (折算系数 ' + ev.earlyFactor + 'x)</span></div>'
+        + '<div class="sub" style="margin-top:5px">' + esc(ev.benchSku) + ' ｜ ' + ev.winDays + '天S门槛≥' + ev.sVolBench + '单 · A门槛≥' + ev.aVolBench + '单 ｜ 校准CVR ' + ev.effCvr + '%</div></div>'
+        + '<div class="tnum" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">'
+        + '<div><div class="sub">建议全季备货</div><div class="b" style="font-size:17px">' + ev.sugTotalQty.toLocaleString() + ' 件</div><div class="sub">历史' + ev.histRem + ' / 外推' + ev.velRem + '</div></div>'
+        + '<div><div class="sub">阶段锁仓(' + ev.batchPct + '%)</div><div class="b" style="font-size:17px">' + ev.batchTargetQty.toLocaleString() + ' 件</div><div class="sub">现供 ' + ev.curSupply.toLocaleString() + ' 件</div></div>'
+        + '<div><div class="sub">本次建议下单</div><div class="b ' + (ev.sugAddQty > 0 ? 'td' : 'tok') + '" style="font-size:19px">' + (ev.sugAddQty > 0 ? ('+' + ev.sugAddQty.toLocaleString() + ' 件') : '0 件 (暂不加单)') + '</div>'
+        + (ev.sugAddQty > 0 ? ('<div class="sub">US <b style="color:#2563EB">' + ev.addUs + '</b> / CA <b style="color:#DC2626">' + ev.addCa + '</b></div>') : '') + '</div>'
+        + '<div style="max-width:270px"><span class="tag ' + ev.shipCls + '">' + esc(ev.shipLabel) + '</span><div class="sub" style="margin-top:4px">' + esc(ev.shipHint) + '</div></div>'
+        + '</div></div>';
+    }
+
+    function onFcSimInput(key, val) {
+      if (key === 'seasonId') S.fc.sim[key] = val;
+      else S.fc.sim[key] = val === '' ? 0 : Number(val);
+      const box = document.getElementById('fcSimOut');
+      if (box) box.innerHTML = renderFcSimOutputHtml();
+    }
+
+    function rForecastEarlyReaction(modeBar, prebuiltModel) {
+      const m = prebuiltModel || buildNewProductReactionModel();
+      const allRows = m.rows;
+      const isUnc = S.fc.uncensored !== false;
+
+      const seaCnt = {};
+      const tierCnt = { S: 0, A: 0, B: 0, TRAP: 0, C: 0, WAIT: 0 };
+      let kpiS = 0, kpiAddTot = 0, kpiAddSku = 0, kpiSeaAdd = 0, kpiAirAdd = 0, kpiBlock = 0, kpiWait = 0;
+      allRows.forEach(function (r) {
+        if (!seaCnt[r.seasonId]) seaCnt[r.seasonId] = { id: r.seasonId, name: r.seaName, dLeft: r.dLeft, n: 0, add: 0, sN: 0 };
+        seaCnt[r.seasonId].n++;
+        seaCnt[r.seasonId].add += r.ev.sugAddQty;
+        if (r.ev.earlyTier === 'S') { seaCnt[r.seasonId].sN++; kpiS++; }
+        if (tierCnt[r.ev.earlyTier] !== undefined) tierCnt[r.ev.earlyTier]++;
+        if (r.ev.sugAddQty > 0) {
+          kpiAddTot += r.ev.sugAddQty; kpiAddSku++;
+          if (r.ev.shipCode === 'sea') kpiSeaAdd += r.ev.sugAddQty;
+          else if (r.ev.shipCode === 'air') kpiAirAdd += r.ev.sugAddQty;
+        }
+        if (r.ev.shipCode === 'block') kpiBlock++;
+        if (r.ev.shipCode === 'wait') kpiWait++;
+      });
+
+      const q = S.fc.earlyQ.trim().toLowerCase();
+      const fil = allRows.filter(function (r) {
+        if (S.fc.earlySea !== 'all' && r.seasonId !== S.fc.earlySea) return false;
+        if (S.fc.earlyTier !== 'all' && r.ev.earlyTier !== S.fc.earlyTier) return false;
+        if (S.fc.earlyShip !== 'all' && r.ev.shipCode !== S.fc.earlyShip) return false;
+        if (q && (r.msku + ' ' + r.model + ' ' + r.seaName + ' ' + r.principal + ' ' + r.store).toLowerCase().indexOf(q) === -1) return false;
+        return true;
+      }).sort(function (a, b) {
+        if (S.fc.earlySort === 'score_desc') return (b.ev.score == null ? -1 : b.ev.score) - (a.ev.score == null ? -1 : a.ev.score) || b.ev.winVol - a.ev.winVol;
+        if (S.fc.earlySort === 'dleft_asc') return a.dLeft - b.dLeft || b.ev.sugAddQty - a.ev.sugAddQty;
+        if (S.fc.earlySort === 'vol_desc') return b.ev.winVol - a.ev.winVol || (b.ev.score || 0) - (a.ev.score || 0);
+        if (S.fc.earlySort === 'num') return a.mNum - b.mNum;
+        // Default: actionable restock qty first, then S/A score, then TRAP/WAIT
+        const rank = function (x) { return x.ev.sugAddQty > 0 ? 0 : x.ev.earlyTier === 'TRAP' ? 1 : x.ev.earlyTier === 'WAIT' ? 2 : 3; };
+        return rank(a) - rank(b) || b.ev.sugAddQty - a.ev.sugAddQty || (b.ev.score == null ? -1 : b.ev.score) - (a.ev.score == null ? -1 : a.ev.score);
+      });
+
+      // Controls bar
+      const ctl = '<div class="row-b">'
+        + '<div class="row-w">'
+        + '<div class="pills">'
+        + '<button class="pill ' + (S.fc.earlyScope === 'new14' ? 'on-ac' : '') + '" onclick="S.fc.earlyScope=\'new14\';render()">🌱 仅看7/14天新起广</button>'
+        + '<button class="pill ' + (S.fc.earlyScope === 'active30' ? 'on-ac' : '') + '" onclick="S.fc.earlyScope=\'active30\';render()">🚀 近30天起量新品</button>'
+        + '<button class="pill ' + (S.fc.earlyScope === 'future_all' ? 'on' : '') + '" onclick="S.fc.earlyScope=\'future_all\';render()">全部在售窗口新品</button></div>'
+        + '<div class="seg" style="width:238px">'
+        + '<button class="seg-b ' + (S.fc.earlyWin === 'auto' ? 'on' : '') + '" onclick="S.fc.earlyWin=\'auto\';render()">自动(7/14天)</button>'
+        + '<button class="seg-b ' + (S.fc.earlyWin === 'd7' ? 'on' : '') + '" onclick="S.fc.earlyWin=\'d7\';render()">统一看7天</button>'
+        + '<button class="seg-b ' + (S.fc.earlyWin === 'd14' ? 'on' : '') + '" onclick="S.fc.earlyWin=\'d14\';render()">统一看14天</button></div>'
+        + '<label class="pill ' + (isUnc ? 'on-dg' : '') + '" style="cursor:pointer" title="开启后S/A按不断货满销曲线备货"><input type="checkbox" style="display:none" ' + (isUnc ? 'checked' : '') + ' onchange="S.fc.uncensored=this.checked;render()"/> 🔥 不断货还原</label>'
+        + '</div>'
+        + '<div class="row-w">'
+        + '<button class="btn btn-sm ' + (S.fc.earlySimOpen ? 'btn-p' : 'btn-soft') + '" onclick="S.fc.earlySimOpen=!S.fc.earlySimOpen;render()">🧮 新测款手动试算器</button>'
+        + '<button class="btn btn-sm ' + (S.fc.earlyBenchOpen ? 'btn-p' : 'btn-soft') + '" onclick="S.fc.earlyBenchOpen=!S.fc.earlyBenchOpen;render()">📚 2026历史51款基准</button>'
+        + '<input data-fk="fc_eq" class="ctl" style="width:125px;padding:4px 8px" value="' + esc(S.fc.earlyQ) + '" oninput="onSearchInp(function(){S.fc.earlyQ=event.target.value})" oncompositionend="window._ime=false;S.fc.earlyQ=this.value;render()" placeholder="搜编号/MSKU..." />'
+        + '<button class="btn btn-sm btn-p" onclick="exportEarlyReactionCsv()">⬇ 导出建议CSV</button>'
+        + '</div></div>';
+
+      // Top 4 KPI cards
+      const kpis = '<div class="g4">'
+        + '<div class="card c-pad"><div class="sub">🔥 7/14天早筛 · S级爆款胚 / A潜力</div><div class="b tnum tok" style="font-size:22px;margin-top:4px">' + kpiS + ' 款S胚 <span class="sub">/ ' + tierCnt.A + ' 款A级</span></div><div class="sub" style="margin-top:4px">当前范围共 <b>' + allRows.length + '</b> 款有广告/页面数据新品（双店铺）</div></div>'
+        + '<div class="card c-pad"><div class="sub">📦 本次建议立即下单/追单总量</div><div class="b tnum td" style="font-size:22px;margin-top:4px">+' + kpiAddTot.toLocaleString() + ' 件 <span class="sub">(' + kpiAddSku + '款)</span></div><div class="sub" style="margin-top:4px">已扣在库+在途+国内仓+工厂待到；7天锁55%首批 / 14天锁85%主力</div></div>'
+        + '<div class="card c-pad"><div class="sub">🚢 季节到达时间 · 物流方式拆解</div><div class="b tnum tt" style="font-size:20px;margin-top:4px">海运 ' + kpiSeaAdd.toLocaleString() + ' <span class="sub">/ 空派 ' + kpiAirAdd.toLocaleString() + '</span></div><div class="sub" style="margin-top:4px">≥60天走海运(55天红线) · 35~59天仅高毛利S/A小批空派</div></div>'
+        + '<div class="card c-pad"><div class="sub">🛡️ 风险拦截（伪爆款 & 弱反应 & 数据未满）</div><div class="b tnum tw" style="font-size:22px;margin-top:4px">' + kpiBlock + ' 款禁追单 <span class="sub">/ ' + kpiWait + ' 款蓄水</span></div><div class="sub" style="margin-top:4px">⚠️ 伪爆款 <b>' + tierCnt.TRAP + '</b> 款 · 🔴 止损 <b>' + tierCnt.C + '</b> 款（严防薄利爆单亏钱）</div></div></div>';
+
+      // Collapsible 2026 Historical Reference Benchmark Card
+      const benchCard = S.fc.earlyBenchOpen ? (function () {
+        const mkTbl = function (title, list) {
+          return '<div style="flex:1;min-width:340px"><div class="b" style="font-size:12.5px;margin-bottom:6px">' + title + '</div>'
+            + '<table class="ct" style="font-size:11.5px"><thead><tr><th>定级</th><th>US单量中位</th><th>CVR</th><th>CTR</th><th>自然单</th><th>全季双站实销</th><th>2026标杆</th></tr></thead><tbody>'
+            + list.map(function (x) {
+                return '<tr><td><span class="tag ' + x.cls + '">' + x.lbl + '</span></td><td class="tnum b">' + x.vol + '</td><td class="tnum">' + x.cvr + '</td><td class="tnum">' + x.ctr + '</td><td class="tnum">' + x.nat + '</td><td class="tnum">' + x.full + '</td><td class="sub">' + x.ref + '</td></tr>';
+              }).join('') + '</tbody></table></div>';
+        };
+        return '<div class="card c-pad" style="background:#FFFDF7;border-color:#FDE68A">'
+          + '<div class="row-b" style="margin-bottom:8px"><div class="b" style="font-size:13.5px">📚 2026 秋冬 51 款实测早筛基准 &amp; 季节提前量校准公式</div>'
+          + '<button class="btn btn-sm" onclick="S.fc.earlyBenchOpen=false;render()">收起</button></div>'
+          + '<div class="sub" style="margin-bottom:10px;line-height:1.6">① <b>季节提前量折算</b>：距截单 ≥130天(超早淡季)单量门槛 ×<b>0.55</b>，90~129天 ×<b>0.72</b>，60~89天 ×<b>0.90</b>，&lt;60天(旺季) ×<b>1.15</b>，防止淡季错杀春季S胚或旺季误判顺风单。② <b>贝叶斯融合防噪</b>：7天按「60%历史基准+40%速度外推」并先锁<b>55%首批</b>；14天按「35%历史+65%外推」锁足<b>85%主力仓</b>。③ <b>交期红线</b>：距截单≥60天走海运，35~59天海运已来不及仅允许高裸毛(≥32%)S/A小批空派，&lt;35天严禁新下单。</div>'
+          + '<div style="display:flex;gap:14px;flex-wrap:wrap">'
+          + mkTbl('🌱 开启广告首 7 天 (W1) 2026实测中位', FC_HIST_BENCH_2026.d7)
+          + mkTbl('⚡ 开启广告前 14 天 (W1–W2) 2026实测中位', FC_HIST_BENCH_2026.d14)
+          + '</div></div>';
+      })() : '';
+
+      // Collapsible Interactive Manual New-SKU Simulator
+      const simCard = S.fc.earlySimOpen ? (function () {
+        const sim = S.fc.sim;
+        const seaOpts = Object.keys(FC_SEASON_META).map(function (k) {
+          return '<option value="' + k + '"' + (sim.seasonId === k ? ' selected' : '') + '>' + FC_SEASON_META[k].name + ' (截单 ' + FC_SEASON_META[k].mmdd + ')</option>';
+        }).join('');
+        return '<div class="card c-pad" style="border-color:#93C5FD;background:#F8FBFF">'
+          + '<div class="row-b" style="margin-bottom:8px"><div class="b" style="font-size:13.5px">🧮 新测款 7/14 天备货数量手动试算器（输入任意刚起广新品数据，秒出备货与物流建议）</div>'
+          + '<button class="btn btn-sm" onclick="S.fc.earlySimOpen=false;render()">收起</button></div>'
+          + '<div class="row-w" style="gap:10px">'
+          + '<div><div class="sub">目标季节</div><select class="ctl" style="padding:4px 8px" onchange="onFcSimInput(\'seasonId\',this.value)">' + seaOpts + '</select></div>'
+          + '<div><div class="sub">已起广窗口</div><select class="ctl" style="padding:4px 8px" onchange="onFcSimInput(\'winDays\',this.value)"><option value="7"' + (Number(sim.winDays) === 7 ? ' selected' : '') + '>首 7 天 (W1)</option><option value="14"' + (Number(sim.winDays) === 14 ? ' selected' : '') + '>前 14 天 (W1-W2)</option></select></div>'
+          + '<div><div class="sub">窗口单量(单)</div><input type="number" class="ctl" style="width:76px;padding:4px 7px" value="' + sim.vol + '" oninput="onFcSimInput(\'vol\',this.value)"/></div>'
+          + '<div><div class="sub">US访客(Sessions)</div><input type="number" class="ctl" style="width:86px;padding:4px 7px" value="' + sim.sess + '" oninput="onFcSimInput(\'sess\',this.value)"/></div>'
+          + '<div><div class="sub">主图CTR(%)</div><input type="number" step="0.1" class="ctl" style="width:74px;padding:4px 7px" value="' + sim.ctr + '" oninput="onFcSimInput(\'ctr\',this.value)"/></div>'
+          + '<div><div class="sub">广告前裸毛(%)</div><input type="number" step="1" class="ctl" style="width:78px;padding:4px 7px" value="' + sim.preM + '" oninput="onFcSimInput(\'preM\',this.value)"/></div>'
+          + '<div><div class="sub">自然单(%)</div><input type="number" step="1" class="ctl" style="width:72px;padding:4px 7px" value="' + sim.nat + '" oninput="onFcSimInput(\'nat\',this.value)"/></div>'
+          + '<div><div class="sub">TACoS(%)</div><input type="number" step="1" class="ctl" style="width:72px;padding:4px 7px" value="' + sim.tacos + '" oninput="onFcSimInput(\'tacos\',this.value)"/></div>'
+          + '<div><div class="sub">当前总供给(件)</div><input type="number" step="10" class="ctl" style="width:86px;padding:4px 7px" value="' + sim.curSupply + '" oninput="onFcSimInput(\'curSupply\',this.value)"/></div>'
+          + '</div>'
+          + '<div id="fcSimOut">' + renderFcSimOutputHtml() + '</div></div>';
+      })() : '';
+
+      // Season countdown chips + Tier / Shipping filter bar
+      const seaList = Object.keys(seaCnt).map(function (k) { return seaCnt[k]; }).sort(function (a, b) { return a.dLeft - b.dLeft; });
+      const seaBar = seaList.length ? ('<div class="pills" style="flex-wrap:wrap">'
+        + '<button class="pill ' + (S.fc.earlySea === 'all' ? 'on' : '') + '" onclick="S.fc.earlySea=\'all\';render()">全部季节 <span class="pcnt">' + allRows.length + '</span></button>'
+        + seaList.map(function (st) {
+            const shipHint = st.dLeft >= 60 ? ('海运剩' + (st.dLeft - 55) + 'd') : st.dLeft >= 35 ? '仅空派窗' : '截单倒计时';
+            return '<button class="pill ' + (S.fc.earlySea === st.id ? 'on-ac' : '') + '" onclick="S.fc.earlySea=(S.fc.earlySea===\'' + st.id + '\'?\'all\':\'' + st.id + '\');render()">'
+              + esc(st.name) + ' <span class="sub">剩' + st.dLeft + 'd·' + shipHint + '</span> <span class="pcnt">' + st.n + '</span>'
+              + (st.add > 0 ? (' <b class="td">+' + st.add + '</b>') : '') + '</button>';
+          }).join('') + '</div>') : '';
+
+      const filBar = '<div class="rubric-bar"><div class="pills">'
+        + '<button class="pill ' + (S.fc.earlyTier === 'all' ? 'on' : '') + '" onclick="S.fc.earlyTier=\'all\';render()">全部反应 ' + allRows.length + '</button>'
+        + '<button class="pill ' + (S.fc.earlyTier === 'S' ? 'on-ac' : '') + '" onclick="S.fc.earlyTier=(S.fc.earlyTier===\'S\'?\'all\':\'S\');render()">🔥 S爆款胚 <span class="pcnt">' + tierCnt.S + '</span></button>'
+        + '<button class="pill ' + (S.fc.earlyTier === 'A' ? 'on-ac' : '') + '" onclick="S.fc.earlyTier=(S.fc.earlyTier===\'A\'?\'all\':\'A\');render()">⭐ A潜力 <span class="pcnt">' + tierCnt.A + '</span></button>'
+        + '<button class="pill ' + (S.fc.earlyTier === 'TRAP' ? 'on-dg' : '') + '" onclick="S.fc.earlyTier=(S.fc.earlyTier===\'TRAP\'?\'all\':\'TRAP\');render()">⚠️ 伪爆款拦截 <span class="pcnt">' + tierCnt.TRAP + '</span></button>'
+        + '<button class="pill ' + (S.fc.earlyTier === 'B' ? 'on' : '') + '" onclick="S.fc.earlyTier=(S.fc.earlyTier===\'B\'?\'all\':\'B\');render()">🟡 B观察 <span class="pcnt">' + tierCnt.B + '</span></button>'
+        + '<button class="pill ' + (S.fc.earlyTier === 'C' ? 'on-dg' : '') + '" onclick="S.fc.earlyTier=(S.fc.earlyTier===\'C\'?\'all\':\'C\');render()">🔴 C止损 <span class="pcnt">' + tierCnt.C + '</span></button>'
+        + '<button class="pill ' + (S.fc.earlyTier === 'WAIT' ? 'on' : '') + '" onclick="S.fc.earlyTier=(S.fc.earlyTier===\'WAIT\'?\'all\':\'WAIT\');render()">🌱 蓄水未满 <span class="pcnt">' + tierCnt.WAIT + '</span></button>'
+        + '</div><div class="row-w">'
+        + '<select class="ctl" style="padding:3px 8px;font-size:12px" onchange="S.fc.earlyShip=this.value;render()">'
+        + '<option value="all"' + (S.fc.earlyShip === 'all' ? ' selected' : '') + '>全部交期指令</option>'
+        + '<option value="sea"' + (S.fc.earlyShip === 'sea' ? ' selected' : '') + '>🚢 建议海运补单</option>'
+        + '<option value="air"' + (S.fc.earlyShip === 'air' ? ' selected' : '') + '>✈️ 仅空派/美森补洞</option>'
+        + '<option value="enough"' + (S.fc.earlyShip === 'enough' ? ' selected' : '') + '>✅ 现供已覆阶段目标</option>'
+        + '<option value="block"' + (S.fc.earlyShip === 'block' ? ' selected' : '') + '>🚫 拦截/停止补单</option>'
+        + '<option value="wait"' + (S.fc.earlyShip === 'wait' ? ' selected' : '') + '>⏳ 跑满数据再定</option></select>'
+        + '<select class="ctl" style="padding:3px 8px;font-size:12px" onchange="S.fc.earlySort=this.value;render()">'
+        + '<option value="add_desc"' + (S.fc.earlySort === 'add_desc' ? ' selected' : '') + '>按建议下单量降序</option>'
+        + '<option value="score_desc"' + (S.fc.earlySort === 'score_desc' ? ' selected' : '') + '>按7/14天早筛分</option>'
+        + '<option value="vol_desc"' + (S.fc.earlySort === 'vol_desc' ? ' selected' : '') + '>按窗口单量降序</option>'
+        + '<option value="dleft_asc"' + (S.fc.earlySort === 'dleft_asc' ? ' selected' : '') + '>按截单临近排序</option>'
+        + '<option value="num"' + (S.fc.earlySort === 'num' ? ' selected' : '') + '>按编号升序</option></select>'
+        + '</div></div>';
+
+      // Main Table
+      const tbl = '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr>'
+        + '<th>新品 SKU / 起广状态</th>'
+        + '<th>7/14天早期反应实测</th>'
+        + '<th>早筛定级 &amp; 2026历史对标</th>'
+        + '<th>季节倒计时 &amp; 备货总量推算</th>'
+        + '<th>本次建议下单 &amp; 美加拆仓</th>'
+        + '<th>物流交期门控 &amp; 操作</th>'
+        + '</tr></thead><tbody>'
+        + (fil.map(function (r) {
+          const e = r.ev;
+          const shopBadge = r.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:4px">InGozen</span>' : '';
+          const clickAttr = 'openDrawer(\'' + r.store + ':US:' + r.asin + '\')';
+          const imgHtml = imgT(r.asin, 40, !r.p.hasMainImg);
+          const thinBadge = e.isThinStock ? ' <span class="tag tag-wn" title="当前FBA可售≤8件且高转化，已做限速补偿">薄库限速</span>' : '';
+          const estBadge = e.isEstMargin ? '<span class="sub">(估)</span>' : '';
+          const addBadge = e.sugAddQty > 0
+            ? ('<div class="b td" style="font-size:15px">+' + e.sugAddQty.toLocaleString() + ' 件</div>'
+              + '<div class="sub">补 <b style="color:#2563EB">US ' + e.addUs + '</b> / <b style="color:#DC2626">CA ' + e.addCa + '</b></div>'
+              + '<div class="alloc-bar" style="margin-top:3px"><div class="alloc-us" style="width:' + e.usPct + '%"></div><div class="alloc-ca" style="width:' + e.caPct + '%"></div></div>')
+            : ('<div class="b ' + (e.shipCode === 'enough' ? 'tok' : 'muted') + '">0 件（暂不新下单）</div>'
+              + '<div class="sub">现供 ' + e.curSupply.toLocaleString() + ' 件' + (e.batchTargetQty > 0 ? (' / 目标 ' + e.batchTargetQty) : '') + '</div>');
+
+          return '<tr>'
+            + '<td><div class="row-w" style="flex-wrap:nowrap;gap:9px;cursor:pointer" onclick="' + clickAttr + '">' + imgHtml
+            + '<div><div class="b">' + shopBadge + esc(r.msku) + ' <span class="tag ' + r.stageCls + '">' + r.stageBadge + '</span></div>'
+            + '<div class="sub">' + esc(r.principal) + ' · ' + esc(r.activeMeta) + thinBadge + '</div></div></div></td>'
+            + '<td class="tnum" style="min-width:175px"><div><span class="tag tag-n">' + e.winDays + '天窗</span> <b>' + e.winVol + '单</b> <span class="sub">(7d:' + r.d7Vol + ' → 14d:' + r.d14Vol + ')</span></div>'
+            + '<div class="sub" style="margin-top:3px">CVR <b>' + e.effCvr + '%</b>' + (e.sess > 0 ? ('(' + e.sess + '访)') : '') + ' · CTR <b>' + e.ctr + '%</b></div>'
+            + '<div class="sub">自然 <b>' + e.nat + '%</b> · 裸毛 <b class="' + (e.effPreM < 21 ? 'td' : e.effPreM >= 35 ? 'tok' : '') + '">' + e.effPreM + '%</b>' + estBadge + ' · TAC ' + e.tacos + '%</div></td>'
+            + '<td style="min-width:175px"><div><span class="tag ' + e.tierCls + '">' + e.tierLabel + (e.score != null ? (' ' + e.score + '分') : '') + '</span></div>'
+            + '<div class="sub" style="margin-top:3px">' + esc(e.benchSku) + '</div>'
+            + '<div class="sub tnum">' + e.winDays + 'd基准: S≥' + e.sVolBench + '单 · A≥' + e.aVolBench + '单 <span title="季节提前量折算系数">(' + e.earlyFactor + 'x)</span></div></td>'
+            + '<td class="tnum" style="min-width:175px"><div><b>' + esc(r.seaName) + '</b> · 剩<b class="' + (r.dLeft < 60 ? 'td' : 'tt') + '">' + r.dLeft + '天</b> <span class="sub">(' + r.cutoffDate.slice(5) + ')</span></div>'
+            + '<div class="sub" style="margin-top:3px">建议全季备货 <b>' + e.sugTotalQty.toLocaleString() + '件</b> <span class="sub">(锁' + e.batchPct + '%=' + e.batchTargetQty + ')</span></div>'
+            + '<div class="sub">现总供给 <b>' + e.curSupply.toLocaleString() + '</b> <span class="sub">(美在库' + r.usAvail + '/途' + r.usInb + '·加' + r.caOnWay + '·未发' + (r.localTot + r.waitQty) + ')</span></div></td>'
+            + '<td class="tnum" style="min-width:130px">' + addBadge + '</td>'
+            + '<td style="max-width:235px"><span class="tag ' + e.shipCls + '">' + esc(e.shipLabel) + '</span>'
+            + '<div class="sub" style="margin-top:3px;line-height:1.45">' + esc(e.shipHint) + '</div>'
+            + '<div style="margin-top:5px"><button class="btn btn-sm btn-soft" onclick="' + clickAttr + '">详情</button> '
+            + '<button class="btn btn-sm" onclick="quickLog(\'' + r.store + '\',\'US\',\'' + r.asin + '\',\'货件跟进\',\'' + jsq(r.msku + ' [' + e.winDays + 'd早筛 ' + e.tierLabel + '] ' + e.shipLabel + (e.sugAddQty > 0 ? (' (US ' + e.addUs + '/CA ' + e.addCa + ')') : '') + '：' + e.shipHint) + '\')">+待办</button></div></td>'
+            + '</tr>';
+        }).join('') || '<tr><td colspan="6" class="empty">当前筛选条件下暂无刚起广新品（可点上方「🚀 近30天起量新品」或「全部在售窗口新品」扩大查看，或打开「🧮 新测款手动试算器」）</td></tr>')
+        + '</tbody></table></div></div>';
+
+      return '<div class="stack">' + modeBar + ctl + kpis + benchCard + simCard + seaBar + filBar + tbl + '</div>';
+    }
+
     function rForecast() {
+      const earlyModelQuick = buildNewProductReactionModel();
+      const earlyAddCnt = earlyModelQuick.rows.filter(function (r) { return r.ev.sugAddQty > 0; }).length;
+      const modeBar = '<div class="card c-pad" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">'
+        + '<div class="pills">'
+        + '<button class="pill ' + (S.fc.mode !== 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'full\';render()">📊 全季供需与美加拆仓推演</button>'
+        + '<button class="pill ' + (S.fc.mode === 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'early\';render()">🌱 新品反应备货建议 (7/14天起广) <span class="pcnt">' + earlyModelQuick.rows.length + '</span>' + (earlyAddCnt > 0 ? (' <b class="td" style="margin-left:3px">· ' + earlyAddCnt + '款需补</b>') : '') + '</button>'
+        + '</div>'
+        + '<div class="sub">' + (S.fc.mode === 'early' ? '对标2026历史51款 W1(7d)/W1-W2(14d) 实测中位 · 结合季节截单倒计时与海运(55d)/空派(25d)交期给备货量' : '全季三阶段单量推演 · 体检已采备货缺口/超备与未发池双站拆仓') + '</div>'
+        + '</div>';
+      if (S.fc.mode === 'early') return rForecastEarlyReaction(modeBar, earlyModelQuick);
+
       const m = buildForecastModel();
       const allRows = m.rows, fx = m.USD_RMB;
       const seaStats = {};
@@ -4461,7 +5053,7 @@
             + '</tr>';
         }).join('') || '<tr><td colspan="6" class="empty">当前筛选条件下暂无产品</td></tr>') + '</tbody></table></div></div>';
 
-      return '<div class="stack">' + ctl + kpis + seaCards + actBar + tbl + '</div>';
+      return '<div class="stack">' + modeBar + ctl + kpis + seaCards + actBar + tbl + '</div>';
     }
 
     // ==================== 6. NEW PRODUCT PRICING & PROFIT CALCULATOR (BY MODEL NUMBER · _ZUHE MAX COST · FBA + FBM!) ====================

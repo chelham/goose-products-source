@@ -1005,6 +1005,8 @@ export function analyzeCampaignsMultiWindow({
             ? round(Math.max(15, beAcos * 0.68), 1)
             : round(Math.max(18, beAcos * 0.88), 1);
 
+        const rawSd = String(r.start_date || r.creation_date || '').slice(0, 10);
+        const startDate = /^\d{4}-\d{2}-\d{2}$/.test(rawSd) ? rawSd : '';
         merged.set(cid, {
           campaignId: cid,
           site,
@@ -1015,6 +1017,7 @@ export function analyzeCampaignsMultiWindow({
           sponsoredType: spType,
           targetingType: r.targeting_type === 'auto' ? '自动' : '手动',
           state: String(r.state || 'enabled'),
+          startDate,
           dailyBudget: round(num(r.daily_budget || r.budget), 2),
           isOutOfBudget: String(r.serving_status || '').includes('OUT_OF_BUDGET'),
           topShare: round(num(r.top_of_search_impression_share), 2),
@@ -1038,6 +1041,10 @@ export function analyzeCampaignsMultiWindow({
         });
       }
       const entry = merged.get(cid);
+      const sdCand = String(r.start_date || r.creation_date || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(sdCand) && (!entry.startDate || sdCand < entry.startDate)) {
+        entry.startDate = sdCand;
+      }
       entry.w[winKey] = parseCampRow(r);
       if (winKey === 'd7') {
         entry.state = String(r.state || entry.state);

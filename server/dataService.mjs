@@ -1287,6 +1287,7 @@ export class GooseDataService {
       preM: r1(w?.preAdMargin), uPre: r2(w?.unitPreAd),
       cvr: r1(w?.cvr), tacos: r1(w?.tacos), vel: r2(w?.dailyVel),
       ctr: r2(w?.ctr), nat: r1(w?.natRate), prc: r2(w?.price), impr: w?.impressions || 0,
+      sess: w?.sessions || 0, cl: w?.clicks || 0, spn: r2(w?.spend),
     });
     const classifyExtra = (title) => {
       const t = String(title || '').toLowerCase();
@@ -1634,6 +1635,7 @@ export class GooseDataService {
         });
         return {
           id: c.campaignId, store: storeLabel, state: c.state || 'enabled', site: c.site, sym: c.sym || sym,
+          startDate: c.startDate || '',
           name: (c.name || '').slice(0, 64), owner: c.principal, sid: c.seasonId, sName: c.seasonName,
           sp: c.sponsoredType, tt: c.targetingType, bud: r2(c.dailyBudget), oob: Boolean(c.isOutOfBudget),
           be: r1(c.breakEvenAcos), stage: c.stage || 'ramp', tAcos: r1(c.targetAcos || c.breakEvenAcos),
@@ -1649,6 +1651,55 @@ export class GooseDataService {
         ...igCampaignsRaw.map((c) => packCamp(c, 'InGozen')),
       ]
         .sort((a, b) => (a.state === 'enabled' ? 0 : 1) - (b.state === 'enabled' ? 0 : 1) || b.w.d7.spends - a.w.d7.spends || b.w.d30.spends - a.w.d30.spends);
+
+      // Enrich every product with adStartDate / adDaysActive / launchStage (for 7d/14d New Product Reaction Restock Advisor)
+      const adStartByKey = new Map();
+      for (const c of allCampaignsFull) {
+        if (!c.startDate || !/^\d{4}-\d{2}-\d{2}$/.test(c.startDate)) continue;
+        if (c.state !== 'enabled' && (c.w.d30.spends || 0) <= 0 && (c.w.d30.clicks || 0) <= 0) continue;
+        for (const a of (c.asins || [])) {
+          const k = `${c.store}:${a}`;
+          const prev = adStartByKey.get(k);
+          if (!prev || c.startDate < prev) adStartByKey.set(k, c.startDate);
+        }
+      }
+      const todayUtcMs = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+      for (const p of products) {
+        const sd = adStartByKey.get(`${p.store}:${p.asin}`) || '';
+        const rawDays = sd ? Math.max(1, Math.round((todayUtcMs - Date.parse(`${sd}T00:00:00Z`)) / 86400000) + 1) : null;
+        const w7 = p.w?.d7 || {};
+        const w14 = p.w?.d14 || {};
+        const w30 = p.w?.d30 || {};
+        const hasSignal = (w30.impr || 0) > 0 || (w30.vol || 0) > 0 || (w30.sess || 0) > 0;
+        const r7 = (w30.impr || 0) > 0 ? (w7.impr || 0) / w30.impr : ((w30.vol || 0) > 0 ? (w7.vol || 0) / w30.vol : 0);
+        const r14 = (w30.impr || 0) > 0 ? (w14.impr || 0) / w30.impr : ((w30.vol || 0) > 0 ? (w14.vol || 0) / w30.vol : 0);
+        let launchStage = 'prep';
+        let adDaysActive = rawDays;
+        let launchSrc = sd ? 'campaign' : 'ratio';
+        if (!hasSignal) {
+          launchStage = 'prep';
+        } else if (((w30.impr || 0) > 0 && r7 >= 0.90) || ((w30.impr || 0) === 0 && (w30.vol || 0) > 0 && w7.vol === w30.vol) || (rawDays !== null && rawDays <= 7)) {
+          launchStage = 'd7';
+          adDaysActive = rawDays !== null && rawDays <= 10 ? rawDays : 7;
+          launchSrc = sd && rawDays !== null && rawDays <= 10 ? 'campaign' : (sd && rawDays > 35 ? 'relaunch' : 'data_start');
+        } else if (r14 >= 0.80 || (rawDays !== null && rawDays <= 14)) {
+          launchStage = 'd14';
+          adDaysActive = rawDays !== null && rawDays <= 16 ? rawDays : 14;
+          launchSrc = sd && rawDays !== null && rawDays <= 16 ? 'campaign' : (sd && rawDays > 35 ? 'relaunch' : 'data_start');
+        } else if (r14 >= 0.56 || (rawDays !== null && rawDays <= 35) || ((p.totalVol || 0) > 0 && (p.totalVol || 0) <= Math.max((w30.vol || 0) * 1.35, 180))) {
+          launchStage = 'd30';
+          adDaysActive = rawDays || 22;
+        } else {
+          launchStage = 'mature';
+          adDaysActive = rawDays || 45;
+        }
+        p.adStartDate = sd;
+        p.adDaysActive = adDaysActive;
+        p.launchStage = launchStage;
+        p.launchSrc = launchSrc;
+        p.imprR7 = Math.round(r7 * 100);
+        p.imprR14 = Math.round(r14 * 100);
+      }
 
       const campaigns = allCampaignsFull.slice(0, 220);
 
