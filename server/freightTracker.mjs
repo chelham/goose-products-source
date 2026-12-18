@@ -357,6 +357,7 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
 export function applyFreightRecords(records = [], source = 'manual_paste') {
   const store = loadFreightTracks();
   const nowIso = new Date().toISOString();
+  const isAuthoritativeApi = source === 'yt_api';
   let updated = 0;
   let added = 0;
 
@@ -371,6 +372,25 @@ export function applyFreightRecords(records = [], source = 'manual_paste') {
     const latestTrack = String(raw.latestTrack || '').trim() || prev?.latestTrack || '';
     const routeInfo = extractRouteDates(latestTrack, orderDate);
 
+    const nextSailDate = isAuthoritativeApi
+      ? (normalizeDateYmd(raw.sailDate) || '')
+      : (normalizeDateYmd(raw.sailDate) || routeInfo.sailDate || prev?.sailDate || '');
+    const nextPortEta = isAuthoritativeApi
+      ? (normalizeDateYmd(raw.portEta) || '')
+      : (normalizeDateYmd(raw.portEta) || routeInfo.portEta || prev?.portEta || '');
+    const nextRailEta = isAuthoritativeApi
+      ? (normalizeDateYmd(raw.railEta) || '')
+      : (normalizeDateYmd(raw.railEta) || prev?.railEta || '');
+    const nextEdd = isAuthoritativeApi
+      ? (normalizeDateYmd(raw.edd) || '')
+      : (normalizeDateYmd(raw.edd) || routeInfo.edd || prev?.edd || '');
+    const nextAppt = isAuthoritativeApi
+      ? String(raw.appointmentTime || '').trim()
+      : (String(raw.appointmentTime || '').trim() || prev?.appointmentTime || '');
+    const nextDelivered = isAuthoritativeApi
+      ? Boolean(raw.isDeliveredByCarrier)
+      : (raw.isDeliveredByCarrier !== undefined ? Boolean(raw.isDeliveredByCarrier) : Boolean(prev?.isDeliveredByCarrier));
+
     store.tracks[fbaId] = {
       shipmentId: fbaId,
       carrier: String(raw.carrier || prev?.carrier || (/^NZ/i.test(raw.waybillNo || '') ? 'NZ' : 'YT')).toUpperCase(),
@@ -384,12 +404,14 @@ export function applyFreightRecords(records = [], source = 'manual_paste') {
       latestTrack,
       latestTrackTime: String(raw.latestTrackTime || '').trim() || routeInfo.latestTrackTime || prev?.latestTrackTime || '',
       orderDate,
-      sailDate: normalizeDateYmd(raw.sailDate) || routeInfo.sailDate || prev?.sailDate || '',
-      portEta: normalizeDateYmd(raw.portEta) || routeInfo.portEta || prev?.portEta || '',
-      edd: normalizeDateYmd(raw.edd) || routeInfo.edd || prev?.edd || '',
-      appointmentTime: String(raw.appointmentTime || '').trim() || prev?.appointmentTime || '',
+      sailDate: nextSailDate,
+      portEta: nextPortEta,
+      railEta: nextRailEta,
+      edd: nextEdd,
+      appointmentTime: nextAppt,
+      isDeliveredByCarrier: nextDelivered,
       pieces: Number(raw.pieces || 0) || prev?.pieces || 0,
-      pods: Array.isArray(raw.pods) && raw.pods.length ? raw.pods.slice(0, 12) : (prev?.pods || []),
+      pods: Array.isArray(raw.pods) && raw.pods.length ? raw.pods.slice(0, 60) : (prev?.pods || []),
       source,
       updatedAt: nowIso,
     };
@@ -552,7 +574,7 @@ function fmtCnScanTime(scanTime, tsMs) {
 
 function parseYtApiItemToTrack(item, fbaId) {
   const podsRaw = Array.isArray(item.podInfoDTOList) ? item.podInfoDTOList : [];
-  const pods = podsRaw.slice(0, 12).map((p) => ({
+  const pods = podsRaw.slice(0, 60).map((p) => ({
     time: fmtCnScanTime(p.scanTime, p.scanDatetime),
     status: String(p.scanStatus || p.scanName || '').trim(),
     remark: String(p.remark || p.scanStatus || p.scanName || '').trim(),
@@ -562,50 +584,78 @@ function parseYtApiItemToTrack(item, fbaId) {
   const refMonth = new Date().getMonth() + 1;
   let sailDate = '';
   let portEta = '';
+  let railEta = '';
   let appointmentTime = '';
   let edd = '';
   let orderDate = '';
+  let isDeliveredByCarrier = false;
 
   // Pods are newest-first; scan newest-first so latest rescheduled appointment / delayed ETA wins!
   for (const p of podsRaw) {
-    const st = String(p.scanStatus || p.scanName || '');
-    const rm = String(p.remark || '');
+    const st = String(p.scanStatus || p.scanName || '').trim();
+    const rm = String(p.remark || '').trim();
+    const textAll = `${st} ${rm}`;
     const pDate = normalizeDateYmd(p.scanTime || fmtCnScanTime('', p.scanDatetime), refYear, refMonth);
     const pYear = pDate ? Number(pDate.slice(0, 4)) : refYear;
     const pMonth = pDate ? Number(pDate.slice(5, 7)) : refMonth;
 
-    if (!orderDate && /收货|入库|下单/.test(st + rm) && pDate) orderDate = pDate;
+    if (/收货|入库|下单/.test(textAll) && pDate) orderDate = pDate;
 
-    // 1) Actual/scheduled delivery appointment ("计划交仓时间" / "亚马逊拒收，新约：2026-12-17" / "计划2026-12-14交仓")
-    if (!appointmentTime && (/交仓|派送|送仓|预约/.test(st + rm))) {
-      const mAppt = rm.match(/(?:新约|当地|计划|预约)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/)
-        || rm.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})/)
-        || rm.match(/(\d{1,2}[-/]\d{1,2})/);
+    // Strip pending/future phrases like "待交仓"/"待签收"/"待派送" before checking actual sign-off or scheduled delivery
+    const rmNoPending = rm.replace(/(?:待交仓|待签收|待派送|待送仓|待预约)/g, '');
+    const stNoPending = st.replace(/(?:待交仓|待签收|待派送|待送仓|待预约)/g, '');
+    const cleanAll = `${stNoPending} ${rmNoPending}`;
+
+    // 1) Actual carrier sign-off / delivery ("货物已签收" / "12/14已交仓" / "派送完成")
+    if (!isDeliveredByCarrier && /(?:货物已签收|已签收|已交仓|派送完成|已送达)/.test(cleanAll) && !/预计/.test(st)) {
+      isDeliveredByCarrier = true;
+      const mDel = rmNoPending.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2})/);
+      const delDt = (mDel ? normalizeDateYmd(mDel[1], pYear, pMonth) : '') || pDate;
+      if (delDt && !edd) edd = delDt;
+    }
+
+    // 2) Confirmed scheduled delivery appointment ("计划交仓时间" / "亚马逊拒收，新约：2026-12-17" / "计划2026-12-14交仓" / "预约交仓")
+    //    NEVER match "12/16已拆柜，待交仓" (already stripped 待交仓 above!)
+    const isApptNode = /(?:计划交仓|预约交仓|预约送仓|交仓预约|派送预约|交仓时间)/.test(stNoPending)
+      || /(?:新约|计划交仓|预约交仓|预约送仓|预计交仓|预计送仓|预计派送|预计签收|计划\s*(?:20\d{2}[-/.]|\d{1,2}[-/月]))/.test(rmNoPending);
+    if (!appointmentTime && isApptNode) {
+      const mAppt = rmNoPending.match(/(?:新约|当地|计划交仓|计划|预约|预计交仓|预计送仓|预计派送|预计签收)[:：，,\s]*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/)
+        || rmNoPending.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})/)
+        || rmNoPending.match(/(\d{1,2}[-/月]\d{1,2}日?)/);
       const dt = mAppt ? normalizeDateYmd(mAppt[1], pYear, pMonth) : '';
       if (dt) {
         appointmentTime = dt;
         if (!edd) edd = dt;
       }
     }
-    if (!edd && /签收|已交仓/.test(st + rm)) {
-      const mDel = rm.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2})/);
-      edd = (mDel ? normalizeDateYmd(mDel[1], pYear, pMonth) : '') || pDate;
+
+    // 3) Rail / Overseas Warehouse arrival ETA ("12月16已发车，预计12月23到站" / "预计12/19到海外仓")
+    if (!railEta && /(?:到站|到海外仓|海外仓)/.test(rm)) {
+      const mRail = rm.match(/预计\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*日?|\d{1,2}[-/.]\d{1,2})\s*(?:号|日)?\s*(?:到站|到海外仓|到达)/);
+      if (mRail) railEta = normalizeDateYmd(mRail[1], pYear, pMonth);
     }
 
-    // 2) Sail date (ETD / 实际开船 / 已开船)
-    if (!sailDate && /开船|ETD/i.test(st + rm)) {
-      const mSail = rm.match(/(?:实际开船时间|ETD|开船时间)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/i)
+    // 4) Sail date (ETD / 实际开船 / 已开船)
+    if (!sailDate && /开船|ETD|ATD/i.test(textAll)) {
+      const mSail = rm.match(/(?:实际开船时间|ATD|ETD|开船时间)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/i)
         || rm.match(/(\d{1,2}[-/.]\d{1,2})\s*已开船/);
       if (mSail) sailDate = normalizeDateYmd(mSail[1], pYear, pMonth);
     }
 
-    // 3) Port ETA (ETA: / 预计到港时间 / 更新预计到港时间 / 预计12/29到港 / 已到港)
-    if (!portEta && /到港|ETA/i.test(st + rm)) {
-      const mPort = rm.match(/(?:更新预计到港时间|预计到港时间|实际到港时间|ETA)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/i)
-        || rm.match(/预计\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)\s*到港/)
-        || rm.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2})\s*已?到港/);
+    // 5) Port ETA: prioritize UPDATED delayed ETA over original "原ETA"
+    if (!portEta && /到港|ETA/i.test(textAll)) {
+      const mPort = rm.match(/(?:官网更新预计到港时间|更新预计到港时间|延误预计到港时间|延误到港预计时间|延误至)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/i)
+        || rm.match(/(?:预计到港时间|实际到港时间)[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/i)
+        || rm.match(/预计\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)\s*(?:号|日)?\s*到港/)
+        || rm.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2})\s*已?到港/)
+        || rm.match(/(?<!原)ETA[:：]?\s*(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/月]\d{1,2}日?)/i);
       if (mPort) portEta = normalizeDateYmd(mPort[1], pYear, pMonth);
     }
+  }
+
+  // Fallback orderDate to earliest pod scan date if no explicit "收货" node yet
+  if (!orderDate && pods.length) {
+    orderDate = normalizeDateYmd(pods[pods.length - 1].time, refYear, refMonth);
   }
 
   const latestStatus = String(item.lastScanStatusName || pods[0]?.status || '').trim() || '转运中';
@@ -625,8 +675,10 @@ function parseYtApiItemToTrack(item, fbaId) {
     orderDate,
     sailDate,
     portEta,
+    railEta,
     edd,
     appointmentTime,
+    isDeliveredByCarrier,
     pieces: Number(item.pcs || 0),
     pods,
   };

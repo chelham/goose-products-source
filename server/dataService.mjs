@@ -196,11 +196,11 @@ export class GooseDataService {
 
   getActiveYtFbaIds() {
     const list = this.cache?.shipmentsCache?.list || [];
-    const ACTIVE = new Set(['IN_TRANSIT', 'SHIPPED', 'WORKING']);
+    const SYNC_STATUSES = new Set(['IN_TRANSIT', 'SHIPPED', 'WORKING', 'RECEIVING', 'DELIVERED']);
     const ids = new Set();
     for (const sh of list) {
       if (!sh || String(sh.is_closed) === '1') continue;
-      if (!ACTIVE.has(String(sh.shipment_status || '').toUpperCase())) continue;
+      if (!SYNC_STATUSES.has(String(sh.shipment_status || '').toUpperCase())) continue;
       const name = String(sh.local_sta_name || sh.shipment_name || '');
       const id = String(sh.shipment_id || sh.id || '').trim().toUpperCase();
       if (id && /^YT/i.test(name)) ids.add(id);
@@ -1524,15 +1524,58 @@ export class GooseDataService {
         qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta,
         etaDate: sh.etaDate || '', etaSource: sh.etaSource || 'default_30d',
         isTodayEta: Boolean(sh.isTodayEta), isOverdue: Boolean(sh.isOverdue),
+        isArriving3: Boolean(sh.isArriving3), isDeliveredByCarrier: Boolean(sh.isDeliveredByCarrier),
         hasFreightTrack: Boolean(sh.hasFreightTrack),
         waybillNo: sh.waybillNo || '', fService: sh.fService || '', cabinetNo: sh.cabinetNo || '', destCity: sh.destCity || '', fStatus: sh.fStatus || '',
         latestTrack: sh.latestTrack || '', latestTrackTime: sh.latestTrackTime || '',
-        sailDate: sh.sailDate || '', portEta: sh.portEta || '', edd: sh.edd || '',
+        orderDate: sh.orderDate || '', sailDate: sh.sailDate || '', portEta: sh.portEta || '', railEta: sh.railEta || '', edd: sh.edd || '',
         appointmentTime: sh.appointmentTime || '', pods: Array.isArray(sh.pods) ? sh.pods : [], fUpdatedAt: sh.fUpdatedAt || '',
       });
       const shipments = gigaShipIdx.flatShipments.map((sh) => packShip(sh, 'Giga'))
         .concat(igShipIdx.flatShipments.map((sh) => packShip(sh, 'InGozen')))
         .sort((a, b) => a.dEta - b.dEta);
+
+      // Separate read-only history shipments (RECEIVING / DELIVERED / recent 45d CLOSED) ONLY for Logistics Tracking tab (never enters 50d pacing!)
+      const histCutoff = new Date(today.getTime() - 60 * 86400000).toISOString().slice(0, 10);
+      const historyShipments = [];
+      for (const sh of allShipments) {
+        if (!sh) continue;
+        const sidMatch = String(sh.sid) === String(gigaSid) ? 'Giga' : (igSid && String(sh.sid) === String(igSid) ? 'InGozen' : '');
+        if (!sidMatch) continue;
+        const stU = String(sh.shipment_status || '').toUpperCase();
+        if (stU === 'IN_TRANSIT' || stU === 'SHIPPED' || stU === 'WORKING') continue;
+        const cr = String(sh.gmt_create || sh.create_time || '').slice(0, 10);
+        if (stU === 'CLOSED' && cr && cr < histCutoff) continue;
+        const id = String(sh.shipment_id || sh.id || '').trim().toUpperCase();
+        if (!id) continue;
+        const name = String(sh.local_sta_name || sh.shipment_name || id);
+        const fr = freightTracks[id] || null;
+        const carrier = /^YT/i.test(name) ? 'YT' : (/^NZ/i.test(name) ? 'NZ' : (fr?.carrier || 'OTHER'));
+        const items = Array.isArray(sh.item_list) ? sh.item_list : [];
+        const skus = [];
+        let totSh = 0; let totRc = 0;
+        for (const it of items) {
+          const qs = Number(it.quantity_shipped || 0);
+          const qr = Number(it.quantity_received || 0);
+          totSh += qs; totRc += qr;
+          if (it.msku || it.asin) skus.push({ msku: it.msku || '', model: extractModelCode(it.msku || ''), qty: qs, rc: qr, asin: it.asin || '' });
+        }
+        historyShipments.push({
+          id, store: sidMatch, name: name.slice(0, 48), site, carrier,
+          destWh: String(fr?.destWh || sh.destination_fulfillment_center_id || '').trim().toUpperCase(),
+          st: stU, mode: String(sh.sta_transportation_mode || fr?.service || '海运'), cr,
+          totalQty: totSh, totalRecv: totRc, skus, isHistory: true,
+          hasFreightTrack: Boolean(fr),
+          waybillNo: fr?.waybillNo || '', fService: fr?.service || '', cabinetNo: fr?.cabinetNo || '', destCity: fr?.destCity || '',
+          fStatus: fr?.status || (stU === 'RECEIVING' ? '亚马逊接收中' : (stU === 'DELIVERED' ? '已送达' : '已关闭')),
+          latestTrack: fr?.latestTrack || '', latestTrackTime: fr?.latestTrackTime || '',
+          orderDate: fr?.orderDate || '', sailDate: fr?.sailDate || '', portEta: fr?.portEta || '', railEta: fr?.railEta || '',
+          edd: fr?.edd || '', etaDate: fr?.edd || '', etaSource: fr?.edd ? 'freight_edd' : 'history',
+          appointmentTime: fr?.appointmentTime || '', pods: Array.isArray(fr?.pods) ? fr.pods : [], fUpdatedAt: fr?.updatedAt || '',
+          isDeliveredByCarrier: true, isTodayEta: false, isOverdue: false, isArriving3: false, dEta: 999,
+        });
+      }
+      historyShipments.sort((a, b) => (b.cr || '').localeCompare(a.cr || '') || a.id.localeCompare(b.id));
 
       // Merge InGozen live ad campaigns & search terms if present!
       const igProdLookup = products
@@ -2251,7 +2294,7 @@ export class GooseDataService {
       return {
         shop: { ...d.shop, alias: `${site} (Giga${igSid ? ' + InGozen' : ''})` }, sym, dr: d.dateRange,
         seasons: d.seasonOverview.map((s) => ({ id: s.id, name: s.name })),
-        products, shipments, costByLetter,
+        products, shipments, historyShipments, costByLetter,
         ads: {
           campaigns, byAsin, roots,
           exp: { head: packExp(d.ads.expansionPool?.headTerms), lt: packExp(d.ads.expansionPool?.longTailTerms) },
@@ -2602,7 +2645,7 @@ export class GooseDataService {
       if (!this.v4Sync.version) this.v4Sync.version = 1;
     }
     const bundle = {
-      serverVersion: '5.7',
+      serverVersion: '5.7.3',
       fx: 0.73,
       baseDate,
       generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),
