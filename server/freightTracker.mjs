@@ -133,12 +133,32 @@ function cleanWhCode(s) {
   return m ? m[1] : '';
 }
 
+function addDaysYmd(ymd, days) {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '';
+  const d = new Date(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function isPlausibleEdd(edd, originDate, isDelivered = false) {
+  if (!edd || !/^\d{4}-\d{2}-\d{2}$/.test(edd)) return false;
+  if (isDelivered) return true;
+  if (originDate && /^\d{4}-\d{2}-\d{2}$/.test(originDate)) {
+    const minValid = addDaysYmd(originDate, 5);
+    if (minValid && edd <= minValid) return false;
+  }
+  return true;
+}
+
 /**
  * Parse pasted text or exported CSV/TSV from YT (云驼跨境) or NZ (大货运单) portals.
  */
 export function parseFreightText(rawText, hintCarrier = 'AUTO') {
-  const text = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
-  if (!text) return { records: [], detectedCarrier: hintCarrier, warnings: ['输入内容为空'] };
+  // IMPORTANT: Only trim leading/trailing blank lines — NEVER strip leading '\t' from line 0
+  // (ElementUI/AntD tables with a checkbox column emit a leading '\t' on BOTH header and body rows!)
+  const text = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/^\n+|\n+$/g, '');
+  if (!text.trim()) return { records: [], detectedCarrier: hintCarrier, warnings: ['输入内容为空'] };
 
   // Detect delimiter (TSV from browser copy vs CSV export)
   const rawLines = text.split('\n').filter((l) => l.trim().length > 0);
@@ -153,7 +173,6 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
     else detected = 'AUTO';
   }
 
-  // Re-assemble multi-line records (especially NZ where `NZ2612121027\nFBA1B0SNX5K6` or multi-line `最后路由` split across lines)
   // First check if a recognizable header row exists
   let headerIdx = -1;
   let headers = [];
@@ -185,8 +204,11 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
     records.push(rec);
   };
 
-  if (headerIdx !== -1 && sep === ',' || (headerIdx !== -1 && sep === '\t')) {
-    // Parse with header map, merging continuation lines if a line has no tab / continues a quoted/multiline cell
+  if (headerIdx !== -1 && (sep === ',' || sep === '\t')) {
+    // Normalize header leading empty checkbox column if any
+    const headerHasLeadEmpty = headers.length > 0 && headers[0] === '';
+    if (headerHasLeadEmpty) headers = headers.slice(1);
+
     const iWaybill = colIdx([/运单号/, /物流单号/]);
     const iFba = colIdx([/客户单号/, /FBA/i, /货件号/, /参考号/]);
     const iService = colIdx([/销售产品/, /^服务$/, /渠道/, /产品/]);
@@ -202,7 +224,7 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
     const iAppt = colIdx([/预约送FBA/, /预约/]);
     const iPieces = colIdx([/^件数$/, /箱数/]);
 
-    // Group lines into logical rows: handle NZ's 2-line waybill+FBA cells cleanly
+    // Group lines into logical rows: handle NZ's 2-line waybill+FBA cells & leading checkbox cell cleanly
     const logicalRows = [];
     let pendingWaybill = '';
     for (let i = headerIdx + 1; i < rawLines.length; i++) {
@@ -212,8 +234,12 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
         pendingWaybill = trimmed.toUpperCase();
         continue;
       }
-      const cols = splitDelimitedRow(line, sep);
+      let cols = splitDelimitedRow(line, sep);
       if (cols.length >= Math.max(3, Math.floor(headers.length * 0.45))) {
+        // Strip leading empty checkbox column from body row so it ALWAYS aligns with normalized headers!
+        if (cols[0] === '' && (headerHasLeadEmpty || cols.length > headers.length || (iWaybill === 0 && cols[1] && /(?:NZ\d{6,}|999\d{6,}|FBA[A-Z0-9]{6,})/i.test(cols[1])))) {
+          cols = cols.slice(1);
+        }
         if (pendingWaybill && iWaybill >= 0 && !/^(?:NZ|999)/i.test(cols[iWaybill] || '')) {
           cols[iWaybill] = `${pendingWaybill} ${cols[iWaybill] || ''}`.trim();
           pendingWaybill = '';
@@ -257,10 +283,12 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
       const sailDate = (iSail >= 0 ? normalizeDateYmd(cols[iSail]) : '') || routeInfo.sailDate;
       const actualPort = iArrPort >= 0 ? normalizeDateYmd(cols[iArrPort]) : '';
       const portEta = actualPort || (iPortEta >= 0 ? normalizeDateYmd(cols[iPortEta]) : '') || routeInfo.portEta;
-      const edd = (iEdd >= 0 ? normalizeDateYmd(cols[iEdd]) : '') || routeInfo.edd;
       const appointmentTime = iAppt >= 0 ? String(cols[iAppt] || '').replace(/^--+$/, '').trim() : '';
-      const pieces = iPieces >= 0 ? Number(String(cols[iPieces] || '').replace(/[^\d]/g, '')) || 0 : 0;
+      const rawEdd = (iEdd >= 0 ? normalizeDateYmd(cols[iEdd]) : '') || normalizeDateYmd(appointmentTime) || routeInfo.edd;
       const status = inferStatusFromTrack(iStatus >= 0 ? cols[iStatus] : '', latestTrack);
+      const isDeliveredByCarrier = /(?:已签收|签收完成|已交仓|派送完成|已送达)/.test(status) || /(?:已签收|已交仓|派送完成|已送达)/.test(latestTrack.replace(/待签收|待交仓|预计/g, ''));
+      const edd = isPlausibleEdd(rawEdd, orderDate, isDeliveredByCarrier) ? rawEdd : '';
+      const pieces = iPieces >= 0 ? Number(String(cols[iPieces] || '').replace(/[^\d]/g, '')) || 0 : 0;
 
       pushRecord({
         shipmentId: fbaId,
@@ -276,7 +304,8 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
         sailDate,
         portEta,
         edd,
-        appointmentTime,
+        appointmentTime: isPlausibleEdd(normalizeDateYmd(appointmentTime), orderDate, isDeliveredByCarrier) ? appointmentTime : '',
+        isDeliveredByCarrier,
         pieces,
       });
     }
@@ -357,7 +386,7 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
 export function applyFreightRecords(records = [], source = 'manual_paste') {
   const store = loadFreightTracks();
   const nowIso = new Date().toISOString();
-  const isAuthoritativeApi = source === 'yt_api';
+  const isAuthoritative = source === 'yt_api' || String(source || '').startsWith('chrome_ext') || source === 'manual_paste';
   let updated = 0;
   let added = 0;
 
@@ -368,42 +397,46 @@ export function applyFreightRecords(records = [], source = 'manual_paste') {
     if (!prev) added++;
     else updated++;
 
-    const orderDate = normalizeDateYmd(raw.orderDate) || prev?.orderDate || '';
-    const latestTrack = String(raw.latestTrack || '').trim() || prev?.latestTrack || '';
+    const orderDate = normalizeDateYmd(raw.orderDate) || (isAuthoritative ? '' : (prev?.orderDate || ''));
+    const latestTrack = String(raw.latestTrack || '').trim() || (isAuthoritative ? '' : (prev?.latestTrack || ''));
     const routeInfo = extractRouteDates(latestTrack, orderDate);
 
-    const nextSailDate = isAuthoritativeApi
-      ? (normalizeDateYmd(raw.sailDate) || '')
-      : (normalizeDateYmd(raw.sailDate) || routeInfo.sailDate || prev?.sailDate || '');
-    const nextPortEta = isAuthoritativeApi
-      ? (normalizeDateYmd(raw.portEta) || '')
-      : (normalizeDateYmd(raw.portEta) || routeInfo.portEta || prev?.portEta || '');
-    const nextRailEta = isAuthoritativeApi
-      ? (normalizeDateYmd(raw.railEta) || '')
-      : (normalizeDateYmd(raw.railEta) || prev?.railEta || '');
-    const nextEdd = isAuthoritativeApi
-      ? (normalizeDateYmd(raw.edd) || '')
-      : (normalizeDateYmd(raw.edd) || routeInfo.edd || prev?.edd || '');
-    const nextAppt = isAuthoritativeApi
-      ? String(raw.appointmentTime || '').trim()
-      : (String(raw.appointmentTime || '').trim() || prev?.appointmentTime || '');
-    const nextDelivered = isAuthoritativeApi
+    const nextDelivered = isAuthoritative
       ? Boolean(raw.isDeliveredByCarrier)
       : (raw.isDeliveredByCarrier !== undefined ? Boolean(raw.isDeliveredByCarrier) : Boolean(prev?.isDeliveredByCarrier));
+
+    const nextSailDate = isAuthoritative
+      ? (normalizeDateYmd(raw.sailDate) || routeInfo.sailDate || '')
+      : (normalizeDateYmd(raw.sailDate) || routeInfo.sailDate || prev?.sailDate || '');
+    const nextPortEta = isAuthoritative
+      ? (normalizeDateYmd(raw.portEta) || routeInfo.portEta || '')
+      : (normalizeDateYmd(raw.portEta) || routeInfo.portEta || prev?.portEta || '');
+    const nextRailEta = isAuthoritative
+      ? (normalizeDateYmd(raw.railEta) || '')
+      : (normalizeDateYmd(raw.railEta) || prev?.railEta || '');
+    const rawEddCand = isAuthoritative
+      ? (normalizeDateYmd(raw.edd) || routeInfo.edd || '')
+      : (normalizeDateYmd(raw.edd) || routeInfo.edd || prev?.edd || '');
+    const nextEdd = isPlausibleEdd(rawEddCand, orderDate, nextDelivered) ? rawEddCand : '';
+    const rawApptCand = isAuthoritative
+      ? String(raw.appointmentTime || '').trim()
+      : (String(raw.appointmentTime || '').trim() || prev?.appointmentTime || '');
+    const apptDateNorm = normalizeDateYmd(rawApptCand);
+    const nextAppt = (!apptDateNorm || isPlausibleEdd(apptDateNorm, orderDate, nextDelivered)) ? rawApptCand : '';
 
     store.tracks[fbaId] = {
       shipmentId: fbaId,
       carrier: String(raw.carrier || prev?.carrier || (/^NZ/i.test(raw.waybillNo || '') ? 'NZ' : 'YT')).toUpperCase(),
       waybillNo: String(raw.waybillNo || '').trim() || prev?.waybillNo || '',
-      service: String(raw.service || '').trim() || prev?.service || '',
+      service: String(raw.service || '').trim() || (isAuthoritative ? '' : (prev?.service || '')),
       cabinetNo: String(raw.cabinetNo || '').trim() || prev?.cabinetNo || '',
       destWh: cleanWhCode(raw.destWh) || prev?.destWh || '',
       destCity: String(raw.destCity || '').trim() || prev?.destCity || '',
       country: String(raw.country || '').trim() || prev?.country || '',
       status: inferStatusFromTrack(raw.status, latestTrack) || prev?.status || '转运中',
       latestTrack,
-      latestTrackTime: String(raw.latestTrackTime || '').trim() || routeInfo.latestTrackTime || prev?.latestTrackTime || '',
-      orderDate,
+      latestTrackTime: String(raw.latestTrackTime || '').trim() || routeInfo.latestTrackTime || (isAuthoritative ? '' : (prev?.latestTrackTime || '')),
+      orderDate: orderDate || prev?.orderDate || '',
       sailDate: nextSailDate,
       portEta: nextPortEta,
       railEta: nextRailEta,

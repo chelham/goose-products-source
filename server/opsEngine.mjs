@@ -140,13 +140,24 @@ export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides
     const fStatusStr = String(freight?.status || '').trim();
     const fLatestStr = String(freight?.latestTrack || '').trim();
     const isWorking = statusUpper === 'WORKING';
+    const daysSinceCreate = -diffDaysUtc(createDate, today);
+    const isRecentShip15d = daysSinceCreate <= 15;
     const isDeliveredByCarrier = Boolean(
       freight?.isDeliveredByCarrier
       || (/(?:货物已签收|已签收|已交仓|派送完成|已送达)/.test(`${fStatusStr} ${fLatestStr}`.replace(/(?:待交仓|待签收|待派送|预计)/g, '')))
     );
-    const isEarlyStage = Boolean(freight) && !freight.edd && !isDeliveredByCarrier
+
+    // Auto-heal corrupted/shifted EDDs (e.g. NZ 下单时间 misparsed as EDD <= createDate + 10d!)
+    const rawFreightEdd = (freight?.edd && /^\d{4}-\d{2}-\d{2}$/.test(freight.edd)) ? freight.edd : '';
+    const minPlausibleEdd = maxYmd(
+      addDaysUtc(createDate, 10),
+      (freight?.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(freight.orderDate)) ? addDaysUtc(freight.orderDate, 5) : ''
+    );
+    const validFreightEdd = (rawFreightEdd && (isDeliveredByCarrier || rawFreightEdd > minPlausibleEdd)) ? rawFreightEdd : '';
+
+    const isEarlyStage = Boolean(freight) && !validFreightEdd && !isDeliveredByCarrier
       && /(?:转运到件|收货|入库|报关|装柜|已开船|预计开船|到港延误)/.test(fStatusStr);
-    const isMidTransit = Boolean(freight) && !freight.edd && !isDeliveredByCarrier
+    const isMidTransit = Boolean(freight) && !validFreightEdd && !isDeliveredByCarrier
       && /(?:已到港|到达待转运|已卸船|清关|已提柜|已拆柜|已转火车|计划发车|到港异常|转运中)/.test(fStatusStr);
 
     const transitDays = override?.transitDays || 30; // Default 30 days arrival per user spec
@@ -155,8 +166,8 @@ export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides
     let etaDate = defaultEtaDate;
     let etaSource = override ? 'override' : 'default_30d';
 
-    if (freight?.edd && /^\d{4}-\d{2}-\d{2}$/.test(freight.edd)) {
-      etaDate = freight.edd;
+    if (validFreightEdd) {
+      etaDate = validFreightEdd;
       etaSource = 'freight_edd';
     } else if (override?.transitDays) {
       etaDate = defaultEtaDate;
@@ -180,11 +191,12 @@ export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides
     }
 
     const rawDaysUntil = diffDaysUtc(etaDate, today);
-    // Only mark overdue red when a CONFIRMED carrier appointment/EDD has passed without sign-off!
-    const isConfirmedOverdue = etaSource === 'freight_edd' && rawDaysUntil < 0 && !isDeliveredByCarrier;
+    // Shipments created within 15 days NEVER pin to top or false-alert red as overdue!
+    const isConfirmedOverdue = !isRecentShip15d && etaSource === 'freight_edd' && rawDaysUntil < 0 && !isDeliveredByCarrier;
     const isOverdue = isConfirmedOverdue;
-    const isTodayEta = !isWorking && !isEarlyStage && !isDeliveredByCarrier && rawDaysUntil === 0;
-    const isArriving3 = !isWorking
+    const isTodayEta = !isRecentShip15d && !isWorking && !isEarlyStage && !isDeliveredByCarrier && rawDaysUntil === 0;
+    const isArriving3 = !isRecentShip15d
+      && !isWorking
       && !isEarlyStage
       && !isDeliveredByCarrier
       && (
@@ -220,6 +232,7 @@ export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides
         isTodayEta,
         isOverdue,
         isArriving3,
+        isRecentShip15d,
         isDeliveredByCarrier,
         hasFreightTrack: Boolean(freight),
         waybillNo: freight?.waybillNo || '',
@@ -233,8 +246,8 @@ export function indexShipmentsByAsin({ rawShipments = [], sid, shipmentOverrides
         sailDate: freight?.sailDate || '',
         portEta: freight?.portEta || '',
         railEta: freight?.railEta || '',
-        edd: freight?.edd || '',
-        appointmentTime: freight?.appointmentTime || '',
+        edd: validFreightEdd,
+        appointmentTime: validFreightEdd ? (freight?.appointmentTime || '') : '',
         pods: Array.isArray(freight?.pods) ? freight.pods : [],
         fUpdatedAt: freight?.updatedAt || '',
         asin,

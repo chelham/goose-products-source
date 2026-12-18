@@ -45,9 +45,11 @@ function scrapeActivePageTables() {
   for (const tb of tables) {
     const rows = Array.from(tb.querySelectorAll('tr'));
     for (const tr of rows) {
-      const cells = Array.from(tr.querySelectorAll('th, td')).map((el) => {
+      let cells = Array.from(tr.querySelectorAll('th, td')).map((el) => {
         return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
       });
+      // Drop leading empty checkbox cell (e.g. ElementUI/vxe-table selection column) consistently on header & body rows
+      if (cells.length >= 4 && cells[0] === '') cells = cells.slice(1);
       if (cells.length < 3) continue;
       const joined = cells.join('\t');
       const isHead = tr.querySelectorAll('th').length >= 3 || /运单号|客户单号|EDD时间|最后路由|最新轨迹/.test(joined);

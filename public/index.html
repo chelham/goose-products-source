@@ -951,16 +951,18 @@
           const etaSource = customTd ? 'override' : (sh.etaSource || 'default_30d');
           const isDelivered = Boolean(sh.isDeliveredByCarrier);
           const isWorking = String(sh.st || '').toUpperCase() === 'WORKING';
-          const isTodayEta = customTd ? (!isWorking && !isDelivered && dEta === 0) : Boolean(sh.isTodayEta);
-          const isOverdue = customTd ? (!isWorking && !isDelivered && dEta < 0) : Boolean(sh.isOverdue);
-          const isArriving3 = customTd ? (!isWorking && !isDelivered && dEta <= 3) : Boolean(sh.isArriving3);
+          const crDaysAgo = sh.cr ? Math.round((Date.now() - Date.parse(sh.cr + 'T00:00:00Z')) / 86400000) : 99;
+          const isRecent15 = sh.isRecentShip15d !== undefined ? Boolean(sh.isRecentShip15d) : (crDaysAgo <= 15);
+          const isTodayEta = !isRecent15 && (customTd ? (!isWorking && !isDelivered && dEta === 0) : Boolean(sh.isTodayEta));
+          const isOverdue = !isRecent15 && (customTd ? (!isWorking && !isDelivered && dEta < 0) : Boolean(sh.isOverdue));
+          const isArriving3 = !isRecent15 && (customTd ? (!isWorking && !isDelivered && dEta <= 3) : Boolean(sh.isArriving3));
           mp[id] = {
             id: id, store: sh.store, name: sh.name, site: sh.site,
             carrier: sh.carrier || (/^YT/i.test(sh.name || '') ? 'YT' : (/^NZ/i.test(sh.name || '') ? 'NZ' : 'OTHER')),
             destWh: sh.destWh || '', st: sh.st, mode: sh.mode, cr: sh.cr,
             td: effTd, dEta: dEta, etaDate: etaDate, etaMD: etaDate ? etaDate.slice(5) : addDaysMD(dEta),
             etaSource: etaSource,
-            isTodayEta: isTodayEta, isOverdue: isOverdue, isArriving3: isArriving3, isDeliveredByCarrier: isDelivered,
+            isTodayEta: isTodayEta, isOverdue: isOverdue, isArriving3: isArriving3, isRecentShip15d: isRecent15, isDeliveredByCarrier: isDelivered,
             hasFreightTrack: Boolean(sh.hasFreightTrack),
             waybillNo: sh.waybillNo || '', fService: sh.fService || '', cabinetNo: sh.cabinetNo || '', destCity: sh.destCity || '', fStatus: sh.fStatus || '',
             latestTrack: sh.latestTrack || '', latestTrackTime: sh.latestTrackTime || '',
@@ -975,7 +977,9 @@
       });
       return Object.keys(mp).map(function (k) { return mp[k]; }).sort(function (a, b) {
         // Put Today (isTodayEta) first, then Confirmed Overdue (isOverdue), then D+1, D+2...
+        // Shipments created within 15 days NEVER pin to top even if they have an early appointment!
         const rank = function (x) {
+          if (x.isRecentShip15d && !x.isDeliveredByCarrier) return 100 + Math.max(0, x.dEta);
           if (x.isTodayEta) return -2000;
           if (x.isOverdue) return -1000 + x.dEta;
           if (x.isDeliveredByCarrier) return 500;
@@ -1085,6 +1089,15 @@
         const d = getData();
         if (!d) { document.getElementById('app').innerHTML = '<div class="card c-pad">数据未加载</div>'; return; }
         const root = document.getElementById('app');
+        const viewKey = S.tab + '|' + (S.tab === 'pacing' ? (S.pMode + '|' + S.frFil) : (S.tab === 'ads' ? S.adView : ''));
+        const sameView = window._lastRenderView === viewKey;
+        const prevWinY = sameView ? (window.scrollY || document.documentElement.scrollTop || 0) : 0;
+        const prevTwScrolls = [];
+        if (sameView && root && root.querySelectorAll) {
+          root.querySelectorAll('.tw').forEach(function (el) {
+            prevTwScrolls.push({ top: el.scrollTop || 0, left: el.scrollLeft || 0 });
+          });
+        }
         const ae = document.activeElement;
         const fk = (ae && ae.getAttribute) ? ae.getAttribute('data-fk') : null;
         let ss = null, se = null;
@@ -1108,6 +1121,17 @@
         else if (S.tab === 'pricing') html = rPricing(d, sig);
         else html = rProfit(d, sig);
         root.innerHTML = html;
+        window._lastRenderView = viewKey;
+        if (sameView) {
+          if (prevTwScrolls.length && root.querySelectorAll) {
+            const nextTws = root.querySelectorAll('.tw');
+            for (let i = 0; i < Math.min(prevTwScrolls.length, nextTws.length); i++) {
+              nextTws[i].scrollTop = prevTwScrolls[i].top;
+              nextTws[i].scrollLeft = prevTwScrolls[i].left;
+            }
+          }
+          if (prevWinY > 0) window.scrollTo(0, prevWinY);
+        }
         if (fk && root.querySelector) {
           const nxt = root.querySelector('[data-fk="' + fk + '"]');
           if (nxt) {

@@ -1524,7 +1524,7 @@ export class GooseDataService {
         qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta,
         etaDate: sh.etaDate || '', etaSource: sh.etaSource || 'default_30d',
         isTodayEta: Boolean(sh.isTodayEta), isOverdue: Boolean(sh.isOverdue),
-        isArriving3: Boolean(sh.isArriving3), isDeliveredByCarrier: Boolean(sh.isDeliveredByCarrier),
+        isArriving3: Boolean(sh.isArriving3), isRecentShip15d: Boolean(sh.isRecentShip15d), isDeliveredByCarrier: Boolean(sh.isDeliveredByCarrier),
         hasFreightTrack: Boolean(sh.hasFreightTrack),
         waybillNo: sh.waybillNo || '', fService: sh.fService || '', cabinetNo: sh.cabinetNo || '', destCity: sh.destCity || '', fStatus: sh.fStatus || '',
         latestTrack: sh.latestTrack || '', latestTrackTime: sh.latestTrackTime || '',
@@ -2645,7 +2645,7 @@ export class GooseDataService {
       if (!this.v4Sync.version) this.v4Sync.version = 1;
     }
     const bundle = {
-      serverVersion: '5.7.3',
+      serverVersion: '5.7.4',
       fx: 0.73,
       baseDate,
       generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),
