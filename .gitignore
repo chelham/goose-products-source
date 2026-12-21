@@ -7,5 +7,6 @@ data/ops-store.json
 data/ops-v4.json
 data/freight-tracks.json
 data/freight-config.json
+data/cct-goals.json
 .DS_Store
 *.log

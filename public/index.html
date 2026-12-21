@@ -572,6 +572,22 @@
         earlyBenchOpen: false, earlySimOpen: false,
         sim: { seasonId: 'spring', winDays: 7, vol: 12, sess: 85, ctr: 1.6, preM: 38, nat: 20, tacos: 24, curSupply: 150, price: 19.99 }
       },
+      // Annual Goal Progress (车翠婷 2026 / 2027)
+      goals: {
+        year: 2026,
+        metric: 'sales', // sales | profit
+        data: null,
+        loading: false,
+        syncing: false,
+        scanning: false,
+        cfgOpen: false,
+        targetEditOpen: false,
+        modelRefOpen: true,
+        expYm: '', // expanded FBM breakdown month
+        editYm: '', // month being manually edited
+        uploadYm: '', // optional forced month when clicking per-month upload
+        importPreview: null, // { title, records, fileReports, warnings }
+      },
       // Drawer
       dKey: null, sCost: 0, sSea: 0, sAir: 0
     };
@@ -1050,6 +1066,7 @@
       const items = [
         { grp: '日常入口' },
         { id: 'today', ic: '⚡', t: '今日聚焦', c: totUrg, u: totUrg > 0 },
+        { id: 'goals', ic: '🏆', t: '年度目标进度', c: 0, u: false },
         { id: 'daily', ic: '📝', t: '每日复盘', c: sig.openTasks.length, u: false },
         { grp: '核心业务流' },
         { id: 'ads', ic: '🎯', t: '广告提效', c: sig.abnAsins.length, u: sig.adBad.length > 0 },
@@ -1071,6 +1088,7 @@
 
     const PAGE_META = {
       today: ['今日聚焦', '聚焦未来窗口期 + 四季常青产品：控速预警、7/14/30天利润异常、双店抢图新品、广告异常产品'],
+      goals: ['🏆 车翠婷 · 年度目标进度面板 (2026 / 2027)', '已发提成月上传真实业绩 Excel 精确锁定 · 未发提成月自动拉取领星订单利润并扣减 FBM 直发运费成本'],
       daily: ['每日事项与多 SKU 联动复盘', '一个举动可多选多个 SKU 同步拍下基线，零下拉框，右侧按单品追踪操作前后变化'],
       ads: ['广告提效中心（选品联动否词根 & 拓词）', '选定 SKU 即联动异常活动、全属性不符否定词根（不限花费）与高转化拓词'],
       pacing: ['断货控速（50天逐日递减）', '按季节分类 · 编号从小到大排序 · 实时FBA可售 + 仅未接收真在途'],
@@ -1097,7 +1115,7 @@
         const d = getData();
         if (!d) { document.getElementById('app').innerHTML = '<div class="card c-pad">数据未加载</div>'; return; }
         const root = document.getElementById('app');
-        const viewKey = S.tab + '|' + (S.tab === 'pacing' ? (S.pMode + '|' + S.frFil) : (S.tab === 'ads' ? S.adView : (S.tab === 'forecast' ? S.fc.mode : '')));
+        const viewKey = S.tab + '|' + (S.tab === 'pacing' ? (S.pMode + '|' + S.frFil) : (S.tab === 'ads' ? S.adView : (S.tab === 'forecast' ? S.fc.mode : (S.tab === 'goals' ? String(S.goals.year) : ''))));
         const sameView = window._lastRenderView === viewKey;
         const prevWinY = sameView ? (window.scrollY || document.documentElement.scrollTop || 0) : 0;
         const prevTwScrolls = [];
@@ -1119,6 +1137,7 @@
         document.getElementById('pSub').textContent = pm[1];
         let html = '';
         if (S.tab === 'today') html = rToday(d, sig);
+        else if (S.tab === 'goals') html = rGoals();
         else if (S.tab === 'daily') html = rDaily(d, sig);
         else if (S.tab === 'ads') html = rAds(d, sig);
         else if (S.tab === 'pacing') html = rPacing(d, sig);
@@ -5443,6 +5462,734 @@
       return '<div class="stack">' + topBar + '<div class="md">' + leftList + rightPanel + '</div>' + batchTbl + '</div>';
     }
 
+    // ==================== 10. ANNUAL GOAL PROGRESS (车翠婷 2026/2027) ====================
+    function fWan(v) {
+      const n = Number(v || 0);
+      return (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function fRmb0(v) {
+      const n = Number(v || 0);
+      return (n < 0 ? '-¥' : '¥') + Math.round(Math.abs(n)).toLocaleString('en-US');
+    }
+
+    async function loadGoalsSummary(year, silent) {
+      const y = Number(year || S.goals.year || 2026);
+      S.goals.year = y;
+      if (!silent) { S.goals.loading = true; render(); }
+      try {
+        const res = await fetch('/api/goals/summary?year=' + y);
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || ('HTTP ' + res.status));
+        S.goals.data = json;
+      } catch (err) {
+        if (!silent) toast('加载年度目标失败：' + (err.message || err));
+      } finally {
+        S.goals.loading = false;
+        if (!silent || S.tab === 'goals') render();
+      }
+    }
+
+    async function syncGoalsLingxing(monthsArr, onlyUnsettled) {
+      if (S.goals.syncing) return;
+      S.goals.syncing = true;
+      render();
+      toast('⏳ 正在拉取领星订单利润并按 SKU 真实毛重扣减 FBM 运费...');
+      try {
+        const res = await fetch('/api/goals/sync-lingxing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            year: S.goals.year,
+            months: Array.isArray(monthsArr) ? monthsArr : null,
+            onlyUnsettled: onlyUnsettled !== false,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || (json.errors && json.errors[0] && json.errors[0].error) || '同步失败');
+        if (json.summary) S.goals.data = json.summary;
+        const cnt = (json.synced || []).length;
+        toast(cnt > 0 ? ('✅ 已更新 ' + cnt + ' 个月份的领星订单利润并扣减 FBM 运费') : 'ℹ️ 当前年度暂无需要拉取的未发月份');
+      } catch (err) {
+        toast('拉取领星订单利润失败：' + (err.message || err));
+      } finally {
+        S.goals.syncing = false;
+        render();
+      }
+    }
+
+    function openGoalUpload(forceYm) {
+      S.goals.uploadYm = forceYm || '';
+      const inp = document.getElementById('goalFileInp');
+      if (inp) {
+        inp.value = '';
+        inp.click();
+      }
+    }
+
+    function fileToBase64(file) {
+      return new Promise(function (resolve, reject) {
+        const reader = new FileReader();
+        reader.onload = function () {
+          const s = String(reader.result || '');
+          const idx = s.indexOf(',');
+          resolve(idx >= 0 ? s.slice(idx + 1) : s);
+        };
+        reader.onerror = function () { reject(new Error('读取文件失败')); };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleGoalFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      toast('⏳ 正在解析 ' + files.length + ' 个业绩 Excel 文件...');
+      const allRecords = [];
+      const allWarnings = [];
+      const fileReports = [];
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        try {
+          const b64 = await fileToBase64(f);
+          const res = await fetch('/api/goals/parse-excel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              base64: b64,
+              fileName: f.name,
+              year: S.goals.year,
+              forceYm: files.length === 1 ? (S.goals.uploadYm || '') : '',
+              commit: false,
+            }),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.ok) throw new Error(json.error || '解析失败');
+          if (json.records && json.records.length) {
+            json.records.forEach(function (r) { allRecords.push(r); });
+            fileReports.push({ fileName: f.name, status: 'matched', months: json.records.map(function (r) { return r.ym; }) });
+          } else {
+            const msg = (json.warnings && json.warnings[0]) || '未自动识别出月份与销售额/毛利额列';
+            allWarnings.push(msg);
+            fileReports.push({ fileName: f.name, status: 'unmatched', reason: msg });
+          }
+        } catch (err) {
+          const msg = f.name + ': ' + (err.message || err);
+          allWarnings.push(msg);
+          fileReports.push({ fileName: f.name, status: 'error', reason: err.message || String(err) });
+        }
+      }
+      S.goals.uploadYm = '';
+      S.goals.importPreview = {
+        title: '📤 上传业绩 Excel 解析预览（核对无误后点击「确认写入实发业绩」）',
+        records: allRecords.sort(function (a, b) { return String(a.ym).localeCompare(String(b.ym)); }),
+        fileReports: fileReports,
+        warnings: allWarnings,
+      };
+      render();
+      if (allRecords.length) toast('✅ 成功解析 ' + allRecords.length + ' 条月度业绩，请核对后点确认保存');
+      else toast('⚠️ 未自动匹配到业绩列，请查看解析提示或手动录入');
+    }
+
+    async function scanGoalsDir() {
+      if (S.goals.scanning) return;
+      const inp = document.getElementById('gcfg_dir');
+      const dirPath = (inp ? inp.value : (S.goals.data && S.goals.data.config ? S.goals.data.config.localDir : 'E:\\资料\\业绩')).trim();
+      S.goals.scanning = true;
+      render();
+      toast('📂 正在扫描本地目录：' + dirPath + ' ...');
+      try {
+        const res = await fetch('/api/goals/scan-dir', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dirPath: dirPath, year: S.goals.year, commit: false }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || '扫描失败');
+        S.goals.importPreview = {
+          title: '📂 本地目录扫描结果（' + json.dirPath + ' · 共扫到 ' + json.totalFiles + ' 个文件）',
+          records: json.records || [],
+          fileReports: json.fileReports || [],
+          warnings: json.warnings || [],
+        };
+        toast((json.records && json.records.length) ? ('✅ 扫描出 ' + json.records.length + ' 个月份实发业绩，请核对后一键写入') : '⚠️ 目录内未自动匹配到业绩月表，请查看下方文件明细');
+      } catch (err) {
+        toast('扫描目录失败：' + (err.message || err));
+      } finally {
+        S.goals.scanning = false;
+        render();
+      }
+    }
+
+    async function commitGoalImport() {
+      const prev = S.goals.importPreview;
+      if (!prev || !prev.records || !prev.records.length) return;
+      const toSave = [];
+      prev.records.forEach(function (r, idx) {
+        const ck = document.getElementById('gimp_ck_' + idx);
+        if (ck && !ck.checked) return;
+        const ymEl = document.getElementById('gimp_ym_' + idx);
+        const sEl = document.getElementById('gimp_s_' + idx);
+        const pEl = document.getElementById('gimp_p_' + idx);
+        const cEl = document.getElementById('gimp_c_' + idx);
+        const ym = ymEl ? ymEl.value.trim() : r.ym;
+        const salesWan = sEl ? Number(sEl.value) : Number(r.salesWan || 0);
+        const profitWan = pEl ? Number(pEl.value) : Number(r.grossProfitWan || 0);
+        const commRmb = cEl ? Number(cEl.value) : Number(r.commissionRmb || 0);
+        if (!/^\d{4}-\d{2}$/.test(ym)) return;
+        toSave.push({
+          ym: ym,
+          salesWan: Number.isFinite(salesWan) ? salesWan : 0,
+          grossProfitWan: Number.isFinite(profitWan) ? profitWan : 0,
+          commissionRmb: Number.isFinite(commRmb) ? commRmb : 0,
+          fbmShipRmb: Number(r.fbmShipRmb || 0),
+          volume: Number(r.volume || 0),
+          fileName: r.fileName || 'Excel导入',
+          sheets: r.sheets || [],
+          mode: 'excel',
+        });
+      });
+      if (!toSave.length) { toast('请至少勾选一条有效月份记录'); return; }
+      try {
+        const res = await fetch('/api/goals/commit-records', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ records: toSave, year: S.goals.year }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || '写入失败');
+        S.goals.data = json.summary;
+        S.goals.importPreview = null;
+        render();
+        toast('✅ 已成功锁定 ' + json.savedCount + ' 个月份的实发业绩！');
+      } catch (err) {
+        toast('保存失败：' + (err.message || err));
+      }
+    }
+
+    async function saveGoalMonthEdit(ym) {
+      const sEl = document.getElementById('gm_sales_' + ym);
+      const pEl = document.getElementById('gm_prof_' + ym);
+      const cEl = document.getElementById('gm_comm_' + ym);
+      const nEl = document.getElementById('gm_note_' + ym);
+      const salesWan = Number(sEl ? sEl.value : 0);
+      const grossProfitWan = Number(pEl ? pEl.value : 0);
+      const commissionRmb = Number(cEl ? cEl.value : 0);
+      const note = nEl ? nEl.value.trim() : '';
+      if (!Number.isFinite(salesWan) || !Number.isFinite(grossProfitWan)) {
+        toast('请输入有效的数字');
+        return;
+      }
+      try {
+        const res = await fetch('/api/goals/month', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ym: ym,
+            year: S.goals.year,
+            action: 'save_settlement',
+            salesWan: salesWan,
+            grossProfitWan: grossProfitWan,
+            commissionRmb: Number.isFinite(commissionRmb) ? commissionRmb : 0,
+            note: note,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || '保存失败');
+        S.goals.data = json.summary;
+        S.goals.editYm = '';
+        render();
+        toast('✅ 已保存 ' + ym + ' 实发业绩');
+      } catch (err) {
+        toast('保存失败：' + (err.message || err));
+      }
+    }
+
+    async function clearGoalMonth(ym) {
+      try {
+        const res = await fetch('/api/goals/month', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ym: ym, year: S.goals.year, action: 'clear_settlement' }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || '操作失败');
+        S.goals.data = json.summary;
+        S.goals.editYm = '';
+        render();
+        toast('↩ ' + ym + ' 已恢复使用领星预估数据');
+      } catch (err) {
+        toast('操作失败：' + (err.message || err));
+      }
+    }
+
+    async function saveGoalFbmOverride(ym, clearFlag) {
+      const inp = document.getElementById('gfbm_ov_' + ym);
+      const noteInp = document.getElementById('gfbm_note_' + ym);
+      const val = clearFlag ? '' : (inp ? inp.value.trim() : '');
+      if (!clearFlag && (val === '' || !Number.isFinite(Number(val)))) {
+        toast('请输入有效的 FBM 实付运费总额（人民币元）');
+        return;
+      }
+      try {
+        const res = await fetch('/api/goals/month', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ym: ym,
+            year: S.goals.year,
+            action: clearFlag ? 'clear_fbm_override' : 'set_fbm_override',
+            fbmShipRmb: clearFlag ? '' : Number(val),
+            note: noteInp ? noteInp.value.trim() : '实付FBM运费账单',
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || '保存失败');
+        S.goals.data = json.summary;
+        render();
+        toast(clearFlag ? ('↩ ' + ym + ' 已恢复按 SKU 毛重自动计算 FBM 运费') : ('✅ 已更新 ' + ym + ' FBM 实付运费并重算预估毛利'));
+      } catch (err) {
+        toast('保存 FBM 运费失败：' + (err.message || err));
+      }
+    }
+
+    async function saveGoalConfig() {
+      const g = function (id) { const el = document.getElementById(id); return el ? el.value : undefined; };
+      const ck = function (id) { const el = document.getElementById(id); return el ? el.checked : false; };
+      const config = {
+        localDir: g('gcfg_dir'),
+        commissionLagMonths: Number(g('gcfg_lag')),
+        fbmMode: g('gcfg_fbm_mode'),
+        fbmUsPerKg: Number(g('gcfg_us_kg')),
+        fbmUsRegRmb: Number(g('gcfg_us_reg')),
+        fbmCaPerKg: Number(g('gcfg_ca_kg')),
+        fbmCaRegRmb: Number(g('gcfg_ca_reg')),
+        defaultWeightG: Number(g('gcfg_wt')),
+        fbmFixedUsRmb: Number(g('gcfg_fix_us')),
+        fbmFixedCaRmb: Number(g('gcfg_fix_ca')),
+        usdRate: Number(g('gcfg_usd')),
+        cadRate: Number(g('gcfg_cad')),
+        deductExistingMfnLog: ck('gcfg_deduct_mfnlog'),
+      };
+      try {
+        const res = await fetch('/api/goals/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ year: S.goals.year, config: config }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || '保存设置失败');
+        S.goals.data = json.summary;
+        S.goals.cfgOpen = false;
+        render();
+        toast('✅ 已保存 FBM 运费公式与目录配置，并实时重算预估毛利');
+      } catch (err) {
+        toast('保存配置失败：' + (err.message || err));
+      }
+    }
+
+    async function saveGoalTargets() {
+      const monthlyTargets = {};
+      let sumS = 0, sumP = 0;
+      for (let m = 1; m <= 12; m++) {
+        const sEl = document.getElementById('gt_s_' + m);
+        const pEl = document.getElementById('gt_p_' + m);
+        const sVal = Number(sEl ? sEl.value : 0) || 0;
+        const pVal = Number(pEl ? pEl.value : 0) || 0;
+        monthlyTargets[String(m)] = { salesWan: sVal, profitWan: pVal };
+        sumS += sVal;
+        sumP += pVal;
+      }
+      const ySales = Number((document.getElementById('gt_year_s') || {}).value) || sumS;
+      const yProf = Number((document.getElementById('gt_year_p') || {}).value) || sumP;
+      try {
+        const res = await fetch('/api/goals/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            year: S.goals.year,
+            yearTargets: { salesTargetWan: ySales, profitTargetWan: yProf, monthlyTargets: monthlyTargets },
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || '保存目标失败');
+        S.goals.data = json.summary;
+        S.goals.targetEditOpen = false;
+        render();
+        toast('✅ 已更新 ' + S.goals.year + ' 年度目标拆分');
+      } catch (err) {
+        toast('保存目标失败：' + (err.message || err));
+      }
+    }
+
+    function rGoals() {
+      const gs = S.goals;
+      if (!gs.data) {
+        if (!gs.loading) setTimeout(function () { loadGoalsSummary(gs.year); }, 0);
+        return '<div class="card c-pad empty"><b>⏳ 正在加载车翠婷年度目标进度...</b></div>';
+      }
+      const g = gs.data;
+      const k = g.kpis;
+      const cfg = g.config || {};
+      const months = g.months || [];
+
+      const salesSettledPct = k.salesTargetWan > 0 ? Math.min(100, (k.settledSalesWan / k.salesTargetWan) * 100) : 0;
+      const salesEstPct = k.salesTargetWan > 0 ? Math.min(Math.max(0, 100 - salesSettledPct), (k.estSalesWan / k.salesTargetWan) * 100) : 0;
+      const profSettledPct = k.profitTargetWan > 0 ? Math.min(100, (k.settledProfitWan / k.profitTargetWan) * 100) : 0;
+      const profEstPct = k.profitTargetWan > 0 ? Math.min(Math.max(0, 100 - profSettledPct), (k.estProfitWan / k.profitTargetWan) * 100) : 0;
+
+      // Top control bar
+      const topBar = '<div class="card c-pad">'
+        + '<input type="file" id="goalFileInp" accept=".xlsx,.csv,.tsv" multiple style="display:none" onchange="handleGoalFiles(this.files)" />'
+        + '<div class="row-b" style="flex-wrap:wrap;gap:10px">'
+        + '<div class="row-w" style="gap:8px;flex-wrap:wrap">'
+        + '<span class="tag tag-ac" style="font-size:12px;padding:4px 10px">👤 ' + esc(g.owner) + ' · ' + esc(g.category) + '</span>'
+        + '<div class="seg" style="width:auto">'
+        + '<button class="seg-b ' + (g.year === 2026 ? 'on' : '') + '" style="padding:5px 14px" onclick="loadGoalsSummary(2026)">2026年 (300万 / 50万)</button>'
+        + '<button class="seg-b ' + (g.year === 2027 ? 'on' : '') + '" style="padding:5px 14px" onclick="loadGoalsSummary(2027)">2027年 (500万 / 110万)</button>'
+        + '</div>'
+        + '</div>'
+        + '<div class="row-w" style="gap:6px;flex-wrap:wrap">'
+        + '<button class="btn btn-p btn-sm" ' + (gs.syncing ? 'disabled' : '') + ' onclick="syncGoalsLingxing(null,true)">' + (gs.syncing ? '⏳ 拉取中...' : '🔄 拉取未发月份领星预估') + '</button>'
+        + '<button class="btn btn-soft btn-sm" onclick="openGoalUpload(\'\')">📤 上传真实业绩 Excel</button>'
+        + '<button class="btn btn-sm" ' + (gs.scanning ? 'disabled' : '') + ' onclick="scanGoalsDir()">' + (gs.scanning ? '⏳ 扫描中...' : '📂 扫描本地目录') + '</button>'
+        + '<button class="btn btn-sm ' + (gs.cfgOpen ? 'btn-soft' : '') + '" onclick="S.goals.cfgOpen=!S.goals.cfgOpen;S.goals.targetEditOpen=false;render()">⚙️ 运费公式与目录</button>'
+        + '<button class="btn btn-sm ' + (gs.targetEditOpen ? 'btn-soft' : '') + '" onclick="S.goals.targetEditOpen=!S.goals.targetEditOpen;S.goals.cfgOpen=false;render()">📐 调整月目标</button>'
+        + '</div></div>'
+        + '<div class="sub" style="margin-top:8px">' + esc(g.yearMeta.note || '') + ' · 提成约滞后 <b>' + (cfg.commissionLagMonths || 2) + '</b> 个月发放 · 本地业绩目录：<code style="font-size:11.5px;background:var(--subtle);padding:1px 6px;border-radius:4px">' + esc(cfg.localDir || 'E:\\资料\\业绩') + '</code></div>'
+        + '</div>';
+
+      // Collapsible Config Panel
+      const cfgPanel = gs.cfgOpen ? (
+        '<div class="card c-pad" style="border:1.5px solid var(--ac);background:#F8FFFD">'
+        + '<div class="row-b" style="margin-bottom:10px"><div class="b">⚙️ FBM 运费扣减公式 &amp; 本地业绩目录配置</div><button class="btn btn-sm btn-ghost" onclick="S.goals.cfgOpen=false;render()">收起</button></div>'
+        + '<div class="g3" style="gap:10px">'
+        + '<label class="sub">本地业绩文件夹路径（Windows一键扫描）<input id="gcfg_dir" class="ctl" style="width:100%;margin-top:3px" value="' + esc(cfg.localDir || 'E:\\资料\\业绩') + '" /></label>'
+        + '<label class="sub">FBM 运费计算方式<select id="gcfg_fbm_mode" class="ctl" style="width:100%;margin-top:3px">'
+        + '<option value="by_weight"' + (cfg.fbmMode !== 'fixed' ? ' selected' : '') + '>按各 SKU 真实毛重计算（推荐 · 同定价测算）</option>'
+        + '<option value="fixed"' + (cfg.fbmMode === 'fixed' ? ' selected' : '') + '>按美/加固定单均运费计算</option>'
+        + '</select></label>'
+        + '<label class="sub">提成发放滞后月数<input id="gcfg_lag" type="number" min="0" max="6" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.commissionLagMonths ?? 2) + '" /></label>'
+        + '</div>'
+        + '<div class="g4" style="gap:10px;margin-top:10px">'
+        + '<label class="sub">美国 FBM 运费 (¥/kg)<input id="gcfg_us_kg" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmUsPerKg ?? 90) + '" /></label>'
+        + '<label class="sub">美国 FBM 挂号费 (¥/单)<input id="gcfg_us_reg" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmUsRegRmb ?? 18) + '" /></label>'
+        + '<label class="sub">加拿大 FBM 运费 (¥/kg)<input id="gcfg_ca_kg" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmCaPerKg ?? 105) + '" /></label>'
+        + '<label class="sub">加拿大 FBM 挂号费 (¥/单)<input id="gcfg_ca_reg" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmCaRegRmb ?? 20) + '" /></label>'
+        + '</div>'
+        + '<div class="g4" style="gap:10px;margin-top:10px">'
+        + '<label class="sub">无毛重SKU默认克重 (g)<input id="gcfg_wt" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.defaultWeightG ?? 140) + '" /></label>'
+        + '<label class="sub">固定模式·美单均 (¥/单)<input id="gcfg_fix_us" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmFixedUsRmb ?? 30.6) + '" /></label>'
+        + '<label class="sub">固定模式·加单均 (¥/单)<input id="gcfg_fix_ca" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmFixedCaRmb ?? 34.7) + '" /></label>'
+        + '<div class="row-w" style="gap:6px"><label class="sub" style="flex:1">USD汇率<input id="gcfg_usd" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.usdRate ?? 6.7) + '" /></label><label class="sub" style="flex:1">CAD汇率<input id="gcfg_cad" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.cadRate ?? 4.8) + '" /></label></div>'
+        + '</div>'
+        + '<div class="row-b" style="margin-top:12px;flex-wrap:wrap;gap:8px">'
+        + '<label class="row-w sub" style="gap:6px;cursor:pointer"><input id="gcfg_deduct_mfnlog" type="checkbox"' + (cfg.deductExistingMfnLog ? ' checked' : '') + ' /> <span>扣除领星已计的默认头程 <code style="font-size:11px">mfn_logistics_costs</code>（约¥3/单；默认不勾选，保留作国内打包操作费更保守）</span></label>'
+        + '<div class="row-w" style="gap:6px"><button class="btn btn-sm" onclick="scanGoalsDir()">📂 用此路径立即扫描</button><button class="btn btn-p btn-sm" onclick="saveGoalConfig()">💾 保存设置并重算</button></div>'
+        + '</div></div>'
+      ) : '';
+
+      // Collapsible Target Edit Panel
+      const targetPanel = gs.targetEditOpen ? (
+        '<div class="card c-pad" style="border:1.5px solid #F59E0B;background:#FFFDF5">'
+        + '<div class="row-b" style="margin-bottom:10px"><div class="b">📐 调整 ' + g.year + ' 年度及各月目标拆分（单位：万元）</div><button class="btn btn-sm btn-ghost" onclick="S.goals.targetEditOpen=false;render()">取消</button></div>'
+        + '<div class="row-w" style="gap:14px;margin-bottom:10px">'
+        + '<label class="sub b">全年销售目标(万)<input id="gt_year_s" type="text" inputmode="decimal" class="ctl tnum" style="width:100px;margin-left:6px" value="' + esc(g.yearMeta.salesTargetWan) + '" /></label>'
+        + '<label class="sub b">全年毛利目标(万)<input id="gt_year_p" type="text" inputmode="decimal" class="ctl tnum" style="width:100px;margin-left:6px" value="' + esc(g.yearMeta.profitTargetWan) + '" /></label>'
+        + '</div>'
+        + '<div class="g4" style="gap:8px">'
+        + months.map(function (m) {
+          return '<div class="stat-box" style="padding:7px 9px"><div class="b" style="font-size:12px;margin-bottom:4px">' + m.label + '</div>'
+            + '<div class="row-w" style="gap:6px"><label class="sub" style="flex:1">销售<input id="gt_s_' + m.month + '" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;padding:3px 6px" value="' + esc(m.targetSalesWan) + '" /></label>'
+            + '<label class="sub" style="flex:1">毛利<input id="gt_p_' + m.month + '" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;padding:3px 6px" value="' + esc(m.targetProfitWan) + '" /></label></div></div>';
+        }).join('')
+        + '</div>'
+        + '<div class="row-b" style="margin-top:10px"><span class="sub">提示：2026年1-3月无考核指标填 0，实发业绩仍自动计入全年累计。</span><button class="btn btn-p btn-sm" onclick="saveGoalTargets()">💾 保存月度目标</button></div>'
+        + '</div>'
+      ) : '';
+
+      // Import Preview Confirmation Panel (for Upload Excel or Scan Dir)
+      let importPanel = '';
+      if (gs.importPreview) {
+        const ip = gs.importPreview;
+        const recs = ip.records || [];
+        const reps = ip.fileReports || [];
+        importPanel = '<div class="card c-pad" style="border:2px solid #059669;background:#F0FDF4">'
+          + '<div class="row-b" style="margin-bottom:10px"><div class="b" style="color:#065F46">' + esc(ip.title) + '</div><button class="btn btn-sm btn-ghost" onclick="S.goals.importPreview=null;render()">关闭预览</button></div>'
+          + (recs.length ? (
+            '<div class="tw" style="background:#fff;border-radius:8px;border:1px solid #BBF7D0"><table class="ct"><thead><tr>'
+            + '<th style="width:36px">导入</th><th>月份 (YYYY-MM)</th><th>来源文件 &amp; 识别列</th><th class="tnum">实发销售额 (万元)</th><th class="tnum">实发毛利额 (万元)</th><th class="tnum">实发提成 (元)</th><th>命中行</th>'
+            + '</tr></thead><tbody>'
+            + recs.map(function (r, idx) {
+              const colInfo = r.detectedCols ? [r.detectedCols.sales, r.detectedCols.profit, r.detectedCols.commission].filter(Boolean).join(' · ') : '';
+              return '<tr>'
+                + '<td><input id="gimp_ck_' + idx + '" type="checkbox" checked /></td>'
+                + '<td><input id="gimp_ym_' + idx + '" class="ctl tnum" style="width:94px;padding:3px 6px" value="' + esc(r.ym) + '" /></td>'
+                + '<td><div class="b" style="font-size:12px">' + esc(r.fileName || '') + '</div><div class="sub">' + esc(colInfo || (r.sheets || []).join(',')) + '</div></td>'
+                + '<td><input id="gimp_s_' + idx + '" type="text" inputmode="decimal" class="ctl tnum" style="width:96px;padding:3px 6px;font-weight:700" value="' + esc(r.salesWan) + '" /></td>'
+                + '<td><input id="gimp_p_' + idx + '" type="text" inputmode="decimal" class="ctl tnum" style="width:96px;padding:3px 6px;font-weight:700;color:#047857" value="' + esc(r.grossProfitWan) + '" /></td>'
+                + '<td><input id="gimp_c_' + idx + '" type="text" inputmode="decimal" class="ctl tnum" style="width:90px;padding:3px 6px" value="' + esc(r.commissionRmb || 0) + '" /></td>'
+                + '<td class="sub tnum">' + (r.matchedRows || 1) + '行</td></tr>';
+            }).join('') + '</tbody></table></div>'
+            + '<div class="row-b" style="margin-top:10px"><span class="sub" style="color:#065F46">可在上方微调月份或数字，确认后这些月份将锁定为「✅ 实发Excel」，覆盖领星预估。</span>'
+            + '<div class="row-w" style="gap:6px"><button class="btn btn-sm" onclick="S.goals.importPreview=null;render()">取消</button><button class="btn btn-p btn-sm" onclick="commitGoalImport()">✅ 确认写入实发业绩 (' + recs.length + '个月)</button></div></div>'
+          ) : '<div class="sub" style="color:#991B1B;margin-bottom:8px">未能自动识别到业绩表格。你也可以直接在下方 12 个月台账中点「✏️ 录入」手动填写入库。</div>')
+          + (reps.filter(function (x) { return x.status !== 'matched'; }).length ? (
+            '<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #86EFAC">'
+            + '<div class="sub b" style="margin-bottom:4px">未导入/跳过的文件说明：</div>'
+            + reps.filter(function (x) { return x.status !== 'matched'; }).map(function (x) {
+              return '<div class="sub">• <b>' + esc(x.fileName) + '</b>：' + esc(x.reason || x.status) + '</div>';
+            }).join('') + '</div>'
+          ) : '')
+          + '</div>';
+      }
+
+      // 4 Hero KPI Cards
+      const paceCls = k.salesPaceDiffPct >= 0 ? 'tok' : k.salesPaceDiffPct >= -8 ? 'tw' : 'td';
+      const kpiCards = '<div class="g4">'
+        // Card 1: Annual Sales
+        + '<div class="card c-pad">'
+        + '<div class="row-b"><span class="sub b">🎯 ' + g.year + ' 销售额进度</span><span class="tag ' + (k.salesPct >= 100 ? 'tag-ok' : k.salesPct >= k.timeProgressPct - 5 ? 'tag-ac' : 'tag-wn') + ' tnum">' + k.salesPct + '%</span></div>'
+        + '<div class="tnum" style="margin-top:6px"><span style="font-size:24px;font-weight:800;color:var(--ink)">¥' + fWan(k.totalSalesWan) + '万</span> <span class="sub">/ ' + k.salesTargetWan + '万</span></div>'
+        + '<div style="height:10px;background:#E5E7EB;border-radius:999px;overflow:hidden;display:flex;margin:10px 0 8px">'
+        + '<div style="width:' + salesSettledPct.toFixed(1) + '%;background:#059669" title="实发Excel ' + fWan(k.settledSalesWan) + '万"></div>'
+        + '<div style="width:' + salesEstPct.toFixed(1) + '%;background:repeating-linear-gradient(45deg,#F59E0B,#F59E0B 4px,#FBBF24 4px,#FBBF24 8px)" title="领星预估 ' + fWan(k.estSalesWan) + '万"></div>'
+        + '</div>'
+        + '<div class="sub tnum"><span style="color:#059669;font-weight:700">● 实发 ' + fWan(k.settledSalesWan) + '万(' + k.settledMonthsCount + '月)</span> · <span style="color:#D97706;font-weight:700">● 预估 ' + fWan(k.estSalesWan) + '万(' + k.estMonthsCount + '月)</span></div>'
+        + '<div class="sub tnum" style="margin-top:3px">' + (k.salesGapWan > 0 ? ('距目标还差 <b class="tw">¥' + fWan(k.salesGapWan) + '万</b>') : '<b class="tok">🎉 已超额达成全年销售目标！</b>') + '</div>'
+        + '</div>'
+
+        // Card 2: Annual Gross Profit (after FBM deduction)
+        + '<div class="card c-pad">'
+        + '<div class="row-b"><span class="sub b">💰 ' + g.year + ' 毛利额进度 (已扣FBM)</span><span class="tag ' + (k.profitPct >= 100 ? 'tag-ok' : k.profitPct >= k.timeProgressPct - 5 ? 'tag-ac' : 'tag-wn') + ' tnum">' + k.profitPct + '%</span></div>'
+        + '<div class="tnum" style="margin-top:6px"><span style="font-size:24px;font-weight:800;color:#047857">¥' + fWan(k.totalProfitWan) + '万</span> <span class="sub">/ ' + k.profitTargetWan + '万</span></div>'
+        + '<div style="height:10px;background:#E5E7EB;border-radius:999px;overflow:hidden;display:flex;margin:10px 0 8px">'
+        + '<div style="width:' + profSettledPct.toFixed(1) + '%;background:#059669" title="实发毛利 ' + fWan(k.settledProfitWan) + '万"></div>'
+        + '<div style="width:' + profEstPct.toFixed(1) + '%;background:repeating-linear-gradient(45deg,#0D9488,#0D9488 4px,#2DD4BF 4px,#2DD4BF 8px)" title="预估净毛利 ' + fWan(k.estProfitWan) + '万"></div>'
+        + '</div>'
+        + '<div class="sub tnum">实发 <b style="color:#059669">' + fWan(k.settledProfitWan) + '万</b> + 预估净毛利 <b style="color:#0D9488">' + fWan(k.estProfitWan) + '万</b></div>'
+        + '<div class="sub tnum" style="margin-top:3px">综合毛利率 <b>' + k.overallMarginPct + '%</b> (目标 ' + k.targetMarginPct + '%) · ' + (k.profitGapWan > 0 ? ('差 <b class="tw">' + fWan(k.profitGapWan) + '万</b>') : '<b class="tok">🎉 已达标</b>') + '</div>'
+        + '</div>'
+
+        // Card 3: FBM Shipping Deduction
+        + '<div class="card c-pad">'
+        + '<div class="row-b"><span class="sub b">📦 预估月 · FBM 运费自动扣减</span><span class="tag tag-wn tnum">' + k.totalFbmVolume + ' 单</span></div>'
+        + '<div class="tnum" style="margin-top:6px"><span style="font-size:24px;font-weight:800;color:#B45309">-' + fRmb0(k.totalFbmDeductRmb) + '</span> <span class="sub">(-' + fWan(k.totalFbmDeductWan) + '万)</span></div>'
+        + '<div class="sub tnum" style="margin-top:10px">预估月领星原毛利 <b>¥' + fWan(k.estRawProfitWan) + '万</b> → 扣运费后 <b class="tok">¥' + fWan(k.estProfitWan) + '万</b></div>'
+        + '<div class="sub" style="margin-top:3px">' + (cfg.fbmMode === 'fixed' ? ('固定单均：美¥' + cfg.fbmFixedUsRmb + ' / 加¥' + cfg.fbmFixedCaRmb) : ('按SKU毛重：美¥' + cfg.fbmUsPerKg + '/kg+¥' + cfg.fbmUsRegRmb + ' · 加¥' + cfg.fbmCaPerKg + '/kg+¥' + cfg.fbmCaRegRmb)) + '</div>'
+        + '</div>'
+
+        // Card 4: Pacing & Runway
+        + '<div class="card c-pad">'
+        + '<div class="row-b"><span class="sub b">⏱️ 进度节奏 &amp; 剩余缺口</span><span class="tag ' + (k.salesPaceDiffPct >= 0 ? 'tag-ok' : 'tag-dg') + ' tnum">' + (k.salesPaceDiffPct >= 0 ? '领先 +' : '落后 ') + k.salesPaceDiffPct + '%</span></div>'
+        + '<div class="tnum" style="margin-top:6px"><span style="font-size:24px;font-weight:800" class="' + paceCls + '">' + (k.remainingMonths > 0 ? ('¥' + fWan(k.needPerMonthSalesWan) + '万/月') : (k.salesGapWan > 0 ? ('差¥' + fWan(k.salesGapWan) + '万') : '已收官')) + '</span></div>'
+        + '<div class="sub tnum" style="margin-top:10px">截至今日应达成 <b>¥' + fWan(k.ytdTargetSalesWan) + '万</b> (' + k.timeProgressPct + '%) · 剩余 <b>' + k.remainingMonths + '</b> 月</div>'
+        + '<div class="sub tnum" style="margin-top:3px">' + (k.totalCommissionRmb > 0 ? ('已录入实发提成累计 <b class="tok">' + fRmb0(k.totalCommissionRmb) + '</b>') : ('剩余毛利缺口 <b>¥' + fWan(k.profitGapWan) + '万</b>' + (k.remainingMonths > 0 ? (' · 需 ¥' + fWan(k.needPerMonthProfitWan) + '万/月') : ''))) + '</div>'
+        + '</div>'
+        + '</div>';
+
+      // Interactive Monthly Bar Chart
+      const isSalesMetric = gs.metric !== 'profit';
+      const maxVal = Math.max(
+        isSalesMetric ? 10 : 2,
+        ...months.map(function (m) {
+          return Math.max(
+            isSalesMetric ? m.targetSalesWan : m.targetProfitWan,
+            isSalesMetric ? m.salesWan : m.finalProfitWan
+          );
+        })
+      );
+      const chartCard = '<div class="card c-pad">'
+        + '<div class="row-b" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">'
+        + '<div class="row-w" style="gap:10px"><h2 style="margin:0;font-size:14.5px">📊 ' + g.year + ' 月度目标 vs 实绩/预估走势</h2>'
+        + '<div class="seg" style="width:auto">'
+        + '<button class="seg-b ' + (isSalesMetric ? 'on' : '') + '" style="padding:3px 10px" onclick="S.goals.metric=\'sales\';render()">销售额 (万元)</button>'
+        + '<button class="seg-b ' + (!isSalesMetric ? 'on' : '') + '" style="padding:3px 10px" onclick="S.goals.metric=\'profit\';render()">净毛利额 (万元·已扣FBM)</button>'
+        + '</div></div>'
+        + '<div class="row-w sub" style="gap:12px;font-size:11.5px">'
+        + '<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#E2E8F0;border:1px solid #94A3B8;vertical-align:-1px;margin-right:4px"></span>月目标</span>'
+        + '<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#059669;vertical-align:-1px;margin-right:4px"></span>实发Excel</span>'
+        + '<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:' + (isSalesMetric ? '#F59E0B' : '#0D9488') + ';vertical-align:-1px;margin-right:4px"></span>领星预估(已扣FBM)</span>'
+        + '</div></div>'
+        + '<div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px;align-items:end;height:178px;padding:18px 4px 4px;border-bottom:1px solid var(--line)">'
+        + months.map(function (m) {
+          const tVal = isSalesMetric ? m.targetSalesWan : m.targetProfitWan;
+          const aVal = isSalesMetric ? m.salesWan : m.finalProfitWan;
+          const tH = Math.round((Math.max(0, tVal) / maxVal) * 124);
+          const aH = Math.round((Math.max(0, aVal) / maxVal) * 124);
+          const barBg = m.source === 'excel'
+            ? '#059669'
+            : (m.source === 'lingxing_est'
+              ? (isSalesMetric ? 'repeating-linear-gradient(45deg,#F59E0B,#F59E0B 4px,#FBBF24 4px,#FBBF24 8px)' : 'repeating-linear-gradient(45deg,#0D9488,#0D9488 4px,#2DD4BF 4px,#2DD4BF 8px)')
+              : '#CBD5E1');
+          const ach = isSalesMetric ? m.salesAchPct : m.profitAchPct;
+          const isSel = gs.expYm === m.ym || gs.editYm === m.ym;
+          return '<div style="display:flex;flex-direction:column;align-items:center;cursor:pointer;padding:3px 2px;border-radius:6px;' + (isSel ? 'background:var(--ac-soft);' : '') + '" onclick="S.goals.expYm=(S.goals.expYm===\'' + m.ym + '\'?\'\':\'' + m.ym + '\');render()" title="' + esc(m.ym + ' 目标' + tVal + '万 · 实绩/预估' + aVal + '万') + '">'
+            + '<div class="tnum" style="font-size:10.5px;font-weight:700;margin-bottom:4px;color:' + (m.source === 'excel' ? '#047857' : m.source === 'lingxing_est' ? '#B45309' : 'var(--muted)') + '">' + (m.source !== 'empty' ? (aVal.toFixed(1)) : (tVal > 0 ? ('目' + tVal) : '—')) + '</div>'
+            + '<div style="display:flex;align-items:flex-end;gap:3px;height:126px">'
+            + '<div style="width:14px;height:' + Math.max(tVal > 0 ? 4 : 0, tH) + 'px;background:#E2E8F0;border:1px solid #CBD5E1;border-radius:3px 3px 0 0"></div>'
+            + '<div style="width:16px;height:' + Math.max(aVal > 0 ? 4 : 0, aH) + 'px;background:' + barBg + ';border-radius:3px 3px 0 0"></div>'
+            + '</div>'
+            + '<div style="font-size:11.5px;font-weight:' + (m.isCurrentMonth || m.highlight ? '800' : '600') + ';margin-top:5px;color:' + (m.isCurrentMonth ? 'var(--ac)' : 'var(--ink)') + '">' + m.label + (m.isCurrentMonth ? '*' : '') + '</div>'
+            + '<div class="tnum sub" style="font-size:10px">' + (ach !== null && m.source !== 'empty' ? (ach + '%') : (tVal > 0 ? (tVal + '万') : '/')) + '</div>'
+            + '</div>';
+        }).join('')
+        + '</div></div>';
+
+      // 12-Month Detailed Ledger Table
+      const ledgerRows = months.map(function (m) {
+        const srcBadge = m.source === 'excel'
+          ? '<span class="tag tag-ok">✅ 实发Excel</span>'
+          : m.source === 'lingxing_est'
+            ? ('<span class="tag tag-wn">🔮 领星预估' + (m.lingxingMeta && m.lingxingMeta.isPartial ? (' · 至' + m.lingxingMeta.endDate.slice(5)) : '') + '</span>')
+            : (m.expectedSettled ? '<span class="tag tag-dg">📤 待传实发表</span>' : (m.isPastOrCurrent ? '<span class="tag tag-n">待拉领星</span>' : '<span class="tag tag-n">⏳ 待发生</span>'));
+
+        const srcSub = m.source === 'excel' && m.settlementMeta
+          ? (esc(m.settlementMeta.fileName || '') + (m.lxCompare ? (' · 比领星 ' + (m.lxCompare.profitDiffWan >= 0 ? '+' : '') + m.lxCompare.profitDiffWan + '万') : ''))
+          : m.source === 'lingxing_est' && m.lingxingMeta
+            ? (m.lingxingMeta.skuCount + ' SKU · ' + m.volume + '件(FBM ' + m.mfnVolume + ')')
+            : esc(m.seasonNote || '');
+
+        const rowBg = m.isCurrentMonth
+          ? 'background:#F0FDFA;'
+          : (m.highlight ? 'background:#FFFBEB;' : '');
+
+        const salesCell = m.source !== 'empty'
+          ? ('<b style="font-size:13px">' + fWan(m.salesWan) + '万</b>'
+            + (m.salesAchPct !== null ? (' <span class="tag ' + (m.salesAchPct >= 100 ? 'tag-ok' : m.salesAchPct >= 80 ? 'tag-ac' : 'tag-wn') + '" style="font-size:10px;padding:1px 5px">' + m.salesAchPct + '%</span>') : ''))
+          : '<span class="sub">—</span>';
+
+        const fbmCell = m.source === 'lingxing_est'
+          ? ('<div class="b" style="color:#B45309">-' + fRmb0(m.fbmDeductRmb) + (m.fbmDetail.isManualOverride ? ' <span class="tag tag-in" style="font-size:9.5px;padding:0 4px">实付</span>' : '') + '</div>'
+            + '<div class="sub">' + m.mfnVolume + '单(美' + m.mfnUsVolume + '/加' + m.mfnCaVolume + ')' + (m.mfnVolume > 0 ? (' · 均¥' + m.fbmDetail.avgUnitFbmRmb) : '') + '</div>')
+          : (m.fbmDeductRmb > 0 ? ('<span class="sub">表含 -' + fRmb0(m.fbmDeductRmb) + '</span>') : '<span class="sub">—</span>');
+
+        const finalProfCell = m.source !== 'empty'
+          ? ('<b style="font-size:13px;color:' + (m.finalProfitWan >= 0 ? '#047857' : '#DC2626') + '">' + fWan(m.finalProfitWan) + '万</b>'
+            + '<div class="sub">毛利率 <b>' + m.marginPct + '%</b>' + (m.profitAchPct !== null ? (' · 达成 ' + m.profitAchPct + '%') : '') + '</div>')
+          : '<span class="sub">—</span>';
+
+        let mainTr = '<tr style="' + rowBg + '">'
+          + '<td><div class="b">' + m.label + (m.isCurrentMonth ? ' <span class="tag tag-ac" style="font-size:10px">本月</span>' : '') + (m.highlight ? ' <span class="tag tag-wn" style="font-size:10px">重点</span>' : '') + '</div>'
+          + '<div class="sub" style="max-width:165px;white-space:normal">' + esc(m.seasonNote || '') + '</div></td>'
+          + '<td>' + srcBadge + '<div class="sub" style="margin-top:2px;max-width:190px;white-space:normal">' + srcSub + '</div></td>'
+          + '<td class="tnum">' + (m.targetSalesWan > 0 ? ('<b>' + m.targetSalesWan + '万</b>') : '<span class="sub">/</span>') + '</td>'
+          + '<td class="tnum">' + salesCell + '</td>'
+          + '<td class="tnum">' + (m.targetProfitWan > 0 ? (m.targetProfitWan + '万') : '<span class="sub">/</span>') + '</td>'
+          + '<td class="tnum">' + (m.lingxingMeta ? ('<span>' + fWan(m.rawProfitWan) + '万</span><div class="sub">' + fRmb0(m.rawProfitRmb) + '</div>') : '<span class="sub">—</span>') + '</td>'
+          + '<td class="tnum">' + fbmCell + '</td>'
+          + '<td class="tnum">' + finalProfCell + '</td>'
+          + '<td><div class="row-w" style="gap:4px;flex-wrap:wrap">'
+          + '<button class="btn btn-sm" style="padding:3px 7px;font-size:11px" onclick="openGoalUpload(\'' + m.ym + '\')" title="上传本月真实业绩Excel">📤 传表</button>'
+          + '<button class="btn btn-sm ' + (gs.editYm === m.ym ? 'btn-soft' : '') + '" style="padding:3px 7px;font-size:11px" onclick="S.goals.editYm=(S.goals.editYm===\'' + m.ym + '\'?\'\':\'' + m.ym + '\');render()">✏️ 录入</button>'
+          + (m.lingxingMeta ? ('<button class="btn btn-sm ' + (gs.expYm === m.ym ? 'btn-soft' : '') + '" style="padding:3px 7px;font-size:11px" onclick="S.goals.expYm=(S.goals.expYm===\'' + m.ym + '\'?\'\':\'' + m.ym + '\');render()">🔍 FBM明细</button>') : '')
+          + (m.isPastOrCurrent ? ('<button class="btn btn-sm btn-ghost" style="padding:3px 6px;font-size:11px" onclick="syncGoalsLingxing([' + m.month + '],false)" title="单独重拉本月领星订单利润">🔄</button>') : '')
+          + '</div></td></tr>';
+
+        // Inline manual edit row
+        if (gs.editYm === m.ym) {
+          mainTr += '<tr style="background:#F0FDF4"><td colspan="9" style="padding:12px 14px">'
+            + '<div class="row-b" style="margin-bottom:8px"><div class="b" style="color:#065F46">✏️ 录入 / 核对 ' + m.ym + ' 实发业绩（保存后将锁定为实发值，不再被领星预估覆盖）</div>'
+            + '<button class="btn btn-sm btn-ghost" onclick="S.goals.editYm=\'\';render()">收起</button></div>'
+            + '<div class="g4" style="gap:10px">'
+            + '<label class="sub b">实发销售额 (万元)<input id="gm_sales_' + m.ym + '" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(m.source !== 'empty' ? m.salesWan : '') + '" placeholder="如 42.65" /></label>'
+            + '<label class="sub b">实发毛利额 (万元)<input id="gm_prof_' + m.ym + '" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(m.source !== 'empty' ? m.finalProfitWan : '') + '" placeholder="如 8.35" /></label>'
+            + '<label class="sub">实发提成 (人民币元 · 可选)<input id="gm_comm_' + m.ym + '" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(m.commissionRmb || '') + '" placeholder="如 4180" /></label>'
+            + '<label class="sub">备注<input id="gm_note_' + m.ym + '" class="ctl" style="width:100%;margin-top:3px" value="' + esc(m.settlementMeta ? m.settlementMeta.note : '') + '" placeholder="如 已扣FBM实付运费" /></label>'
+            + '</div>'
+            + '<div class="row-b" style="margin-top:10px">'
+            + (m.source === 'excel' ? ('<button class="btn btn-sm" style="color:#DC2626;border-color:#FCA5A5" onclick="clearGoalMonth(\'' + m.ym + '\')">↩ 清除实发记录，退回领星预估</button>') : '<span class="sub">提示：也可以点左侧「📤 传表」直接上传财务 Excel 自动解析。</span>')
+            + '<button class="btn btn-p btn-sm" onclick="saveGoalMonthEdit(\'' + m.ym + '\')">💾 保存实发业绩</button>'
+            + '</div></td></tr>';
+        }
+
+        // Inline FBM SKU breakdown & actual freight override row
+        if (gs.expYm === m.ym && m.lingxingMeta) {
+          const items = m.fbmDetail.items || [];
+          const shops = m.lingxingMeta.byShop || [];
+          mainTr += '<tr style="background:#FFFBEB"><td colspan="9" style="padding:12px 14px">'
+            + '<div class="row-b" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">'
+            + '<div class="b" style="color:#92400E">🔍 ' + m.ym + ' 领星订单利润 &amp; FBM 运费扣减明细（区间 ' + esc(m.lingxingMeta.startDate + ' ~ ' + m.lingxingMeta.endDate) + '）</div>'
+            + '<button class="btn btn-sm btn-ghost" onclick="S.goals.expYm=\'\';render()">收起明细</button></div>'
+            + '<div class="row-w" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">'
+            + shops.map(function (sh) {
+              return '<span class="tag tag-n tnum"><b>' + esc(sh.shop) + '</b>：销售 ¥' + fWan(sh.salesRmb / 10000) + '万 · 领星毛利 ¥' + fWan(sh.rawGpRmb / 10000) + '万 · FBA ' + sh.afnVol + ' / FBM ' + sh.mfnVol + '</span>';
+            }).join('')
+            + '</div>'
+            + '<div class="row-b" style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid #FDE68A;margin-bottom:10px;flex-wrap:wrap;gap:8px">'
+            + '<div class="sub">自动按SKU毛重估算 FBM 运费：<b>' + fRmb0(m.fbmDetail.estFbmShipRmb) + '</b>' + (m.mfnLogisticsAlreadyRmb > 0 ? ('（领星内部另已计默认头程 ' + fRmb0(m.mfnLogisticsAlreadyRmb) + ' · 买家付FBM运费收入 ' + fRmb0(m.buyerShipRevRmb) + '）') : '') + '</div>'
+            + '<div class="row-w" style="gap:6px">'
+            + '<input id="gfbm_ov_' + m.ym + '" type="text" inputmode="decimal" class="ctl tnum" style="width:120px;padding:3px 7px" value="' + esc(m.fbmDetail.isManualOverride ? m.fbmDeductRmb : '') + '" placeholder="填实付运费(元)" />'
+            + '<input id="gfbm_note_' + m.ym + '" class="ctl" style="width:130px;padding:3px 7px" value="' + esc(m.fbmDetail.overrideNote || '') + '" placeholder="运费账单备注" />'
+            + '<button class="btn btn-sm btn-p" onclick="saveGoalFbmOverride(\'' + m.ym + '\',false)">改用实付运费</button>'
+            + (m.fbmDetail.isManualOverride ? ('<button class="btn btn-sm" onclick="saveGoalFbmOverride(\'' + m.ym + '\',true)">恢复自动算</button>') : '')
+            + '</div></div>'
+            + (items.length ? (
+              '<div class="tw" style="max-height:240px;background:#fff;border-radius:8px;border:1px solid #FDE68A"><table class="ct"><thead><tr>'
+              + '<th>SKU / 型号 / 品名</th><th>店铺/站点</th><th class="tnum">FBM件数</th><th class="tnum">本地毛重</th><th class="tnum">单件运费</th><th class="tnum">扣减FBM运费</th><th class="tnum">买家付运费收入</th><th class="tnum">领星原毛利</th>'
+              + '</tr></thead><tbody>'
+              + items.map(function (it) {
+                return '<tr>'
+                  + '<td><b>' + esc(it.localSku) + '</b> <span class="sub">' + esc(it.asin) + '</span><div class="sub">' + esc(it.name) + '</div></td>'
+                  + '<td><span class="tag ' + (it.site === 'CA' ? 'tag-wn' : 'tag-ac') + '">' + esc(it.shop) + '</span></td>'
+                  + '<td class="tnum b">' + it.mfnVol + ' 件</td>'
+                  + '<td class="tnum">' + it.weightG + ' g</td>'
+                  + '<td class="tnum">¥' + Number(it.unitFbmRmb).toFixed(2) + '</td>'
+                  + '<td class="tnum b" style="color:#B45309">-' + fRmb0(it.netDeductRmb) + '</td>'
+                  + '<td class="tnum tok">+' + fRmb0(it.mfnShipRevRmb) + '</td>'
+                  + '<td class="tnum">' + fRmb0(it.rawGpRmb) + '</td></tr>';
+              }).join('') + '</tbody></table></div>'
+            ) : '<div class="sub">本月无 FBM 自发货出单（全量 FBA 发货，无需扣减 FBM 运费）。</div>')
+            + '</td></tr>';
+        }
+
+        return mainTr;
+      }).join('');
+
+      const ledgerCard = '<div class="card" style="overflow:hidden">'
+        + '<div class="c-head"><h2>📋 ' + g.year + ' 月度目标达成与 FBM 运费扣减台账</h2>'
+        + '<span class="sub">合计：销售额 <b class="tnum">¥' + fWan(k.totalSalesWan) + '万</b> / ' + k.salesTargetWan + '万 · 净毛利 <b class="tnum tok">¥' + fWan(k.totalProfitWan) + '万</b> / ' + k.profitTargetWan + '万 · 已扣FBM运费 <b class="tnum tw">-' + fRmb0(k.totalFbmDeductRmb) + '</b></span></div>'
+        + '<div class="tw"><table class="ct"><thead><tr>'
+        + '<th>月份 &amp; 季节节奏</th><th>数据来源</th><th class="tnum">销售目标</th><th class="tnum">实绩/预估销售</th><th class="tnum">毛利目标</th><th class="tnum">领星原毛利</th><th class="tnum">扣减FBM运费</th><th class="tnum">最终净毛利</th><th>操作</th>'
+        + '</tr></thead><tbody>'
+        + ledgerRows
+        + '<tr style="background:#F8FAFC;font-weight:800;border-top:2px solid var(--line)">'
+        + '<td>全年合计</td>'
+        + '<td class="sub">实发 ' + k.settledMonthsCount + '月 + 预估 ' + k.estMonthsCount + '月</td>'
+        + '<td class="tnum">' + k.salesTargetWan + '万</td>'
+        + '<td class="tnum">¥' + fWan(k.totalSalesWan) + '万 <span class="tag tag-ac">' + k.salesPct + '%</span></td>'
+        + '<td class="tnum">' + k.profitTargetWan + '万</td>'
+        + '<td class="tnum sub">—</td>'
+        + '<td class="tnum" style="color:#B45309">-' + fRmb0(k.totalFbmDeductRmb) + '</td>'
+        + '<td class="tnum tok">¥' + fWan(k.totalProfitWan) + '万 <span class="tag tag-ok">' + k.profitPct + '%</span></td>'
+        + '<td class="sub">净利率 ' + k.overallMarginPct + '%</td>'
+        + '</tr></tbody></table></div></div>';
+
+      // 2027 Model Reference Card (from 车翠婷2027年目标拆分表.xlsx)
+      let modelRefCard = '';
+      if (g.yearMeta.modelRef) {
+        const mr = g.yearMeta.modelRef;
+        modelRefCard = '<div class="card c-pad">'
+          + '<div class="row-b" style="cursor:pointer" onclick="S.goals.modelRefOpen=!S.goals.modelRefOpen;render()">'
+          + '<div class="b">🎯 2027 年度 500万 / 110万毛利 · S/A 级产品款数反推模型（来自《车翠婷2027年目标拆分表》）</div>'
+          + '<span class="sub">' + (gs.modelRefOpen ? '收起 ▲' : '展开 ▼') + '</span></div>'
+          + (gs.modelRefOpen ? (
+            '<div class="g3" style="margin-top:10px;gap:10px">'
+            + '<div class="stat-box"><div class="l">🌟 S级标杆产品（目标 ' + mr.sGrade.needCount + ' 款 · 约10-11款）</div>'
+            + '<div class="v tnum tok">均款 ¥' + mr.sGrade.avgSalesWan + '万 / 毛利 ¥' + mr.sGrade.avgProfitWan + '万</div>'
+            + '<div class="sub">单款预估 ' + mr.sGrade.avgUnits + ' 件 · 毛利率 ' + mr.sGrade.marginPct + '% · 贡献毛利 ¥' + mr.sGrade.needProfitWan + '万</div></div>'
+            + '<div class="stat-box"><div class="l">💎 A级腰部主力（目标 ' + mr.aGrade.needCount + ' 款）</div>'
+            + '<div class="v tnum tt">均款 ¥' + mr.aGrade.avgSalesWan + '万 / 毛利 ¥' + mr.aGrade.avgProfitWan + '万</div>'
+            + '<div class="sub">单款预估 ' + mr.aGrade.avgUnits + ' 件 · 毛利率 ' + mr.aGrade.marginPct + '% · 贡献毛利 ¥' + mr.aGrade.needProfitWan + '万</div></div>'
+            + '<div class="stat-box"><div class="l">🌿 全年销量 &amp; 四季独立赛道</div>'
+            + '<div class="v tnum">' + mr.totalEstUnits.toLocaleString('en-US') + ' 件 · 均价 ¥' + mr.avgPriceRmb + '</div>'
+            + '<div class="sub">' + esc(mr.evergreenNote) + '</div></div>'
+            + '</div>'
+          ) : '')
+          + '</div>';
+      }
+
+      return '<div class="stack">' + topBar + cfgPanel + targetPanel + importPanel + kpiCards + chartCard + ledgerCard + modelRefCard + '</div>';
+    }
+
     // ==================== 360° DRAWER ====================
     function findP(key) {
       if (!key || !DATA) return null;
@@ -5500,7 +6247,11 @@
     }
 
     // ACTIONS
-    function goTab(id) { S.tab = id; render(); }
+    function goTab(id) {
+      S.tab = id;
+      if (id === 'goals' && !S.goals.data && !S.goals.loading) loadGoalsSummary(S.goals.year);
+      render();
+    }
     function jumpAsin(key) {
       const sp = key.split(':');
       if (S.site !== 'ALL' && S.site !== sp[0]) S.site = sp[0];

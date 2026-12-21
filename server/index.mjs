@@ -24,6 +24,15 @@ import {
   saveYtConfig,
   syncYuntuoByFbaIds,
 } from './freightTracker.mjs';
+import {
+  buildYearSummary,
+  syncLingxingForYear,
+  previewUploadedExcel,
+  scanLocalPerformanceDir,
+  commitSettlementRecords,
+  updateSingleMonth,
+  updateGoalsConfig,
+} from './goalService.mjs';
 
 loadEnv();
 
@@ -233,6 +242,68 @@ const server = http.createServer(async (req, res) => {
       if (!result.ok) return sendJson(res, 400, result, freightCors);
       dataService.v4BundleCache = null;
       return sendJson(res, 200, { ...result, ytConfig: getPublicYtConfig() }, freightCors);
+    }
+
+    // ==================== Annual Goal Progress (车翠婷 2026/2027) ====================
+    if (pathname === '/api/goals/summary' && req.method === 'GET') {
+      const year = Number(urlObj.searchParams.get('year') || 2026);
+      return sendJson(res, 200, buildYearSummary(year));
+    }
+
+    if (pathname === '/api/goals/sync-lingxing' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = await syncLingxingForYear(dataService, {
+        year: Number(body.year || 2026),
+        months: Array.isArray(body.months) ? body.months : null,
+        onlyUnsettled: body.onlyUnsettled !== false,
+      });
+      return sendJson(res, 200, result);
+    }
+
+    if (pathname === '/api/goals/parse-excel' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const parsed = previewUploadedExcel({
+        base64: body.base64,
+        fileName: body.fileName || 'upload.xlsx',
+        fallbackYear: Number(body.year || 2026),
+        forceYm: body.forceYm || '',
+      });
+      if (body.commit && parsed.records.length) {
+        const committed = commitSettlementRecords(parsed.records, Number(body.year || 2026));
+        return sendJson(res, 200, { ...parsed, committed: true, savedCount: committed.savedCount, summary: committed.summary });
+      }
+      return sendJson(res, 200, parsed);
+    }
+
+    if (pathname === '/api/goals/scan-dir' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const scanned = scanLocalPerformanceDir({
+        dirPath: body.dirPath || '',
+        fallbackYear: Number(body.year || 2026),
+      });
+      if (body.commit && scanned.records.length) {
+        const committed = commitSettlementRecords(scanned.records, Number(body.year || 2026));
+        return sendJson(res, 200, { ...scanned, committed: true, savedCount: committed.savedCount, summary: committed.summary });
+      }
+      return sendJson(res, 200, scanned);
+    }
+
+    if (pathname === '/api/goals/commit-records' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = commitSettlementRecords(body.records || [], Number(body.year || 2026));
+      return sendJson(res, 200, result);
+    }
+
+    if (pathname === '/api/goals/month' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = updateSingleMonth(body);
+      return sendJson(res, 200, result);
+    }
+
+    if (pathname === '/api/goals/config' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = updateGoalsConfig(body);
+      return sendJson(res, 200, result);
     }
 
     if (pathname === '/api/workbench-v4' && req.method === 'GET') {
