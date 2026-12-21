@@ -441,6 +441,7 @@ export function applyFreightRecords(records = [], source = 'manual_paste') {
       portEta: nextPortEta,
       railEta: nextRailEta,
       edd: nextEdd,
+      deliveredDate: nextDelivered ? (normalizeDateYmd(raw.deliveredDate) || nextEdd || prev?.deliveredDate || '') : '',
       appointmentTime: nextAppt,
       isDeliveredByCarrier: nextDelivered,
       pieces: Number(raw.pieces || 0) || prev?.pieces || 0,
@@ -620,6 +621,7 @@ function parseYtApiItemToTrack(item, fbaId) {
   let railEta = '';
   let appointmentTime = '';
   let edd = '';
+  let deliveredDate = '';
   let orderDate = '';
   let isDeliveredByCarrier = false;
 
@@ -644,7 +646,10 @@ function parseYtApiItemToTrack(item, fbaId) {
       isDeliveredByCarrier = true;
       const mDel = rmNoPending.match(/(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2})/);
       const delDt = (mDel ? normalizeDateYmd(mDel[1], pYear, pMonth) : '') || pDate;
-      if (delDt && !edd) edd = delDt;
+      if (delDt) {
+        deliveredDate = delDt;
+        if (!edd) edd = delDt;
+      }
     }
 
     // 2) Confirmed scheduled delivery appointment ("计划交仓时间" / "亚马逊拒收，新约：2026-12-17" / "计划2026-12-14交仓" / "预约交仓")
@@ -710,6 +715,7 @@ function parseYtApiItemToTrack(item, fbaId) {
     portEta,
     railEta,
     edd,
+    deliveredDate,
     appointmentTime,
     isDeliveredByCarrier,
     pieces: Number(item.pcs || 0),
@@ -789,4 +795,193 @@ export async function syncYuntuoByFbaIds(fbaIds = []) {
     lastSyncAt: saved.lastSyncAt,
   };
 }
+
+// ==================== PER-CHANNEL AVERAGE ARRIVAL TIME ANALYTICS ====================
+function diffDaysBetweenYmd(startYmd, endYmd) {
+  if (!startYmd || !endYmd || !/^\d{4}-\d{2}-\d{2}$/.test(startYmd) || !/^\d{4}-\d{2}-\d{2}$/.test(endYmd)) return null;
+  const a = new Date(`${startYmd}T00:00:00Z`).getTime();
+  const b = new Date(`${endYmd}T00:00:00Z`).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.round((b - a) / 86400000);
+}
+
+function summarizeDays(arr) {
+  if (!arr.length) return { count: 0, avg: null, median: null, min: null, max: null };
+  const sorted = [...arr].sort((a, b) => a - b);
+  const sum = sorted.reduce((s, x) => s + x, 0);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 1 ? sorted[mid] : Math.round(((sorted[mid - 1] + sorted[mid]) / 2) * 10) / 10;
+  return {
+    count: sorted.length,
+    avg: Math.round((sum / sorted.length) * 10) / 10,
+    median,
+    min: sorted[0],
+    max: sorted[sorted.length - 1],
+  };
+}
+
+/**
+ * Compute Yuntuo (and other carriers) per-channel average arrival time statistics
+ * from persisted freight-tracks + Lingxing FBA shipment date_info (RECEIVING / destination warehouse).
+ */
+export function computeFreightChannelStats(freightTracks = {}, rawShipments = []) {
+  const lxById = new Map();
+  for (const sh of rawShipments || []) {
+    const id = String(sh?.shipment_id || sh?.id || '').trim().toUpperCase();
+    if (id) lxById.set(id, sh);
+  }
+
+  const todayYmd = new Date().toISOString().slice(0, 10);
+  const groups = new Map(); // channel -> bucket
+  const overallDeliv = [];
+  const overallRecv = [];
+  const byShipment = {};
+
+  const getBucket = (ch) => {
+    if (!groups.has(ch)) {
+      groups.set(ch, {
+        channel: ch,
+        totalCount: 0,
+        inTransitCount: 0,
+        deliveredCount: 0,
+        delivDays: [],
+        recvDays: [],
+        sailToPortDays: [],
+        portToDelivDays: [],
+        destCounts: new Map(),
+        samples: [],
+      });
+    }
+    return groups.get(ch);
+  };
+
+  for (const [id, tr] of Object.entries(freightTracks || {})) {
+    if (!tr || tr.carrier !== 'YT') continue;
+    const ch = String(tr.service || '').trim() || '未分类渠道';
+    const b = getBucket(ch);
+    const lx = lxById.get(id) || null;
+    const stU = String(lx?.shipment_status || '').toUpperCase();
+    const isClosedOrRecv = stU === 'CLOSED' || stU === 'RECEIVING' || stU === 'DELIVERED';
+    const isDelivered = Boolean(tr.isDeliveredByCarrier);
+
+    b.totalCount++;
+    if (isDelivered || isClosedOrRecv) b.deliveredCount++;
+    else b.inTransitCount++;
+
+    const destWh = String(tr.destWh || lx?.destination_fulfillment_center_id || '').trim().toUpperCase();
+    if (destWh) b.destCounts.set(destWh, (b.destCounts.get(destWh) || 0) + 1);
+
+    // Start date: Yuntuo receipt date (收货) -> earliest pod -> Lingxing create date
+    const startDt =
+      tr.orderDate ||
+      (Array.isArray(tr.pods) && tr.pods.length ? normalizeDateYmd(tr.pods[tr.pods.length - 1].time) : '') ||
+      String(lx?.gmt_create || '').slice(0, 10);
+
+    // Delivery date from Yuntuo sign-off pod
+    const delivDt = isDelivered
+      ? (tr.deliveredDate || tr.edd || (Array.isArray(tr.pods) && tr.pods[0] ? normalizeDateYmd(tr.pods[0].time) : ''))
+      : '';
+
+    // Amazon RECEIVING date from Lingxing date_info
+    const di = Array.isArray(lx?.date_info) ? lx.date_info : [];
+    const recvNode = di.find((x) => String(x?.status_name || '').toUpperCase() === 'RECEIVING');
+    const recvDt = recvNode ? String(recvNode.status_time || '').slice(0, 10) : '';
+
+    const delivDays = startDt && delivDt ? diffDaysBetweenYmd(startDt, delivDt) : null;
+    const recvDays = startDt && recvDt ? diffDaysBetweenYmd(startDt, recvDt) : null;
+    const sailPortDays = tr.sailDate && tr.portEta ? diffDaysBetweenYmd(tr.sailDate, tr.portEta) : null;
+    const portDelivDays = tr.portEta && delivDt ? diffDaysBetweenYmd(tr.portEta, delivDt) : null;
+    const elapsedDays = startDt && !isDelivered ? diffDaysBetweenYmd(startDt, todayYmd) : null;
+
+    if (delivDays !== null && delivDays >= 3 && delivDays <= 120) {
+      b.delivDays.push(delivDays);
+      overallDeliv.push(delivDays);
+      b.samples.push({
+        id,
+        destWh: destWh || tr.destCity || '',
+        orderDate: startDt,
+        deliveredDate: delivDt,
+        recvDate: recvDt,
+        days: delivDays,
+        recvDays: recvDays !== null && recvDays >= 3 && recvDays <= 120 ? recvDays : null,
+      });
+    }
+    if (recvDays !== null && recvDays >= 3 && recvDays <= 120) {
+      b.recvDays.push(recvDays);
+      overallRecv.push(recvDays);
+    }
+    if (sailPortDays !== null && sailPortDays >= 3 && sailPortDays <= 60) {
+      b.sailToPortDays.push(sailPortDays);
+    }
+    if (portDelivDays !== null && portDelivDays >= 1 && portDelivDays <= 60) {
+      b.portToDelivDays.push(portDelivDays);
+    }
+
+    byShipment[id] = {
+      channel: ch,
+      orderDate: startDt,
+      deliveredDate: delivDt,
+      recvDate: recvDt,
+      actualTransitDays: delivDays !== null && delivDays >= 3 && delivDays <= 120 ? delivDays : null,
+      actualRecvDays: recvDays !== null && recvDays >= 3 && recvDays <= 120 ? recvDays : null,
+      elapsedDays: elapsedDays !== null && elapsedDays >= 0 ? elapsedDays : null,
+    };
+  }
+
+  const channels = [...groups.values()]
+    .map((b) => {
+      const del = summarizeDays(b.delivDays);
+      const rec = summarizeDays(b.recvDays);
+      const sp = summarizeDays(b.sailToPortDays);
+      const pd = summarizeDays(b.portToDelivDays);
+      const topDests = [...b.destCounts.entries()]
+        .sort((a, c) => c[1] - a[1])
+        .slice(0, 5)
+        .map(([wh, cnt]) => `${wh}(${cnt})`);
+      return {
+        channel: b.channel,
+        totalCount: b.totalCount,
+        inTransitCount: b.inTransitCount,
+        deliveredCount: b.deliveredCount,
+        sampleCount: del.count,
+        avgDeliveryDays: del.avg,
+        medianDeliveryDays: del.median,
+        minDeliveryDays: del.min,
+        maxDeliveryDays: del.max,
+        recvSampleCount: rec.count,
+        avgReceivingDays: rec.avg,
+        avgSailToPortDays: sp.avg,
+        avgPortToDelivDays: pd.avg,
+        topDests,
+        recentSamples: b.samples.sort((a, c) => (c.deliveredDate || '').localeCompare(a.deliveredDate || '')).slice(0, 5),
+      };
+    })
+    .sort((a, b) => b.totalCount - a.totalCount || (a.avgDeliveryDays || 999) - (b.avgDeliveryDays || 999));
+
+  // Attach channelAvgDays back onto each shipment entry
+  const avgByChannel = new Map(channels.map((c) => [c.channel, c.avgDeliveryDays]));
+  for (const s of Object.values(byShipment)) {
+    s.channelAvgDays = avgByChannel.get(s.channel) ?? null;
+  }
+
+  const overallDel = summarizeDays(overallDeliv);
+  const overallRec = summarizeDays(overallRecv);
+
+  return {
+    overall: {
+      totalYtTracks: Object.values(freightTracks || {}).filter((t) => t?.carrier === 'YT').length,
+      channelCount: channels.length,
+      sampleCount: overallDel.count,
+      avgDeliveryDays: overallDel.avg,
+      medianDeliveryDays: overallDel.median,
+      minDeliveryDays: overallDel.min,
+      maxDeliveryDays: overallDel.max,
+      recvSampleCount: overallRec.count,
+      avgReceivingDays: overallRec.avg,
+    },
+    channels,
+    byShipment,
+  };
+}
+
 

@@ -196,14 +196,27 @@ export class GooseDataService {
 
   getActiveYtFbaIds() {
     const list = this.cache?.shipmentsCache?.list || [];
-    const SYNC_STATUSES = new Set(['IN_TRANSIT', 'SHIPPED', 'WORKING', 'RECEIVING', 'DELIVERED']);
+    const existingTracks = loadFreightTracks().tracks || {};
+    const ACTIVE_STATUSES = new Set(['IN_TRANSIT', 'SHIPPED', 'WORKING', 'RECEIVING', 'DELIVERED']);
+    const EXCLUDE_STATUSES = new Set(['CANCELLED', 'DELETED']);
     const ids = new Set();
     for (const sh of list) {
-      if (!sh || String(sh.is_closed) === '1') continue;
-      if (!SYNC_STATUSES.has(String(sh.shipment_status || '').toUpperCase())) continue;
+      if (!sh) continue;
+      const stU = String(sh.shipment_status || '').toUpperCase();
+      if (EXCLUDE_STATUSES.has(stU)) continue;
       const name = String(sh.local_sta_name || sh.shipment_name || '');
       const id = String(sh.shipment_id || sh.id || '').trim().toUpperCase();
-      if (id && /^YT/i.test(name)) ids.add(id);
+      if (!id || !/^YT/i.test(name)) continue;
+      const isClosed = String(sh.is_closed) === '1' || stU === 'CLOSED';
+      if (!isClosed && ACTIVE_STATUSES.has(stU)) {
+        ids.add(id);
+      } else if (isClosed) {
+        // Backfill closed historical YT shipments ONCE (until cached with deliveredDate & service) for channel avg arrival stats
+        const prev = existingTracks[id];
+        if (!prev || (!prev.isDeliveredByCarrier && !prev.deliveredDate) || !prev.service) {
+          ids.add(id);
+        }
+      }
     }
     return [...ids];
   }
@@ -323,7 +336,7 @@ export class GooseDataService {
     if (!forceRefresh && existing && existing.sidsKey === sidsStr && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000)) {
       return existing.list || [];
     }
-    const { startDate, endDate } = getDateRange(120);
+    const { startDate, endDate } = getDateRange(180);
     const all = [];
     let offset = 0;
     const length = 200;
@@ -336,7 +349,7 @@ export class GooseDataService {
           sids: sidsStr,
           mids: '',
           is_sta: '',
-          is_closed: '0',
+          is_closed: '',
           application_diff: '',
           received_diff: '',
           application_received_diff: '',
@@ -1536,15 +1549,15 @@ export class GooseDataService {
         .concat(igShipIdx.flatShipments.map((sh) => packShip(sh, 'InGozen')))
         .sort((a, b) => a.dEta - b.dEta);
 
-      // Separate read-only history shipments (RECEIVING / DELIVERED / recent 45d CLOSED) ONLY for Logistics Tracking tab (never enters 50d pacing!)
-      const histCutoff = new Date(today.getTime() - 60 * 86400000).toISOString().slice(0, 10);
+      // Separate read-only history shipments (RECEIVING / DELIVERED / recent 150d CLOSED) ONLY for Logistics Tracking tab (never enters 50d pacing!)
+      const histCutoff = new Date(today.getTime() - 150 * 86400000).toISOString().slice(0, 10);
       const historyShipments = [];
       for (const sh of allShipments) {
         if (!sh) continue;
         const sidMatch = String(sh.sid) === String(gigaSid) ? 'Giga' : (igSid && String(sh.sid) === String(igSid) ? 'InGozen' : '');
         if (!sidMatch) continue;
         const stU = String(sh.shipment_status || '').toUpperCase();
-        if (stU === 'IN_TRANSIT' || stU === 'SHIPPED' || stU === 'WORKING') continue;
+        if (stU === 'IN_TRANSIT' || stU === 'SHIPPED' || stU === 'WORKING' || stU === 'CANCELLED' || stU === 'DELETED') continue;
         const cr = String(sh.gmt_create || sh.create_time || '').slice(0, 10);
         if (stU === 'CLOSED' && cr && cr < histCutoff) continue;
         const id = String(sh.shipment_id || sh.id || '').trim().toUpperCase();

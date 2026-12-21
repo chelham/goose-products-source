@@ -23,6 +23,7 @@ import {
   getPublicYtConfig,
   saveYtConfig,
   syncYuntuoByFbaIds,
+  computeFreightChannelStats,
 } from './freightTracker.mjs';
 import {
   buildYearSummary,
@@ -237,6 +238,13 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/freight/sync-yt' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      if (!Array.isArray(body.fbaIds) || !body.fbaIds.length) {
+        const cachedList = dataService.cache?.shipmentsCache?.list || [];
+        const hasClosed = cachedList.some((s) => String(s?.shipment_status || '').toUpperCase() === 'CLOSED' || String(s?.is_closed) === '1');
+        if (!hasClosed && dataService.client.isConfigured()) {
+          await dataService.fetchOpenShipments(true).catch(() => {});
+        }
+      }
       const ids = Array.isArray(body.fbaIds) && body.fbaIds.length ? body.fbaIds : dataService.getActiveYtFbaIds();
       const result = await syncYuntuoByFbaIds(ids);
       if (!result.ok) return sendJson(res, 400, result, freightCors);
@@ -313,6 +321,7 @@ const server = http.createServer(async (req, res) => {
         fetchProcurementBoardSnapshot({ force: refresh }),
       ]);
       const fStore = loadFreightTracks();
+      const channelStats = computeFreightChannelStats(fStore.tracks || {}, dataService.cache?.shipmentsCache?.list || []);
       return sendJson(res, 200, {
         ...bundle,
         opsV4: loadOpsV4(),
@@ -322,6 +331,7 @@ const server = http.createServer(async (req, res) => {
           lastSyncAt: fStore.lastSyncAt,
           lastSyncSource: fStore.lastSyncSource,
           ytConfig: getPublicYtConfig(),
+          channelStats,
           history: (fStore.history || []).slice(0, 8),
         },
       });
