@@ -104,6 +104,8 @@ export const DEFAULT_GOALS_STATE = {
   lingxingCache: {},
   // Per-month manual FBM shipping overrides: { '2026-11': { fbmShipRmb, note, updatedAt } }
   fbmOverrides: {},
+  // Saved seasonal supply x sales cycle forecast plans per year: { '2027': { scen, includeUnassignedIg, overrides, updatedAt } }
+  seasonPlans: {},
 };
 
 function ensureDir() {
@@ -138,6 +140,7 @@ export function loadGoalsStore() {
         settlements: parsed.settlements || {},
         lingxingCache: parsed.lingxingCache || {},
         fbmOverrides: parsed.fbmOverrides || {},
+        seasonPlans: parsed.seasonPlans || {},
       };
     }
   } catch (err) {
@@ -699,6 +702,7 @@ export function buildYearSummary(yearInput = 2026) {
       modelRef: yearCfg.modelRef || null,
     },
     config: store.config,
+    seasonPlan: store.seasonPlans?.[year] || null,
     kpis: {
       totalSalesWan,
       totalProfitWan,
@@ -1071,6 +1075,15 @@ export function updateGoalsConfig(body = {}) {
         }
       }
     }
+  }
+  if (body.seasonPlan && body.year) {
+    const yKey = String(body.year);
+    if (!store.seasonPlans) store.seasonPlans = {};
+    store.seasonPlans[yKey] = {
+      ...(store.seasonPlans[yKey] || {}),
+      ...body.seasonPlan,
+      updatedAt: new Date().toISOString(),
+    };
   }
   saveGoalsStore(store);
   return { ok: true, summary: buildYearSummary(body.year || 2026) };
