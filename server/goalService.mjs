@@ -49,13 +49,14 @@ export const DEFAULT_GOALS_STATE = {
     '2026': {
       year: 2026,
       label: '2026年度目标',
+      effectiveStartDate: '2026-03-22',
       salesTargetWan: 300,
       profitTargetWan: 50,
-      note: '运营：车翠婷 · 负责品类：鹅服 · 销售挑战目标300万 · 毛利额目标50万（1-3月无考核指标，4-12月月度拆分）',
+      note: '运营：车翠婷 · 负责品类：鹅服 · 销售挑战目标300万 · 毛利额目标50万（2026-03-22入职起算，1-2月及3.22前不计入）',
       monthlyTargets: {
-        '1': { salesWan: 0, profitWan: 0, seasonNote: '无月度指标' },
-        '2': { salesWan: 0, profitWan: 0, seasonNote: '无月度指标' },
-        '3': { salesWan: 0, profitWan: 0, seasonNote: '无月度指标（实发业绩计入年度累计）' },
+        '1': { salesWan: 0, profitWan: 0, seasonNote: '入职前（3.22入职·不计入）' },
+        '2': { salesWan: 0, profitWan: 0, seasonNote: '入职前（3.22入职·不计入）' },
+        '3': { salesWan: 0, profitWan: 0, seasonNote: '3.22入职起算（3.22–3.31计入累计）' },
         '4': { salesWan: 10, profitWan: 1.67, seasonNote: '复活节/春款' },
         '5': { salesWan: 20, profitWan: 3.33, seasonNote: '夏款/毕业季' },
         '6': { salesWan: 20, profitWan: 3.33, seasonNote: '独立日/夏款' },
@@ -113,6 +114,19 @@ export function loadGoalsStore() {
   try {
     if (fs.existsSync(GOALS_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(GOALS_FILE, 'utf-8'));
+      const mergedYears = {
+        ...structuredClone(DEFAULT_GOALS_STATE.years),
+        ...(parsed.years || {}),
+      };
+      // Ensure 2026 onboarding cutoff (2026-03-22) is applied even on existing saved stores
+      if (mergedYears['2026'] && !mergedYears['2026'].effectiveStartDate) {
+        mergedYears['2026'].effectiveStartDate = '2026-03-22';
+        mergedYears['2026'].note = DEFAULT_GOALS_STATE.years['2026'].note;
+        const mt = mergedYears['2026'].monthlyTargets || {};
+        if (mt['1'] && mt['1'].seasonNote === '无月度指标') mt['1'].seasonNote = '入职前（3.22入职·不计入）';
+        if (mt['2'] && mt['2'].seasonNote === '无月度指标') mt['2'].seasonNote = '入职前（3.22入职·不计入）';
+        if (mt['3'] && mt['3'].seasonNote && mt['3'].seasonNote.startsWith('无月度指标')) mt['3'].seasonNote = '3.22入职起算（3.22–3.31计入累计）';
+      }
       return {
         ...structuredClone(DEFAULT_GOALS_STATE),
         ...parsed,
@@ -120,10 +134,7 @@ export function loadGoalsStore() {
           ...DEFAULT_GOALS_STATE.config,
           ...(parsed.config || {}),
         },
-        years: {
-          ...structuredClone(DEFAULT_GOALS_STATE.years),
-          ...(parsed.years || {}),
-        },
+        years: mergedYears,
         settlements: parsed.settlements || {},
         lingxingCache: parsed.lingxingCache || {},
         fbmOverrides: parsed.fbmOverrides || {},
@@ -182,10 +193,17 @@ function calcUnitFbmRmb(site, weightG, cfg) {
   return round(kg * perKg + reg, 2);
 }
 
-function getMonthDateRange(year, month) {
+function isMonthBeforeStart(year, month, effectiveStartDate = '') {
+  if (!effectiveStartDate || !/^\d{4}-\d{2}-\d{2}$/.test(effectiveStartDate)) return false;
+  const lastDay = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  return monthEnd < effectiveStartDate;
+}
+
+function getMonthDateRange(year, month, effectiveStartDate = '') {
   const y = Number(year);
   const m = Number(month);
-  const startDate = `${y}-${String(m).padStart(2, '0')}-01`;
+  let startDate = `${y}-${String(m).padStart(2, '0')}-01`;
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const now = new Date();
   const curY = now.getUTCFullYear();
@@ -199,6 +217,10 @@ function getMonthDateRange(year, month) {
     isPartial = endDay < lastDay;
   }
   const endDate = `${y}-${String(m).padStart(2, '0')}-${String(endDay).padStart(2, '0')}`;
+  if (effectiveStartDate && /^\d{4}-\d{2}-\d{2}$/.test(effectiveStartDate) && effectiveStartDate > startDate && effectiveStartDate <= endDate) {
+    startDate = effectiveStartDate;
+    isPartial = true;
+  }
   return { startDate, endDate, isPartial, endDay, lastDay };
 }
 
@@ -206,9 +228,9 @@ function getMonthDateRange(year, month) {
  * Fetch one month's Lingxing Order Profit (CNY) for 车翠婷 (all US+CA shops)
  * and compute exact SKU-level FBM shipping cost.
  */
-export async function fetchLingxingMonthProfit(dataService, year, month, cfg) {
+export async function fetchLingxingMonthProfit(dataService, year, month, cfg, effectiveStartDate = '') {
   const ym = `${year}-${String(month).padStart(2, '0')}`;
-  const { startDate, endDate, isPartial, endDay, lastDay } = getMonthDateRange(year, month);
+  const { startDate, endDate, isPartial, endDay, lastDay } = getMonthDateRange(year, month, effectiveStartDate);
   const client = dataService.client;
   if (!client || !client.isConfigured()) {
     throw new Error('领星 MCP Key 未配置，无法拉取订单利润');
@@ -443,6 +465,7 @@ export function buildYearSummary(yearInput = 2026) {
     ),
   };
 
+  const effectiveStartDate = String(yearCfg.effectiveStartDate || '');
   const now = new Date();
   const curYear = now.getUTCFullYear();
   const curMonth = now.getUTCMonth() + 1;
@@ -471,32 +494,38 @@ export function buildYearSummary(yearInput = 2026) {
   for (let m = 1; m <= 12; m++) {
     const ym = `${year}-${String(m).padStart(2, '0')}`;
     const mt = yearCfg.monthlyTargets?.[String(m)] || { salesWan: 0, profitWan: 0, seasonNote: '' };
-    const tSalesWan = Number(mt.salesWan || 0);
-    const tProfitWan = Number(mt.profitWan || 0);
+    const preOnboard = isMonthBeforeStart(year, m, effectiveStartDate);
+    const tSalesWan = preOnboard ? 0 : Number(mt.salesWan || 0);
+    const tProfitWan = preOnboard ? 0 : Number(mt.profitWan || 0);
     sumTargetSalesWan += tSalesWan;
     sumTargetProfitWan += tProfitWan;
 
-    const isPastOrCurrent = Number(year) < curYear || (Number(year) === curYear && m <= curMonth);
-    const isCurrentMonth = Number(year) === curYear && m === curMonth;
+    const isPastOrCurrent = !preOnboard && (Number(year) < curYear || (Number(year) === curYear && m <= curMonth));
+    const isCurrentMonth = !preOnboard && Number(year) === curYear && m === curMonth;
     const monthsAgo = (curYear - Number(year)) * 12 + (curMonth - m);
-    const expectedSettled = monthsAgo >= Number(cfg.commissionLagMonths || 2);
+    const expectedSettled = !preOnboard && monthsAgo >= Number(cfg.commissionLagMonths || 2);
 
-    if (Number(year) < curYear || (Number(year) === curYear && m < curMonth)) {
-      ytdTargetSalesWan += tSalesWan;
-      ytdTargetProfitWan += tProfitWan;
-    } else if (isCurrentMonth) {
-      const daysInMonth = new Date(Date.UTC(Number(year), m, 0)).getUTCDate();
-      const frac = Math.min(1, curDay / daysInMonth);
-      ytdTargetSalesWan += tSalesWan * frac;
-      ytdTargetProfitWan += tProfitWan * frac;
+    if (!preOnboard) {
+      if (Number(year) < curYear || (Number(year) === curYear && m < curMonth)) {
+        ytdTargetSalesWan += tSalesWan;
+        ytdTargetProfitWan += tProfitWan;
+      } else if (isCurrentMonth) {
+        const daysInMonth = new Date(Date.UTC(Number(year), m, 0)).getUTCDate();
+        const frac = Math.min(1, curDay / daysInMonth);
+        ytdTargetSalesWan += tSalesWan * frac;
+        ytdTargetProfitWan += tProfitWan * frac;
+      }
     }
 
-    const settlement = store.settlements?.[ym] || null;
-    const lx = store.lingxingCache?.[ym] || null;
-    const fbmOverride = store.fbmOverrides?.[ym] || null;
+    const settlement = preOnboard ? null : (store.settlements?.[ym] || null);
+    const lxRaw = preOnboard ? null : (store.lingxingCache?.[ym] || null);
+    const expectedRange = getMonthDateRange(year, m, effectiveStartDate);
+    const lxStaleRange = Boolean(lxRaw && expectedRange.startDate && lxRaw.startDate && lxRaw.startDate < expectedRange.startDate);
+    const lx = lxRaw;
+    const fbmOverride = preOnboard ? null : (store.fbmOverrides?.[ym] || null);
     const fbmCalc = evaluateFbmForMonth(lx, cfg, fbmOverride);
 
-    let source = 'empty'; // 'excel' | 'lingxing_est' | 'empty'
+    let source = preOnboard ? 'pre_onboard' : 'empty'; // 'pre_onboard' | 'excel' | 'lingxing_est' | 'empty'
     let salesRmb = 0;
     let rawProfitRmb = 0;
     let fbmDeductRmb = 0;
@@ -505,7 +534,7 @@ export function buildYearSummary(yearInput = 2026) {
     let mfnVol = 0;
     let commissionRmb = 0;
 
-    if (settlement) {
+    if (!preOnboard && settlement) {
       source = 'excel';
       salesRmb = Number(settlement.salesRmb || 0);
       finalProfitRmb = Number(settlement.grossProfitRmb || 0);
@@ -519,7 +548,7 @@ export function buildYearSummary(yearInput = 2026) {
       settledSalesRmb += salesRmb;
       settledProfitRmb += finalProfitRmb;
       totalCommissionRmb += commissionRmb;
-    } else if (lx) {
+    } else if (!preOnboard && lx) {
       source = 'lingxing_est';
       salesRmb = Number(lx.salesRmb || 0);
       rawProfitRmb = Number(lx.rawGrossProfitRmb || 0);
@@ -564,6 +593,8 @@ export function buildYearSummary(yearInput = 2026) {
       month: m,
       ym,
       label: `${m}月`,
+      preOnboard,
+      rangeHint: expectedRange.startDate !== `${year}-${String(m).padStart(2, '0')}-01` ? `${expectedRange.startDate.slice(5)}起` : '',
       isPastOrCurrent,
       isCurrentMonth,
       expectedSettled,
@@ -572,6 +603,10 @@ export function buildYearSummary(yearInput = 2026) {
       estUnitsTarget: Number(mt.estUnits || 0),
       targetSalesWan: tSalesWan,
       targetProfitWan: tProfitWan,
+      cumTargetSalesWan: round(sumTargetSalesWan, 2),
+      cumTargetProfitWan: round(sumTargetProfitWan, 2),
+      cumActualSalesWan: round(sumActualSalesRmb / 10000, 2),
+      cumActualProfitWan: round(sumActualProfitRmb / 10000, 2),
       source,
       salesRmb: round(salesRmb, 2),
       salesWan,
@@ -607,6 +642,7 @@ export function buildYearSummary(yearInput = 2026) {
             startDate: lx.startDate,
             endDate: lx.endDate,
             isPartial: lx.isPartial,
+            staleRange: lxStaleRange,
             coveredDays: lx.coveredDays,
             monthDays: lx.monthDays,
             skuCount: lx.skuCount,
@@ -656,6 +692,7 @@ export function buildYearSummary(yearInput = 2026) {
     yearMeta: {
       label: yearCfg.label,
       note: yearCfg.note,
+      effectiveStartDate,
       salesTargetWan,
       profitTargetWan,
       targetMarginPct,
@@ -704,16 +741,27 @@ export function buildYearSummary(yearInput = 2026) {
 export async function syncLingxingForYear(dataService, { year = 2026, months = null, onlyUnsettled = true } = {}) {
   const store = loadGoalsStore();
   const y = Number(year);
+  const yearCfg = store.years?.[String(y)] || {};
+  const effectiveStartDate = String(yearCfg.effectiveStartDate || '');
   const now = new Date();
   const curY = now.getUTCFullYear();
   const curM = now.getUTCMonth() + 1;
 
+  // Clean up any stale pre-onboarding Lingxing caches (e.g. 2026-01, 2026-02)
+  for (let m = 1; m <= 12; m++) {
+    if (isMonthBeforeStart(y, m, effectiveStartDate)) {
+      const preYm = `${y}-${String(m).padStart(2, '0')}`;
+      delete store.lingxingCache[preYm];
+    }
+  }
+
   let targetMonths = [];
   if (Array.isArray(months) && months.length) {
-    targetMonths = months.map(Number).filter((m) => m >= 1 && m <= 12);
+    targetMonths = months.map(Number).filter((m) => m >= 1 && m <= 12 && !isMonthBeforeStart(y, m, effectiveStartDate));
   } else {
     const maxM = y < curY ? 12 : y === curY ? curM : 0;
     for (let m = 1; m <= maxM; m++) {
+      if (isMonthBeforeStart(y, m, effectiveStartDate)) continue;
       const ym = `${y}-${String(m).padStart(2, '0')}`;
       if (onlyUnsettled && store.settlements?.[ym]) continue;
       targetMonths.push(m);
@@ -726,9 +774,9 @@ export async function syncLingxingForYear(dataService, { year = 2026, months = n
   for (const m of targetMonths) {
     const ym = `${y}-${String(m).padStart(2, '0')}`;
     try {
-      const snap = await fetchLingxingMonthProfit(dataService, y, m, store.config);
+      const snap = await fetchLingxingMonthProfit(dataService, y, m, store.config, effectiveStartDate);
       store.lingxingCache[ym] = snap;
-      synced.push({ ym, salesWan: round(snap.salesRmb / 10000, 2), rawGpWan: round(snap.rawGrossProfitRmb / 10000, 2), mfnVol: snap.mfnVolume });
+      synced.push({ ym, startDate: snap.startDate, endDate: snap.endDate, salesWan: round(snap.salesRmb / 10000, 2), rawGpWan: round(snap.rawGrossProfitRmb / 10000, 2), mfnVol: snap.mfnVolume });
     } catch (err) {
       errors.push({ ym, error: err.message || String(err) });
     }

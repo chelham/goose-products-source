@@ -5986,60 +5986,201 @@
         + '</div>'
         + '</div>';
 
-      // Interactive Monthly Bar Chart
-      const isSalesMetric = gs.metric !== 'profit';
-      const maxVal = Math.max(
-        isSalesMetric ? 10 : 2,
-        ...months.map(function (m) {
-          return Math.max(
-            isSalesMetric ? m.targetSalesWan : m.targetProfitWan,
-            isSalesMetric ? m.salesWan : m.finalProfitWan
+      // Interactive High-Clarity SVG Visualization (Monthly Bars + Cumulative Curve)
+      const activeMonths = months.filter(function (m) { return !m.preOnboard; });
+      const chartMode = gs.metric || 'sales'; // sales | profit | cum_sales | cum_profit
+      const isCumMode = chartMode === 'cum_sales' || chartMode === 'cum_profit';
+      const isSalesMetric = chartMode === 'sales' || chartMode === 'cum_sales';
+      const unitLbl = '万';
+
+      const niceMax = function (rawMax) {
+        const m = Math.max(rawMax || 1, 1);
+        const exp = Math.pow(10, Math.floor(Math.log10(m)));
+        const frac = m / exp;
+        const nice = frac <= 1.2 ? 1.2 : frac <= 1.5 ? 1.5 : frac <= 2 ? 2 : frac <= 2.5 ? 2.5 : frac <= 3 ? 3 : frac <= 4 ? 4 : frac <= 5 ? 5 : frac <= 6 ? 6 : frac <= 8 ? 8 : 10;
+        const top = nice * exp;
+        return top < rawMax * 1.12 ? Math.ceil((rawMax * 1.18) / (exp * 0.5)) * (exp * 0.5) : top;
+      };
+
+      const rawMax = isCumMode
+        ? Math.max(
+            isSalesMetric ? k.salesTargetWan : k.profitTargetWan,
+            ...activeMonths.map(function (m) { return isSalesMetric ? m.cumActualSalesWan : m.cumActualProfitWan; })
+          )
+        : Math.max(
+            isSalesMetric ? 15 : 3,
+            ...activeMonths.map(function (m) {
+              return Math.max(
+                isSalesMetric ? m.targetSalesWan : m.targetProfitWan,
+                isSalesMetric ? m.salesWan : m.finalProfitWan
+              );
+            })
           );
-        })
-      );
-      const chartCard = '<div class="card c-pad">'
-        + '<div class="row-b" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">'
-        + '<div class="row-w" style="gap:10px"><h2 style="margin:0;font-size:14.5px">📊 ' + g.year + ' 月度目标 vs 实绩/预估走势</h2>'
-        + '<div class="seg" style="width:auto">'
-        + '<button class="seg-b ' + (isSalesMetric ? 'on' : '') + '" style="padding:3px 10px" onclick="S.goals.metric=\'sales\';render()">销售额 (万元)</button>'
-        + '<button class="seg-b ' + (!isSalesMetric ? 'on' : '') + '" style="padding:3px 10px" onclick="S.goals.metric=\'profit\';render()">净毛利额 (万元·已扣FBM)</button>'
-        + '</div></div>'
-        + '<div class="row-w sub" style="gap:12px;font-size:11.5px">'
-        + '<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#E2E8F0;border:1px solid #94A3B8;vertical-align:-1px;margin-right:4px"></span>月目标</span>'
-        + '<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#059669;vertical-align:-1px;margin-right:4px"></span>实发Excel</span>'
-        + '<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:' + (isSalesMetric ? '#F59E0B' : '#0D9488') + ';vertical-align:-1px;margin-right:4px"></span>领星预估(已扣FBM)</span>'
-        + '</div></div>'
-        + '<div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px;align-items:end;height:178px;padding:18px 4px 4px;border-bottom:1px solid var(--line)">'
-        + months.map(function (m) {
+      const yMax = niceMax(rawMax);
+      const yTicks = [0, 0.25, 0.5, 0.75, 1].map(function (r) {
+        const v = Math.round(yMax * r * 10) / 10;
+        return { ratio: r, val: v };
+      });
+
+      const W = 1040, H = 290;
+      const padL = 54, padR = 24, padT = 30, padB = 64;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const yOf = function (v) { return padT + plotH - (Math.max(0, Number(v) || 0) / yMax) * plotH; };
+      const baseY = padT + plotH;
+
+      const estAccent = isSalesMetric ? '#EA580C' : '#0D9488';
+      const estLight = isSalesMetric ? '#FDBA74' : '#5EEAD4';
+      const estMid = isSalesMetric ? '#F59E0B' : '#14B8A6';
+
+      const svgDefs = '<defs>'
+        + '<pattern id="goalEstPat" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+        + '<rect width="7" height="7" fill="' + estMid + '" />'
+        + '<line x1="0" y1="0" x2="0" y2="7" stroke="' + estLight + '" stroke-width="2.6" />'
+        + '</pattern>'
+        + '<linearGradient id="goalExcelGrad" x1="0" y1="0" x2="0" y2="1">'
+        + '<stop offset="0%" stop-color="#10B981" /><stop offset="100%" stop-color="#047857" />'
+        + '</linearGradient>'
+        + '<linearGradient id="goalCumArea" x1="0" y1="0" x2="0" y2="1">'
+        + '<stop offset="0%" stop-color="#059669" stop-opacity="0.22" /><stop offset="100%" stop-color="#059669" stop-opacity="0.02" />'
+        + '</linearGradient>'
+        + '</defs>';
+
+      const gridSvg = yTicks.map(function (tk) {
+        const y = Math.round(padT + plotH * (1 - tk.ratio));
+        const isZero = tk.ratio === 0;
+        return '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="' + (isZero ? '#94A3B8' : '#E2E8F0') + '" stroke-width="' + (isZero ? '1.3' : '1') + '"' + (isZero ? '' : ' stroke-dasharray="4 4"') + ' />'
+          + '<text x="' + (padL - 8) + '" y="' + (y + 4) + '" text-anchor="end" fill="#64748B" font-size="11.5" font-weight="600">' + (tk.val === 0 ? '0' : (tk.val + unitLbl)) + '</text>';
+      }).join('');
+
+      let plotBodySvg = '';
+      const nCols = Math.max(1, activeMonths.length);
+      const colW = plotW / nCols;
+
+      if (!isCumMode) {
+        const barW = Math.min(28, Math.max(16, Math.floor(colW * 0.27)));
+        const gap = 5;
+        plotBodySvg = activeMonths.map(function (m, idx) {
+          const cx = padL + colW * (idx + 0.5);
           const tVal = isSalesMetric ? m.targetSalesWan : m.targetProfitWan;
           const aVal = isSalesMetric ? m.salesWan : m.finalProfitWan;
-          const tH = Math.round((Math.max(0, tVal) / maxVal) * 124);
-          const aH = Math.round((Math.max(0, aVal) / maxVal) * 124);
-          const barBg = m.source === 'excel'
-            ? '#059669'
-            : (m.source === 'lingxing_est'
-              ? (isSalesMetric ? 'repeating-linear-gradient(45deg,#F59E0B,#F59E0B 4px,#FBBF24 4px,#FBBF24 8px)' : 'repeating-linear-gradient(45deg,#0D9488,#0D9488 4px,#2DD4BF 4px,#2DD4BF 8px)')
-              : '#CBD5E1');
+          const tY = yOf(tVal);
+          const aY = yOf(aVal);
+          const tH = Math.max(tVal > 0 ? 3 : 0, baseY - tY);
+          const aH = Math.max(aVal > 0 ? 3 : 0, baseY - aY);
+          const tX = cx - barW - gap / 2;
+          const aX = cx + gap / 2;
           const ach = isSalesMetric ? m.salesAchPct : m.profitAchPct;
           const isSel = gs.expYm === m.ym || gs.editYm === m.ym;
-          return '<div style="display:flex;flex-direction:column;align-items:center;cursor:pointer;padding:3px 2px;border-radius:6px;' + (isSel ? 'background:var(--ac-soft);' : '') + '" onclick="S.goals.expYm=(S.goals.expYm===\'' + m.ym + '\'?\'\':\'' + m.ym + '\');render()" title="' + esc(m.ym + ' 目标' + tVal + '万 · 实绩/预估' + aVal + '万') + '">'
-            + '<div class="tnum" style="font-size:10.5px;font-weight:700;margin-bottom:4px;color:' + (m.source === 'excel' ? '#047857' : m.source === 'lingxing_est' ? '#B45309' : 'var(--muted)') + '">' + (m.source !== 'empty' ? (aVal.toFixed(1)) : (tVal > 0 ? ('目' + tVal) : '—')) + '</div>'
-            + '<div style="display:flex;align-items:flex-end;gap:3px;height:126px">'
-            + '<div style="width:14px;height:' + Math.max(tVal > 0 ? 4 : 0, tH) + 'px;background:#E2E8F0;border:1px solid #CBD5E1;border-radius:3px 3px 0 0"></div>'
-            + '<div style="width:16px;height:' + Math.max(aVal > 0 ? 4 : 0, aH) + 'px;background:' + barBg + ';border-radius:3px 3px 0 0"></div>'
-            + '</div>'
-            + '<div style="font-size:11.5px;font-weight:' + (m.isCurrentMonth || m.highlight ? '800' : '600') + ';margin-top:5px;color:' + (m.isCurrentMonth ? 'var(--ac)' : 'var(--ink)') + '">' + m.label + (m.isCurrentMonth ? '*' : '') + '</div>'
-            + '<div class="tnum sub" style="font-size:10px">' + (ach !== null && m.source !== 'empty' ? (ach + '%') : (tVal > 0 ? (tVal + '万') : '/')) + '</div>'
-            + '</div>';
-        }).join('')
-        + '</div></div>';
+
+          const fillAct = m.source === 'excel' ? 'url(#goalExcelGrad)' : (m.source === 'lingxing_est' ? 'url(#goalEstPat)' : '#CBD5E1');
+          const strokeAct = m.source === 'excel' ? '#047857' : (m.source === 'lingxing_est' ? estAccent : '#94A3B8');
+          const lblColor = m.source === 'excel' ? '#047857' : (m.source === 'lingxing_est' ? (isSalesMetric ? '#C2410C' : '#0F766E') : '#94A3B8');
+
+          // Achievement badge colors
+          let pillBg = '#F1F5F9', pillFg = '#64748B', pillTxt = tVal > 0 ? ('目' + tVal + '万') : (m.rangeHint || '无指标');
+          if (m.source !== 'empty' && ach !== null) {
+            pillTxt = ach.toFixed(0) + '%';
+            if (ach >= 100) { pillBg = '#DCFCE7'; pillFg = '#15803D'; }
+            else if (ach >= 85) { pillBg = '#CCFBF1'; pillFg = '#0F766E'; }
+            else if (ach >= 65) { pillBg = '#FEF3C7'; pillFg = '#B45309'; }
+            else { pillBg = '#FEE2E2'; pillFg = '#B91C1C'; }
+          }
+
+          return '<g style="cursor:pointer" onclick="S.goals.expYm=(S.goals.expYm===\'' + m.ym + '\'?\'\':\'' + m.ym + '\');render()">'
+            + '<title>' + esc(m.ym + (m.rangeHint ? (' (' + m.rangeHint + ')') : '') + ' · 目标 ' + tVal + '万 · 实绩/预估 ' + aVal + '万' + (ach !== null ? (' (' + ach + '%)') : '')) + '</title>'
+            + (isSel ? ('<rect x="' + (cx - colW * 0.44) + '" y="' + (padT - 8) + '" width="' + (colW * 0.88) + '" height="' + (plotH + 56) + '" rx="8" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="1" />') : '')
+            // Target bar + direct top label
+            + (tH > 0 ? (
+                '<rect x="' + tX + '" y="' + (baseY - tH) + '" width="' + barW + '" height="' + tH + '" rx="4" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1.2" />'
+                + '<text x="' + (tX + barW / 2) + '" y="' + (baseY - tH - 6) + '" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">' + (isSalesMetric ? tVal : tVal.toFixed(1)) + '</text>'
+              ) : '')
+            // Actual / Est bar + direct top label
+            + (aH > 0 ? (
+                '<rect x="' + aX + '" y="' + (baseY - aH) + '" width="' + barW + '" height="' + aH + '" rx="4" fill="' + fillAct + '" stroke="' + strokeAct + '" stroke-width="1" />'
+                + '<text x="' + (aX + barW / 2) + '" y="' + (baseY - aH - 6) + '" text-anchor="middle" fill="' + lblColor + '" font-size="12" font-weight="800">' + aVal.toFixed(1) + '</text>'
+              ) : (m.source === 'empty' ? '<text x="' + (aX + barW / 2) + '" y="' + (baseY - 6) + '" text-anchor="middle" fill="#CBD5E1" font-size="11">—</text>' : ''))
+            // Month X label
+            + '<text x="' + cx + '" y="' + (baseY + 20) + '" text-anchor="middle" fill="' + (m.isCurrentMonth ? '#0D7A6F' : '#0F172A') + '" font-size="12.5" font-weight="' + (m.isCurrentMonth || m.highlight ? '800' : '700') + '">' + m.label + (m.isCurrentMonth ? '*' : '') + '</text>'
+            + (m.rangeHint ? ('<text x="' + cx + '" y="' + (baseY + 33) + '" text-anchor="middle" fill="#0F766E" font-size="9.5" font-weight="700">' + esc(m.rangeHint) + '</text>') : '')
+            // Achievement rate pill
+            + '<rect x="' + (cx - 24) + '" y="' + (baseY + (m.rangeHint ? 38 : 28)) + '" width="48" height="18" rx="9" fill="' + pillBg + '" />'
+            + '<text x="' + cx + '" y="' + (baseY + (m.rangeHint ? 50 : 40)) + '" text-anchor="middle" fill="' + pillFg + '" font-size="10.5" font-weight="700">' + esc(pillTxt) + '</text>'
+            + '</g>';
+        }).join('');
+      } else {
+        // Cumulative Target vs Actual/Est Line Chart
+        const tPts = activeMonths.map(function (m, idx) {
+          return { x: padL + colW * (idx + 0.5), y: yOf(isSalesMetric ? m.cumTargetSalesWan : m.cumTargetProfitWan), v: isSalesMetric ? m.cumTargetSalesWan : m.cumTargetProfitWan, m: m };
+        });
+        const aPts = activeMonths.filter(function (m) { return m.source !== 'empty' || m.isPastOrCurrent; }).map(function (m) {
+          const idx = activeMonths.indexOf(m);
+          return { x: padL + colW * (idx + 0.5), y: yOf(isSalesMetric ? m.cumActualSalesWan : m.cumActualProfitWan), v: isSalesMetric ? m.cumActualSalesWan : m.cumActualProfitWan, m: m };
+        });
+        const tPath = tPts.map(function (p, i) { return (i === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+        const aPath = aPts.map(function (p, i) { return (i === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ');
+        const aArea = aPts.length ? (aPath + ' L' + aPts[aPts.length - 1].x.toFixed(1) + ',' + baseY + ' L' + aPts[0].x.toFixed(1) + ',' + baseY + ' Z') : '';
+
+        plotBodySvg = (aArea ? ('<path d="' + aArea + '" fill="url(#goalCumArea)" />') : '')
+          + '<path d="' + tPath + '" fill="none" stroke="#94A3B8" stroke-width="2.2" stroke-dasharray="6 4" />'
+          + (aPath ? ('<path d="' + aPath + '" fill="none" stroke="#059669" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />') : '')
+          + tPts.map(function (p) {
+            return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3.5" fill="#fff" stroke="#64748B" stroke-width="1.8" />'
+              + '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 8).toFixed(1) + '" text-anchor="middle" fill="#64748B" font-size="10.5" font-weight="600">' + p.v.toFixed(isSalesMetric ? 0 : 1) + '</text>'
+              + '<text x="' + p.x.toFixed(1) + '" y="' + (baseY + 20) + '" text-anchor="middle" fill="#0F172A" font-size="12.5" font-weight="700">' + p.m.label + (p.m.rangeHint ? '*' : '') + '</text>';
+          }).join('')
+          + aPts.map(function (p) {
+            const isEx = p.m.source === 'excel';
+            const dotColor = isEx ? '#059669' : '#D97706';
+            const lblY = Math.abs(p.y - yOf(isSalesMetric ? p.m.cumTargetSalesWan : p.m.cumTargetProfitWan)) < 18 ? (p.y + 18) : (p.y - 10);
+            return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="5" fill="' + dotColor + '" stroke="#fff" stroke-width="2" />'
+              + '<text x="' + p.x.toFixed(1) + '" y="' + lblY.toFixed(1) + '" text-anchor="middle" fill="' + dotColor + '" font-size="12" font-weight="800">' + p.v.toFixed(1) + '</text>';
+          }).join('');
+      }
+
+      const staleMar = months.find(function (m) { return m.lingxingMeta && m.lingxingMeta.staleRange; });
+      const staleAlert = staleMar
+        ? ('<div style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:8px;padding:8px 12px;margin-bottom:10px" class="row-b">'
+          + '<span class="sub" style="color:#9A3412">⚠️ 检测到 <b>' + staleMar.ym + '</b> 缓存区间为 ' + esc(staleMar.lingxingMeta.startDate + ' ~ ' + staleMar.lingxingMeta.endDate) + '（含 3.22 入职前数据），建议点右侧一键重拉 <b>3.22 起</b>准确数据。</span>'
+          + '<button class="btn btn-sm btn-p" onclick="syncGoalsLingxing([' + staleMar.month + '],false)">🔄 重拉 ' + staleMar.ym + ' (3.22起)</button></div>')
+        : '';
+
+      const chartCard = '<div class="card c-pad">'
+        + staleAlert
+        + '<div class="row-b" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">'
+        + '<div class="row-w" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0;font-size:15px">📊 ' + g.year + ' 目标 vs 实绩/预估走势' + (g.yearMeta.effectiveStartDate ? (' <span class="tag tag-ac" style="font-size:11px;font-weight:700">' + esc(g.yearMeta.effectiveStartDate) + ' 入职起算</span>') : '') + '</h2>'
+        + '<div class="seg" style="width:auto">'
+        + '<button class="seg-b ' + (chartMode === 'sales' ? 'on' : '') + '" style="padding:4px 11px" onclick="S.goals.metric=\'sales\';render()">月度销售额</button>'
+        + '<button class="seg-b ' + (chartMode === 'profit' ? 'on' : '') + '" style="padding:4px 11px" onclick="S.goals.metric=\'profit\';render()">月度净毛利(扣FBM)</button>'
+        + '<button class="seg-b ' + (chartMode === 'cum_sales' ? 'on' : '') + '" style="padding:4px 11px" onclick="S.goals.metric=\'cum_sales\';render()">📈 累计销售曲线</button>'
+        + '<button class="seg-b ' + (chartMode === 'cum_profit' ? 'on' : '') + '" style="padding:4px 11px" onclick="S.goals.metric=\'cum_profit\';render()">📈 累计毛利曲线</button>'
+        + '</div></div>'
+        + '<div class="row-w sub" style="gap:12px;font-size:12px">'
+        + '<span><span style="display:inline-block;width:11px;height:11px;border-radius:2px;background:#E2E8F0;border:1.2px solid #94A3B8;vertical-align:-1px;margin-right:4px"></span>月目标</span>'
+        + '<span><span style="display:inline-block;width:11px;height:11px;border-radius:2px;background:#059669;vertical-align:-1px;margin-right:4px"></span>实发Excel</span>'
+        + '<span><span style="display:inline-block;width:11px;height:11px;border-radius:2px;background:' + estMid + ';vertical-align:-1px;margin-right:4px"></span>领星预估(已扣FBM)</span>'
+        + '</div></div>'
+        + '<div style="width:100%;overflow-x:auto"><svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;min-width:680px;height:auto;display:block;font-family:system-ui,-apple-system,sans-serif">'
+        + svgDefs + gridSvg + plotBodySvg
+        + '</svg></div>'
+        + '<div class="sub" style="margin-top:4px;text-align:right">💡 柱顶左侧灰字 = 月目标(万)，右侧彩字 = 实发/预估(万)，底部色标 = 当月达成率 · 点击任意月份柱子展开 FBM 扣减明细</div>'
+        + '</div>';
 
       // 12-Month Detailed Ledger Table
       const ledgerRows = months.map(function (m) {
+        if (m.preOnboard) {
+          return '<tr style="background:#F8FAFC;opacity:0.58">'
+            + '<td><div class="b">' + m.label + '</div><div class="sub">' + esc(m.seasonNote || '入职前') + '</div></td>'
+            + '<td><span class="tag tag-n">⛔ 入职前 · 不计入</span></td>'
+            + '<td class="tnum sub">/</td><td class="tnum sub">—</td><td class="tnum sub">/</td><td class="tnum sub">—</td><td class="tnum sub">—</td><td class="tnum sub">—</td>'
+            + '<td class="sub">3.22 起算</td></tr>';
+        }
+
         const srcBadge = m.source === 'excel'
           ? '<span class="tag tag-ok">✅ 实发Excel</span>'
           : m.source === 'lingxing_est'
-            ? ('<span class="tag tag-wn">🔮 领星预估' + (m.lingxingMeta && m.lingxingMeta.isPartial ? (' · 至' + m.lingxingMeta.endDate.slice(5)) : '') + '</span>')
+            ? ('<span class="tag tag-wn">🔮 领星预估' + (m.lingxingMeta && m.lingxingMeta.isPartial ? (' · ' + m.lingxingMeta.startDate.slice(5) + '~' + m.lingxingMeta.endDate.slice(5)) : '') + '</span>'
+              + (m.lingxingMeta && m.lingxingMeta.staleRange ? ' <span class="tag tag-dg" style="font-size:10px">含3.22前</span>' : ''))
             : (m.expectedSettled ? '<span class="tag tag-dg">📤 待传实发表</span>' : (m.isPastOrCurrent ? '<span class="tag tag-n">待拉领星</span>' : '<span class="tag tag-n">⏳ 待发生</span>'));
 
         const srcSub = m.source === 'excel' && m.settlementMeta
@@ -6068,7 +6209,7 @@
           : '<span class="sub">—</span>';
 
         let mainTr = '<tr style="' + rowBg + '">'
-          + '<td><div class="b">' + m.label + (m.isCurrentMonth ? ' <span class="tag tag-ac" style="font-size:10px">本月</span>' : '') + (m.highlight ? ' <span class="tag tag-wn" style="font-size:10px">重点</span>' : '') + '</div>'
+          + '<td><div class="b">' + m.label + (m.rangeHint ? (' <span class="tag tag-ac" style="font-size:10px">' + esc(m.rangeHint) + '</span>') : '') + (m.isCurrentMonth ? ' <span class="tag tag-ac" style="font-size:10px">本月</span>' : '') + (m.highlight ? ' <span class="tag tag-wn" style="font-size:10px">重点</span>' : '') + '</div>'
           + '<div class="sub" style="max-width:165px;white-space:normal">' + esc(m.seasonNote || '') + '</div></td>'
           + '<td>' + srcBadge + '<div class="sub" style="margin-top:2px;max-width:190px;white-space:normal">' + srcSub + '</div></td>'
           + '<td class="tnum">' + (m.targetSalesWan > 0 ? ('<b>' + m.targetSalesWan + '万</b>') : '<span class="sub">/</span>') + '</td>'
