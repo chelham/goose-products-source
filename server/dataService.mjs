@@ -1342,7 +1342,49 @@ export class GooseDataService {
       }
       return m;
     };
-    const extractFbmWin = (op) => {
+    // Build exact per-ASIN -FBM SKU / FBM-campaign ad spend across 7d / 14d / 30d (eliminating FBA ad dilution!)
+    const buildFbmAdMap = (adProductRows = [], camp7 = [], camp14 = [], camp30 = []) => {
+      const c7 = new Map((camp7 || []).map((x) => [String(x.campaign_id || ''), Number(x.spends || x.cost || 0)]));
+      const c14 = new Map((camp14 || []).map((x) => [String(x.campaign_id || ''), Number(x.spends || x.cost || 0)]));
+      const c30 = new Map((camp30 || []).map((x) => [String(x.campaign_id || ''), Number(x.spends || x.cost || 0)]));
+      const campTot = new Map();
+      for (const r of adProductRows || []) {
+        const cid = String(r.campaign_id || '');
+        if (!cid) continue;
+        campTot.set(cid, (campTot.get(cid) || 0) + Number(r.spends || r.cost || 0));
+      }
+      const out = new Map();
+      for (const r of adProductRows || []) {
+        const sku = String(r.sku || r.seller_sku || '');
+        const cname = String(r.campaign_name || '');
+        const isFbmAd = /-FBM\b|[-_]FBM/i.test(sku) || /\bFBM\b|[-_]FBM|FBM[-_]/i.test(cname);
+        if (!isFbmAd) continue;
+        const asin = String(r.asin || '');
+        const cid = String(r.campaign_id || '');
+        if (!asin) continue;
+        const sp30 = Number(r.spends || r.cost || 0);
+        const ct = campTot.get(cid) || 0;
+        const shareInCamp = ct > 0 ? Math.min(1, sp30 / ct) : 0;
+        if (!out.has(asin)) out.set(asin, { d7: 0, d14: 0, d30: 0, ord30: 0, camps: new Set(), hasAny: false });
+        const e = out.get(asin);
+        e.hasAny = true;
+        e.d30 += sp30;
+        e.d14 += (c14.get(cid) || 0) * shareInCamp;
+        e.d7 += (c7.get(cid) || 0) * shareInCamp;
+        e.ord30 += Number(r.orders || 0);
+        if (sp30 > 0 || (c30.get(cid) || 0) > 0) e.camps.add(cid);
+      }
+      const fin = new Map();
+      for (const [asin, e] of out.entries()) {
+        fin.set(asin, {
+          d7: r2(e.d7), d14: r2(e.d14), d30: r2(e.d30),
+          ord30: e.ord30, camps: e.camps.size, hasAny: e.hasAny,
+        });
+      }
+      return fin;
+    };
+
+    const extractFbmWin = (op, fbmAd = null, wk = 'd30') => {
       if (!op) return null;
       const mfnV = Number(op.mfn_volume || 0);
       if (!(mfnV > 0)) return null;
@@ -1356,7 +1398,13 @@ export class GooseDataService {
       const mfnPur = r2(Math.abs(Number(op.mfn_purchase_costs || 0)) || (mfnV * Math.abs(Number(op.avg_purchase_costs || 0))));
       const mfnLog = r2(Math.abs(Number(op.mfn_logistics_costs || 0)));
       const totSpend = r2(Math.abs(Number(op.spend || 0)) || (Math.abs(Number(op.ads_sp_cost || 0)) + Math.abs(Number(op.ads_sd_cost || 0)) + Math.abs(Number(op.ads_sb_cost || 0)) + Math.abs(Number(op.shared_cost_of_advertising || 0))));
-      const fbmSpend = r2(pure ? totSpend : totSpend * share);
+      const proRatedSpend = r2(pure ? totSpend : totSpend * share);
+      const realSkuSpend = fbmAd ? r2(fbmAd[wk] || 0) : 0;
+      // Pure FBM: all ASIN ad spend is FBM spend; Mixed FBA+FBM: use exact -FBM SKU campaign spend (zero FBA dilution!)
+      const realFbmSpend = pure ? Math.max(totSpend, realSkuSpend) : realSkuSpend;
+      const hasRealFbmAd = Boolean(fbmAd && fbmAd.hasAny);
+      const fbmAdCamps = fbmAd ? fbmAd.camps : 0;
+      const fbmAdOrd30 = fbmAd ? fbmAd.ord30 : 0;
       const sellFeeAbs = Math.abs(Number(op.selling_fee || 0));
       const sellFeeRate = totNet > 0 && sellFeeAbs > 0 ? Math.min(0.24, Math.max(0.10, sellFeeAbs / totNet)) : 0.15;
       const fbmComm = r2(pure && sellFeeAbs > 0 ? sellFeeAbs : fbmRev * sellFeeRate);
@@ -1370,7 +1418,10 @@ export class GooseDataService {
       return {
         mfnV, afnV, pure, mfnAmt, mfnShipRev, fbmRev,
         mfnPur, mfnLog, sellFeeRate: Math.round(sellFeeRate * 1000) / 1000,
-        fbmComm, fbmRef, fbmSpend, lxGp, lxOm, totSpend, totNet,
+        fbmComm, fbmRef,
+        fbmSpend: realFbmSpend,
+        realFbmSpend, proRatedSpend, hasRealFbmAd, fbmAdCamps, fbmAdOrd30,
+        lxGp, lxOm, totSpend, totNet,
         share: Math.round(share * 1000) / 1000,
         localSku,
       };
@@ -1394,12 +1445,13 @@ export class GooseDataService {
       const gigaShipIdx = indexShipmentsByAsin({ rawShipments: allShipments, sid: gigaSid, freightTracks, today });
       const igShipIdx = igSid ? indexShipmentsByAsin({ rawShipments: allShipments, sid: igSid, freightTracks, today }) : { byAsin: new Map(), flatShipments: [] };
 
-      // Raw Giga 7/14/30d orderProfit maps for exact FBM breakdown
+      // Raw Giga 7/14/30d orderProfit & exact -FBM SKU ad spend maps
       const gigaSnap = this.cache?.snapshots?.[`${gigaSid}_30_v4`]
         || Object.values(this.cache?.snapshots || {}).find((s) => String(s?.sid) === String(gigaSid));
       const gOp7M = indexOpByAsin(gigaSnap?.raw?.op7 || []);
       const gOp14M = indexOpByAsin(gigaSnap?.raw?.op14 || []);
       const gOp30M = indexOpByAsin(gigaSnap?.raw?.orderProfitList || []);
+      const gFbmAdM = buildFbmAdMap(gigaSnap?.raw?.adProductRows || [], gigaSnap?.raw?.camp7 || [], gigaSnap?.raw?.camp14 || [], gigaSnap?.raw?.camp30 || []);
 
       const products = d.products.map((p) => {
         const lm = listAgg.get(`${gigaSid}_${p.asin}`);
@@ -1418,9 +1470,10 @@ export class GooseDataService {
         const realPur = r2(p.windows?.d30?.avgCost || p.windows?.d14?.avgCost || p.supply?.purchaseCost || 0);
         const realLog = r2(p.windows?.d30?.avgLog || p.windows?.d14?.avgLog || p.supply?.seaFreight || 0);
         const realFba = r2(Math.max(lm ? lm.fbaFee : 0, p.supply?.estFbaFee || 0));
-        const fbm7 = extractFbmWin(gOp7M.get(p.asin));
-        const fbm14 = extractFbmWin(gOp14M.get(p.asin));
-        const fbm30 = extractFbmWin(gOp30M.get(p.asin));
+        const gAd = gFbmAdM.get(p.asin) || null;
+        const fbm7 = extractFbmWin(gOp7M.get(p.asin), gAd, 'd7');
+        const fbm14 = extractFbmWin(gOp14M.get(p.asin), gAd, 'd14');
+        const fbm30 = extractFbmWin(gOp30M.get(p.asin), gAd, 'd30');
         const locSkuHint = (fbm30?.localSku || fbm14?.localSku || fbm7?.localSku || lm?.r?.local_sku || '');
         const modCode = extractModelCode(p.msku, p.model);
         const wtInfo = lookupWeightG(locSkuHint, p.msku, modCode);
@@ -1454,9 +1507,10 @@ export class GooseDataService {
         const inb = shArr.reduce((s, x) => s + x.qtyInTransit, 0);
         const seasonObj = classifyExtra(r.item_name);
         const fw = computeFutureWindowInfo(seasonObj, today);
-        const fbm7 = extractFbmWin(gOp7M.get(r.asin));
-        const fbm14 = extractFbmWin(gOp14M.get(r.asin));
-        const fbm30 = extractFbmWin(gOp30M.get(r.asin));
+        const gAd = gFbmAdM.get(r.asin) || null;
+        const fbm7 = extractFbmWin(gOp7M.get(r.asin), gAd, 'd7');
+        const fbm14 = extractFbmWin(gOp14M.get(r.asin), gAd, 'd14');
+        const fbm30 = extractFbmWin(gOp30M.get(r.asin), gAd, 'd30');
         if (info.hasImg && inb === 0 && info.avail === 0 && !fw.isFuture2to7m && !fbm30 && !fbm14 && !fbm7) continue;
         const sw = computeSeasonWindow(seasonObj, today);
         const modCode = extractModelCode(r.msku);
@@ -1485,6 +1539,7 @@ export class GooseDataService {
         const idxByAsin = indexOpByAsin;
         const p30M = idxByAsin(igPerf?.perf30), p14M = idxByAsin(igPerf?.perf14), p7M = idxByAsin(igPerf?.perf7);
         const o30M = idxByAsin(igPerf?.op30), o14M = idxByAsin(igPerf?.op14), o7M = idxByAsin(igPerf?.op7);
+        const igFbmAdM = buildFbmAdMap(igAds?.adProductRows || [], igAds?.camp7 || [], igAds?.camp14 || [], igAds?.camp30 || []);
         const mkIgWin = (asin, days, pMap, oMap, fbPrice) => {
           const pf = pMap.get(asin), op = oMap.get(asin);
           const vol = Number(pf?.volume || 0) || Number(op?.volume || 0);
@@ -1511,7 +1566,8 @@ export class GooseDataService {
           const avgLog = hasOp ? r2(Math.abs(Number(op.avg_logistics_costs || 0))) : 0;
           const dailyVel = r2(vol / days);
           const price = vol > 0 ? r2(amt / vol) : (Number(pf?.avg_landed_price || pf?.avg_custom_price || 0) || fbPrice);
-          return { days, vol, amt, sessions, spend, clicks, impressions, ctr, adOrders, natOrders, natRate, cvr, tacos, orderProfit, orderMargin, preAdProfit, preAdMargin, unitPreAd, hasOp, avgCost, avgLog, dailyVel, price, fbm: extractFbmWin(op) };
+          const wkKey = days === 7 ? 'd7' : days === 14 ? 'd14' : 'd30';
+          return { days, vol, amt, sessions, spend, clicks, impressions, ctr, adOrders, natOrders, natRate, cvr, tacos, orderProfit, orderMargin, preAdProfit, preAdMargin, unitPreAd, hasOp, avgCost, avgLog, dailyVel, price, fbm: extractFbmWin(op, igFbmAdM.get(asin) || null, wkKey) };
         };
 
         for (const [k, info] of listAgg.entries()) {
