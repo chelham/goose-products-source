@@ -1603,6 +1603,33 @@ export class GooseDataService {
       const gOp30M = indexOpByAsin(gigaSnap?.raw?.orderProfitList || []);
       const gFbmAdM = buildFbmAdMap(gigaSnap?.raw?.adProductRows || [], gigaSnap?.raw?.camp7 || [], gigaSnap?.raw?.camp14 || [], gigaSnap?.raw?.camp30 || []);
 
+      // Deduct real Lingxing historical FBM shipping from a window copy strictly for accurate New-Product Grading
+      const adjustWinForGrade = (win, fbm, siteCode, weightG, fhInfo) => {
+        if (!win || !fbm || !(fbm.mfnV > 0)) return win;
+        const isCa = siteCode === 'CA';
+        const fx = isCa ? 4.8 : 6.7;
+        const formulaRmb = Math.round((((Number(weightG) || 140) / 1000) * (isCa ? 105 : 90) + (isCa ? 20 : 18) + 2) * 100) / 100;
+        const siteFloor = Number(isCa ? (fbmHist?.siteAvg?.CA?.unitRmb || 32.17) : (fbmHist?.siteAvg?.US?.unitRmb || 37.16));
+        const unitRmb = Number(fhInfo?.unitRmb || 0) > 0 ? Number(fhInfo.unitRmb) : Math.max(formulaRmb, siteFloor);
+        const unitCur = Math.round((unitRmb / fx) * 100) / 100;
+        const shipDeductCur = Math.round((unitCur * fbm.mfnV) * 100) / 100;
+        const adjOp = r2(Number(win.orderProfit || 0) - shipDeductCur);
+        const revDenom = Number(fbm.totNet || 0) > 0 ? Number(fbm.totNet) : (Number(win.amt || 0) + Number(fbm.mfnShipRev || 0));
+        const adjOm = revDenom > 0 ? r1((adjOp / revDenom) * 100) : win.orderMargin;
+        const adjPreAd = r2(Number(win.preAdProfit || 0) - shipDeductCur);
+        const adjPreAdM = revDenom > 0 ? r1((adjPreAd / revDenom) * 100) : win.preAdMargin;
+        const opVol = Number(win.vol || 0) || Number(fbm.mfnV + (fbm.afnV || 0));
+        const adjUnitPre = opVol > 0 ? r2(adjPreAd / opVol) : win.unitPreAd;
+        return {
+          ...win,
+          orderProfit: adjOp,
+          orderMargin: adjOm,
+          preAdProfit: adjPreAd,
+          preAdMargin: adjPreAdM,
+          unitPreAd: adjUnitPre,
+        };
+      };
+
       const products = d.products.map((p) => {
         const lm = listAgg.get(`${gigaSid}_${p.asin}`);
         const hasMainImg = lm ? lm.hasImg : Boolean(p.image);
@@ -1628,6 +1655,23 @@ export class GooseDataService {
         const modCode = extractModelCode(p.msku, p.model);
         const wtInfo = lookupWeightG(locSkuHint, p.msku, modCode);
         const fhInfo = lookupFbmHistRmb(site, p.asin, locSkuHint, p.msku, modCode);
+        let finalGrade = p.newGrade || { code: 'B', label: '🌱 B级·观察测款', tone: 'info', score: 0, bd: null, seedAlert: '', seedText: '', gate30: 'NEW', advice: '' };
+        if ((fbm7?.mfnV > 0) || (fbm14?.mfnV > 0) || (fbm30?.mfnV > 0)) {
+          const gd7 = adjustWinForGrade(p.windows?.d7, fbm7, site, wtInfo.weightG, fhInfo);
+          const gd14 = adjustWinForGrade(p.windows?.d14, fbm14, site, wtInfo.weightG, fhInfo);
+          const gd30 = adjustWinForGrade(p.windows?.d30, fbm30, site, wtInfo.weightG, fhInfo);
+          finalGrade = computeNewProductGrade({
+            d7: gd7, d14: gd14, d30: gd30, site,
+            priceFallback: p.metrics?.price || 0,
+            supply: p.supply,
+            orderMargin: gd30?.hasOp ? gd30.orderMargin : (gd14?.hasOp ? gd14.orderMargin : (p.metrics?.grossMargin || 0)),
+            velTrend7vs30: p.velTrend7vs30 || 0,
+            shippedNoStock: Boolean(p.shippedNoStock),
+            ageDays: p.ageDays,
+            monthsToPeak: p.futureWindow?.monthsToPeak ?? 0,
+            isEvergreen: Boolean(p.isEvergreen),
+          });
+        }
         return {
           asin: p.asin, store: 'Giga', site, currency: p.currency, sym, img: imgUrl,
           msku: p.msku, model: modCode, mNum: extractModelNum(p.msku, p.model),
@@ -1644,7 +1688,7 @@ export class GooseDataService {
           price: r2(p.metrics?.price), spend: r2(p.metrics?.spend), cvr: r1(p.metrics?.cvr), gm: r1(p.metrics?.grossMargin),
           cost: realPur || 3.5, sea: realLog || 0.6, air: r2(p.supply?.airFreight ?? 5.5),
           unitPur: realPur, unitLog: realLog, unitFba: realFba,
-          grade: p.newGrade || { code: 'B', label: '🌱 B级·观察测款', tone: 'info', score: 0, bd: null, seedAlert: '', seedText: '', gate30: 'NEW', advice: '' },
+          grade: finalGrade,
           lp: { stage: hasMainImg ? (p.listingStatus?.stage || 'not_started') : 'not_started', mainImgOk: hasMainImg, galleryOk: Boolean(p.listingStatus?.galleryOk), aplusOk: Boolean(p.listingStatus?.aplusOk), videoOk: Boolean(p.listingStatus?.videoOk), seoOk: Boolean(p.listingStatus?.seoOk), note: p.listingStatus?.note || '' },
           pc: { etaD, lbl: '', ships: shArr.map((sh) => ({ id: sh.shipmentId, qty: sh.qtyInTransit, td: sh.transitDays || 30, dEta: sh.daysUntilEta })) },
         };
@@ -1743,19 +1787,22 @@ export class GooseDataService {
           const realPur = r2(d30.avgCost || d14.avgCost || 0);
           const realLog = r2(d30.avgLog || d14.avgLog || 0);
           const realFba = r2(info.fbaFee || 0);
-          const igGrade = (d30.vol > 0 || d14.vol > 0 || d7.vol > 0)
-            ? computeNewProductGrade({
-                d7, d14, d30, site, priceFallback: fbPrice,
-                supply: { purchaseCost: realPur || 3.5, seaFreight: realLog || 0.6, estFbaFee: realFba || (site === 'CA' ? 6.2 : 4.2) },
-                orderMargin: d30.hasOp ? d30.orderMargin : d14.orderMargin,
-                shippedNoStock, ageDays: 14, monthsToPeak: fw.monthsToPeak, isEvergreen: Boolean(seasonObj.isEvergreen),
-              })
-            : { code: 'PREP', label: '📦 InGozen新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', preAdM: 0, unitPre: 0, promoPhase: false, promoTag: '', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' };
-
           const modCode = extractModelCode(r.msku);
           const locHint3 = d30.fbm?.localSku || d14.fbm?.localSku || d7.fbm?.localSku || r.local_sku || '';
           const wtInfo = lookupWeightG(locHint3, r.msku, modCode);
           const fhInfo = lookupFbmHistRmb(site, r.asin, locHint3, r.msku, modCode);
+          const igD7 = adjustWinForGrade(d7, d7.fbm, site, wtInfo.weightG, fhInfo);
+          const igD14 = adjustWinForGrade(d14, d14.fbm, site, wtInfo.weightG, fhInfo);
+          const igD30 = adjustWinForGrade(d30, d30.fbm, site, wtInfo.weightG, fhInfo);
+          const igGrade = (d30.vol > 0 || d14.vol > 0 || d7.vol > 0)
+            ? computeNewProductGrade({
+                d7: igD7, d14: igD14, d30: igD30, site, priceFallback: fbPrice,
+                supply: { purchaseCost: realPur || 3.5, seaFreight: realLog || 0.6, estFbaFee: realFba || (site === 'CA' ? 6.2 : 4.2) },
+                orderMargin: igD30.hasOp ? igD30.orderMargin : igD14.orderMargin,
+                shippedNoStock, ageDays: 14, monthsToPeak: fw.monthsToPeak, isEvergreen: Boolean(seasonObj.isEvergreen),
+              })
+            : { code: 'PREP', label: '📦 InGozen新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', preAdM: 0, unitPre: 0, promoPhase: false, promoTag: '', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' };
+
           products.push({
             asin: r.asin, store: 'InGozen', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
             msku: r.msku, model: modCode, mNum: extractModelNum(r.msku),
@@ -1769,7 +1816,7 @@ export class GooseDataService {
             hasMainImg: info.hasImg, firstShip: info.avail === 0 && inb > 0 && Math.max(info.totVol, d30.vol) === 0, totalVol: Math.max(info.totVol, d30.vol), ageDays: d30.vol > 0 ? 15 : 5,
             fw: { m: fw.monthsToPeak, f27: fw.isFuture2to7m, tag: fw.windowTag },
             w: { d7: packWin(d7, d7.fbm), d14: packWin(d14, d14.fbm), d30: packWin(d30, d30.fbm) },
-            vel, avail: info.avail, fcRes: info.fcRes, inb, price: d30.price || fbPrice, spend: d30.spend, cvr: r1(d30.cvr), gm: r1(d30.orderMargin),
+            vel, avail: info.avail, fcRes: info.fcRes, inb, price: d30.price || fbPrice, spend: d30.spend, cvr: r1(d30.cvr), gm: r1(igD30.orderMargin),
             cost: realPur || 3.5, sea: realLog || 0.6, air: 5.5, unitPur: realPur, unitLog: realLog, unitFba: realFba,
             grade: igGrade,
             lp: { stage: info.hasImg ? 'images_done' : 'not_started', mainImgOk: info.hasImg, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' },
@@ -1929,12 +1976,11 @@ export class GooseDataService {
 
         if (igAds.searchTermRows?.length) {
           const igAdRes = analyzeSearchTerms({
-            searchTermRows: igAds.searchTermRows || [],
+            rawRows: igAds.searchTermRows || [],
             adGroupRows: [],
             adProductRows: igAds.adProductRows || [],
             products: igProdLookup,
             config: cfg,
-            decisions: {},
             site,
             currency: d.shop.currency,
           });
@@ -2089,7 +2135,7 @@ export class GooseDataService {
       ];
       const THEME_RELIGION_OTHER = [
         'hanukkah', 'chanukah', 'menorah', 'kwanzaa', 'diwali', 'passover', 'ramadan', 'eid',
-        'oktoberfest', 'juneteenth', 'cinco de mayo', 'mardi gras', 'purim', 'rosh hashanah', 'dia de los muertos',
+        'oktoberfest', 'juneteenth', 'cinco de mayo', 'purim', 'rosh hashanah', 'dia de los muertos',
       ];
       const THEME_MISMATCH_WORDS = [
         'concrete goose', 'cement goose', 'plastic goose', 'goose statue', 'lawn statue', 'statue only',
@@ -2106,7 +2152,7 @@ export class GooseDataService {
         valentine: ['valentine', 'valentines', 'cupid', 'heart', 'hearts', 'love', 'rose', 'kiss', 'galentine', 'be mine'],
         st_patrick: ['st patrick', 'st patricks', 'saint patrick', 'shamrock', 'leprechaun', 'irish', 'clover', 'lucky', 'green'],
         easter: ['easter', 'bunny', 'rabbit', 'egg', 'eggs', 'pastel', 'chick', 'peep', 'he is risen'],
-        spring: ['spring', 'floral', 'flower', 'garden', 'gardener', 'bee', 'butterfly', 'rain', 'raincoat', 'frog', 'duck', 'daisy', 'tulip', 'picnic', 'pastel'],
+        spring: ['spring', 'floral', 'flower', 'garden', 'gardener', 'bee', 'butterfly', 'rain', 'raincoat', 'frog', 'duck', 'daisy', 'tulip', 'picnic', 'pastel', 'mardi gras'],
         patriotic: ['patriotic', '4th of july', 'fourth of july', 'july 4', 'independence', 'uncle sam', 'americana', 'usa', 'american flag', 'memorial', 'veterans', 'red white blue'],
         summer: ['summer', 'beach', 'hawaiian', 'luau', 'bikini', 'swimsuit', 'mermaid', 'flamingo', 'pineapple', 'tropical', 'pool', 'sun', 'sunglasses', 'watermelon', 'lemon', 'surfing', 'sailor', 'nautical'],
         graduation: ['graduation', 'grad', 'graduate', 'class of', 'diploma', 'cap and gown', 'congrats'],
@@ -2153,8 +2199,10 @@ export class GooseDataService {
         return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(qLower);
       };
 
+      const STATUE_MISMATCH_GUARD = new Set(['concrete goose', 'cement goose', 'plastic goose', 'goose statue', 'lawn statue']);
       const evalThemeConflict = (query, seasonId) => {
         const ql = String(query || '').toLowerCase().trim();
+        const hasOutfitIntent = /\b(outfit|outfits|clothes|clothing|costume|costumes|dress|dresses|hat|sweater|wear)\b/i.test(ql);
         const preset = seasonNegPresets[seasonId] || buildSeasonNegPreset(seasonId);
         const hits = [];
         let cat = '';
@@ -2173,10 +2221,16 @@ export class GooseDataService {
           }
         }
         for (const w of preset.mismatch || THEME_MISMATCH_WORDS) {
+          if (hasOutfitIntent && STATUE_MISMATCH_GUARD.has(w)) continue;
           if (wordMatch(ql, w)) { hits.push(w); if (!cat) cat = 'mismatch'; }
         }
         return { conflict: hits.length > 0, cat, hits: [...new Set(hits)].slice(0, 4) };
       };
+
+      const prodSeasonByAsin = new Map();
+      for (const p of products) {
+        if (p.asin && p.seasonId) prodSeasonByAsin.set(p.asin, p.seasonId);
+      }
 
       let alreadyNegHiddenCnt = 0;
       const actionTerms = [];
@@ -2209,8 +2263,21 @@ export class GooseDataService {
 
         // Non-ASIN search terms for Exact Negation workbench & Owner-aware Word Cloud
         if (!t.isAsinQuery) {
-          const tc = evalThemeConflict(t.query, t.campaignSeasonId);
-          if (tc.conflict || t.clicks >= 5 || ctr >= 12 || (t.orders === 0 && t.spends >= 2)) {
+          const skuSidsSet = new Set();
+          if (t.linkedProduct?.seasonId && t.linkedProduct.seasonId !== 'unclassified') {
+            skuSidsSet.add(t.linkedProduct.seasonId);
+          }
+          for (const a of (t.attributedAsins || [])) {
+            const ps = prodSeasonByAsin.get(a);
+            if (ps && ps !== 'unclassified') skuSidsSet.add(ps);
+          }
+          if (!skuSidsSet.size && t.campaignSeasonId && t.campaignSeasonId !== 'unclassified') {
+            skuSidsSet.add(t.campaignSeasonId);
+          }
+          const sids = [...skuSidsSet];
+          const primarySid = sids[0] || t.campaignSeasonId || 'unclassified';
+          const tc = evalThemeConflict(t.query, primarySid);
+          if (tc.conflict || t.clicks >= 1 || t.spends > 0 || ctr >= 12) {
             exactNegPool.push({
               q: t.query, store: t._store || 'Giga', site, sym, owner,
               cid: t.campaignId, cn: (t.campaignName || '').slice(0, 52),
@@ -2220,7 +2287,7 @@ export class GooseDataService {
               sales: r2(t.sales), cvr: r1(t.cvr), acos: r1(t.acos), cpc: r2(t.cpc),
               asin: t.linkedProduct?.asin || (t.attributedAsins || [])[0] || '',
               msku: t.linkedProduct?.msku || t.linkedProduct?.model || '',
-              sid: t.campaignSeasonId || 'evergreen', sName: t.campaignSeasonName || '未分类',
+              sid: primarySid, sids, sName: t.campaignSeasonName || '未分类',
               tc: tc.conflict, tcCat: tc.cat, tcHits: tc.hits,
             });
           }
@@ -2236,7 +2303,7 @@ export class GooseDataService {
         }
       }
       actionTerms.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || b.spn - a.spn || b.ord - a.ord);
-      exactNegPool.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || b.spn - a.spn || b.cl - a.cl);
+      exactNegPool.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || (b.tc ? 1 : 0) - (a.tc ? 1 : 0) || b.spn - a.spn || b.cl - a.cl);
 
       // Build Converting-Keywords & Converting-Roots Word Cloud (from ALL orders >= 1 non-ASIN search terms!)
       const WC_GENERIC = new Set([
@@ -2669,7 +2736,7 @@ export class GooseDataService {
           actionTerms: actionTerms.filter((t) => !t.isAsin).slice(0, 260),
           asinTerms,
           convTerms: convTerms.slice(0, 500),
-          exactNegPool: exactNegPool.slice(0, 600),
+          exactNegPool: exactNegPool.slice(0, 2000),
           seasonNegPresets,
           wordCloud,
           stockBrake: stockBrake.slice(0, 60),

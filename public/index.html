@@ -540,7 +540,7 @@
       adBulkPick: {},
       adStructSea: 'all', adStructOnlyGap: true, adStructPick: {},
       wcMode: 'queries', wcMetric: 'ord', wcSea: 'all', wcOnlyProfit: false, wcOnlyNew: false, wcQ: '', wcSel: '', wcPick: {},
-      enTab: 'data', enMetric: 'clicks', enMinVal: 20, enMaxCvr: 4, enSea: 'spring', enCat: 'all', enScope: 'all', enQ: '', enShowNegged: false, enPick: {}, enCustomWords: sGet('goose_en_custom_v1', {}),
+      enTab: 'data', enMetric: 'clicks', enMinVal: 20, enMaxCvr: 4, enSea: 'spring', enCat: 'all', enScope: 'season_only', enQ: '', enShowNegged: false, enPick: {}, enCustomWords: sGet('goose_en_custom_v1', {}),
       asinTab: 'defend', // defend | attack
       adSea: 'all', adOnlyAbn: true, adSort: 'abn', adQ: '', selAsin: '', aTTab: 'neg',
       skuAdTab: 'campaigns', // campaigns | neg_roots | expand | terms
@@ -1750,24 +1750,27 @@
     }
     function evalClientThemeConflict(query, seasonId, presets) {
       const ql = String(query || '').toLowerCase().trim();
+      const hasOutfitIntent = /\b(outfit|outfits|clothes|clothing|costume|costumes|dress|dresses|hat|sweater|wear)\b/i.test(ql);
+      const statueGuard = { 'concrete goose': 1, 'cement goose': 1, 'plastic goose': 1, 'goose statue': 1, 'lawn statue': 1 };
       const pr = (presets && (presets[seasonId] || presets.spring)) || { ip: [], diy: [], religion: [], crossSeason: [], mismatch: [] };
       const custom = (S.enCustomWords && S.enCustomWords[seasonId]) || [];
       const hits = [];
       let cat = '';
-      const checkList = function (arr, cName) {
+      const checkList = function (arr, cName, guardStatue) {
         (arr || []).forEach(function (w) {
+          if (guardStatue && hasOutfitIntent && statueGuard[w]) return;
           if (matchThemeWord(ql, w)) {
             if (hits.indexOf(w) === -1) hits.push(w);
             if (!cat) cat = cName;
           }
         });
       };
-      checkList(custom, 'custom');
-      checkList(pr.ip, 'ip');
-      checkList(pr.diy, 'diy');
-      checkList(pr.religion, 'season');
-      if (seasonId && seasonId !== 'evergreen') checkList(pr.crossSeason, 'season');
-      checkList(pr.mismatch, 'mismatch');
+      checkList(custom, 'custom', false);
+      checkList(pr.ip, 'ip', false);
+      checkList(pr.diy, 'diy', false);
+      checkList(pr.religion, 'season', false);
+      if (seasonId && seasonId !== 'evergreen') checkList(pr.crossSeason, 'season', false);
+      checkList(pr.mismatch, 'mismatch', true);
       return { conflict: hits.length > 0, cat: cat, hits: hits.slice(0, 4) };
     }
     function addCustomNegWords(seasonId) {
@@ -1929,12 +1932,34 @@
           return (S.enMetric === 'ctr' ? (b.ctr - a.ctr) : (b.cl - a.cl)) || b.spn - a.spn;
         });
 
-        // 2) Season/Holiday Pre-defined Thematic Exact Negation list
+        // 2) Season/Holiday Thematic Exact Negation list — STRICTLY scoped to search terms run by SKUs of the selected theme!
+        const matchesThemeSku = function (t, seaId) {
+          if (Array.isArray(t.sids) && t.sids.length) return t.sids.indexOf(seaId) !== -1;
+          return t.sid === seaId;
+        };
+        const seaList = (d.seasons || []).filter(function (s) { return s.id !== 'evergreen'; });
+        const themeBaseTerms = exactNegAll.filter(function (t) {
+          if (!S.enShowNegged && t.alreadyNeg) return false;
+          if (!S.adShowPaused && t.cState && t.cState !== 'enabled') return false;
+          return true;
+        });
+        const themeHitCounts = {};
+        const themeScannedCounts = {};
+        seaList.forEach(function (s) {
+          let sc = 0, hc = 0;
+          themeBaseTerms.forEach(function (t) {
+            if (!matchesThemeSku(t, s.id)) return;
+            sc += 1;
+            if (evalClientThemeConflict(t.q, s.id, presets).conflict) hc += 1;
+          });
+          themeScannedCounts[s.id] = sc;
+          themeHitCounts[s.id] = hc;
+        });
+
         const selSea = S.enSea || 'spring';
-        const themeRows = exactNegAll.reduce(function (acc, t, i) {
-          if (!S.enShowNegged && t.alreadyNeg) return acc;
-          if (!S.adShowPaused && t.cState && t.cState !== 'enabled') return acc;
-          if (S.enScope === 'season_only' && t.sid !== selSea) return acc;
+        const selSeaScannedCnt = themeScannedCounts[selSea] || 0;
+        const themeRows = themeBaseTerms.reduce(function (acc, t, i) {
+          if (!matchesThemeSku(t, selSea)) return acc;
           const ev = evalClientThemeConflict(t.q, selSea, presets);
           if (!ev.conflict) return acc;
           if (S.enCat !== 'all' && ev.cat !== S.enCat) return acc;
@@ -1984,10 +2009,12 @@
         } else {
           const curPr = presets[selSea] || presets.spring || { ip: [], diy: [], religion: [], crossSeason: [], mismatch: [] };
           const curCustom = (S.enCustomWords && S.enCustomWords[selSea]) || [];
-          const seaList = (d.seasons || []).filter(function (s) { return s.id !== 'evergreen'; });
+          const selSeaName = (seaList.find(function (x) { return x.id === selSea; }) || { name: selSea }).name;
           const seaPills = '<div class="pills">'
             + seaList.map(function (s) {
-              return '<button class="pill ' + (selSea === s.id ? 'on-ac' : '') + '" onclick="S.enSea=\'' + s.id + '\';render()">' + esc(s.name) + '</button>';
+              const hc = themeHitCounts[s.id] || 0;
+              const sc = themeScannedCounts[s.id] || 0;
+              return '<button class="pill ' + (selSea === s.id ? 'on-ac' : '') + '" onclick="S.enSea=\'' + s.id + '\';render()" title="该主题 SKU 广告共跑出 ' + sc + ' 条搜索词，命中 ' + hc + ' 条待否">' + esc(s.name) + (hc > 0 ? (' <span class="pcnt" style="background:#FEE2E2;color:#B91C1C">' + hc + '</span>') : (sc > 0 ? (' <span class="pcnt">' + sc + '词</span>') : '')) + '</button>';
             }).join('') + '</div>';
           const catPills = '<div class="row-b" style="flex-wrap:wrap;gap:8px"><div class="pills">'
             + '<button class="pill ' + (S.enCat === 'all' ? 'on' : '') + '" onclick="S.enCat=\'all\';render()">全部不相关</button>'
@@ -1996,12 +2023,9 @@
             + '<button class="pill ' + (S.enCat === 'season' ? 'on-dg' : '') + '" onclick="S.enCat=\'season\';render()">🎄 跨季/宗教节日 (hanukkah/mrs claus...)</button>'
             + '<button class="pill ' + (S.enCat === 'mismatch' ? 'on' : '') + '" onclick="S.enCat=\'mismatch\';render()">🚫 品类/尺寸错配</button>'
             + '</div>'
-            + '<div class="seg" style="width:236px">'
-            + '<button class="seg-b ' + (S.enScope === 'all' ? 'on' : '') + '" onclick="S.enScope=\'all\';render()">扫描全店搜索词</button>'
-            + '<button class="seg-b ' + (S.enScope === 'season_only' ? 'on' : '') + '" onclick="S.enScope=\'season_only\';render()">仅看本季活动词</button>'
-            + '</div></div>';
+            + '<span class="tag tag-ac" style="font-size:11.5px;padding:4px 9px">🎯 仅看「' + esc(selSeaName) + '」SKU 广告实跑搜索词（共 ' + selSeaScannedCnt + ' 条 · 命中 ' + themeRows.length + ' 条）</span></div>';
           const ruleSummary = '<div style="padding:8px 10px;border-radius:8px;background:var(--subtle);border:1px solid var(--line);font-size:11.5px;display:flex;flex-direction:column;gap:6px">'
-            + '<div class="row-b" style="flex-wrap:wrap;gap:6px"><span><b>🛡️ 当前前置规则（' + esc((seaList.find(function (x) { return x.id === selSea; }) || { name: selSea }).name) + '）：</b>'
+            + '<div class="row-b" style="flex-wrap:wrap;gap:6px"><span><b>🛡️ 当前前置规则（' + esc(selSeaName) + ' · 仅匹配本主题 SKU 广告词）：</b>'
             + 'IP品牌 ' + (curPr.ip || []).length + ' 词 · DIY图纸 ' + (curPr.diy || []).length + ' 词 · 宗教/跨季 ' + ((curPr.religion || []).length + (curPr.crossSeason || []).length) + ' 词 · 品类错配 ' + (curPr.mismatch || []).length + ' 词</span>'
             + '<div class="row-w" style="gap:4px"><input id="enCustomInp" class="ctl" style="width:220px;padding:3px 7px;font-size:11.5px" placeholder="补充本季否词，逗号隔开如: easter, grinch..." onkeydown="if(event.key===\'Enter\')addCustomNegWords(\'' + selSea + '\')" /><button class="btn btn-sm btn-p" onclick="addCustomNegWords(\'' + selSea + '\')">+ 加入前置词</button></div></div>'
             + (curCustom.length ? ('<div class="row-w" style="gap:5px;flex-wrap:wrap"><span class="sub">✨ 自定义规则：</span>' + curCustom.map(function (w) { return '<span class="tag tag-ac" style="cursor:pointer" title="点击删除" onclick="removeCustomNegWord(\'' + selSea + '\',\'' + jsq(w) + '\')">' + esc(w) + ' ✕</span>'; }).join('') + '</div>') : '')
@@ -2010,7 +2034,7 @@
         }
 
         const enTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
-          + '<h2>' + (S.enTab === 'theme' ? '🏷️ 主题不相关 · 精准否词清单（可直接批量加 G 精准否定）' : '📊 高点击低转化 · 精准否词清单') + '（共 ' + curRows.length + ' 条 · 累计花费 ' + fM(curSpendSum, d.sym) + '）</h2>'
+          + '<h2>' + (S.enTab === 'theme' ? '🏷️ 本主题 SKU 广告不相关词 · 精准否词清单（可直接批量加 G 精准否定）' : '📊 高点击低转化 · 精准否词清单') + '（共 ' + curRows.length + ' 条 · 累计花费 ' + fM(curSpendSum, d.sym) + '）</h2>'
           + '<span class="sub">导出格式严格为 Amazon SP Bulk 「Negative Exact」</span></div>'
           + '<div class="tw" style="max-height:60vh"><table class="ct"><thead><tr>'
           + '<th style="width:32px">选</th><th>用户搜索词（精准否定目标）</th>'
@@ -2031,7 +2055,7 @@
               + '<td class="tnum"><b class="td">' + fM(t.spn, t.sym || d.sym) + '</b><div class="sub">CPC ' + fM(t.cpc, t.sym || d.sym) + ' · ACoS ' + fP(t.acos) + '</div></td>'
               + '<td style="max-width:210px"><div class="b" style="font-size:11.5px">' + esc(t.cn) + '</div><div class="sub">' + esc(t.gn + ' · ' + t.site) + '</div></td>'
               + '<td><button class="btn btn-sm btn-ghost" onclick="copyTxt(\'' + jsq(t.q) + '\',\'精准否词\')">📋 复制</button></td></tr>';
-          }).join('') || '<tr><td colspan="7" class="empty"><b>🎉 当前条件下暂无需要精准否定的搜索词</b>可放宽上方阈值或切换「扫描全店搜索词」查看</td></tr>')
+          }).join('') || '<tr><td colspan="7" class="empty"><b>🎉 ' + (S.enTab === 'theme' ? ('本主题 SKU 广告实跑搜索词（共 ' + selSeaScannedCnt + ' 条）暂未命中不相关否词') : '当前条件下暂无需要精准否定的搜索词') + '</b>' + (S.enTab === 'theme' ? '可切到带红色角标的主题，或在上方补充自定义否词规则' : '可放宽上方点击/转化率阈值查看') + '</td></tr>')
           + '</tbody></table></div></div>';
 
         return '<div class="stack">' + subBar + enTop + filterBox + '</div>' + enTable + '</div>';
@@ -4508,13 +4532,14 @@
         if (S.prGrd === 'SEED') return p.grade.seedAlert === 'S_SEED';
         return (S.prGrd === 'all' || p.grade.code === S.prGrd) && (!q || (p.msku + ' ' + p.model + ' ' + p.seasonName + ' ' + p.store).toLowerCase().indexOf(q) !== -1);
       }).sort(function (a, b) {
+        const aa = getAdjOrderProfit(a, wk), bb = getAdjOrderProfit(b, wk);
         if (S.prSort === 'score') {
           const sa = a.grade.score == null ? -1 : a.grade.score;
           const sb = b.grade.score == null ? -1 : b.grade.score;
           if (sb !== sa) return sb - sa;
-          return b.w[wk].op - a.w[wk].op;
+          return bb.op - aa.op;
         }
-        return S.prSort === 'num' ? (a.mNum - b.mNum) : S.prSort === 'margin' ? (b.w[wk].om - a.w[wk].om) : S.prSort === 'vol' ? (b.w[wk].vol - a.w[wk].vol) : (b.w[wk].op - a.w[wk].op);
+        return S.prSort === 'num' ? (a.mNum - b.mNum) : S.prSort === 'margin' ? (bb.om - aa.om) : S.prSort === 'vol' ? (b.w[wk].vol - a.w[wk].vol) : (bb.op - aa.op);
       });
 
       const gBar = '<div class="g6">' + [
@@ -4529,7 +4554,7 @@
       }).join('') + '</div>';
 
       const rubric = '<div class="rubric-bar">'
-        + '<div><b>📐 14天100分标尺（纯未来窗口期定级 · 零四季/组合装干扰）</b>：'
+        + '<div><b>📐 14天100分标尺（纯未来窗口期定级 · 已扣领星真实FBM运费）</b>：'
         + '<b>量</b>动销(25) + <b>转</b>CVR(25) + <b>点</b>CTR(15) + <b>自</b>自然单/TACoS(20) + <b>利</b>广告前裸毛利空间(15，≥40%或≥$7满分) ｜ '
         + '<span class="ttrap b">🚨 伪爆款</span>仅抓「结构薄利(裸毛&lt;22%且&lt;$3.5)」或「距旺季≤2.5个月自然流仍失灵」</div>'
         + (seedCnt > 0 ? ('<button class="pill ' + (S.prGrd === 'SEED' ? 'on-ac' : '') + '" onclick="S.prGrd=(S.prGrd===\'SEED\'?\'all\':\'SEED\');render()">⚡ 7天S级种子 <span class="pcnt">' + seedCnt + '</span></button>') : '')
@@ -4541,25 +4566,33 @@
           return '<button class="pill ' + (S.prSea === s.id ? 'on-ac' : '') + '" onclick="S.prSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + seaCnt[s.id] + '</span></button>';
         }).join('') + '</div>'
         + '<div class="row-w"><div class="seg" style="width:176px"><button class="seg-b ' + (wk === 'd7' ? 'on' : '') + '" onclick="S.prWin=\'d7\';render()">7天数据</button><button class="seg-b ' + (wk === 'd14' ? 'on' : '') + '" onclick="S.prWin=\'d14\';render()">14天数据</button><button class="seg-b ' + (wk === 'd30' ? 'on' : '') + '" onclick="S.prWin=\'d30\';render()">30天数据</button></div>'
-        + '<select class="ctl" style="padding:4px 8px" onchange="S.prSort=this.value;render()"><option value="score"' + (S.prSort === 'score' ? ' selected' : '') + '>按14天定级分</option><option value="profit"' + (S.prSort === 'profit' ? ' selected' : '') + '>按订单毛利额</option><option value="margin"' + (S.prSort === 'margin' ? ' selected' : '') + '>按订单毛利率</option><option value="vol"' + (S.prSort === 'vol' ? ' selected' : '') + '>按销量</option><option value="num"' + (S.prSort === 'num' ? ' selected' : '') + '>按编号升序</option></select>'
+        + '<select class="ctl" style="padding:4px 8px" onchange="S.prSort=this.value;render()"><option value="score"' + (S.prSort === 'score' ? ' selected' : '') + '>按14天定级分</option><option value="profit"' + (S.prSort === 'profit' ? ' selected' : '') + '>按真实毛利额</option><option value="margin"' + (S.prSort === 'margin' ? ' selected' : '') + '>按真实毛利率</option><option value="vol"' + (S.prSort === 'vol' ? ' selected' : '') + '>按销量</option><option value="num"' + (S.prSort === 'num' ? ' selected' : '') + '>按编号升序</option></select>'
         + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.prShowZero ? 'checked' : '') + ' onchange="S.prShowZero=this.checked;render()"/> 含0销0库存</label>'
         + '<input data-fk="pr_q" class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.prQ) + '" oninput="onSearchInp(function(){S.prQ=event.target.value})" oncompositionend="window._ime=false;S.prQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
 
-      return '<div class="stack">' + ctl + gBar + rubric + '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr><th>SKU / 未来节日</th><th>14天定级分 &amp; 五维拆解</th><th>近' + wk.slice(1) + 'd订单毛利</th><th>毛利率 (7/14/30d)</th><th>转化与流量 (近' + wk.slice(1) + 'd)</th><th>定级与备货行动</th><th>测算</th></tr></thead><tbody>'
+      return '<div class="stack">' + ctl + gBar + rubric + '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr><th>SKU / 未来节日</th><th>14天定级分 &amp; 五维拆解</th><th>近' + wk.slice(1) + 'd真实毛利 (扣FBM)</th><th>实算毛利率 (7/14/30d)</th><th>转化与流量 (近' + wk.slice(1) + 'd)</th><th>定级与备货行动</th><th>测算</th></tr></thead><tbody>'
         + (fil.map(function (p) {
-          const w = p.w[wk], an = detectProfitAnomaly(p, wk), diff = Math.round((p.w.d7.om - p.w.d30.om) * 10) / 10;
+          const w = p.w[wk], an = detectProfitAnomaly(p, wk);
+          const adj = getAdjOrderProfit(p, wk);
+          const adj7 = wk === 'd7' ? adj : getAdjOrderProfit(p, 'd7');
+          const adj14 = wk === 'd14' ? adj : getAdjOrderProfit(p, 'd14');
+          const adj30 = wk === 'd30' ? adj : getAdjOrderProfit(p, 'd30');
+          const diff = Math.round((adj7.om - adj30.om) * 10) / 10;
           const arr = diff >= 3 ? '<span class="tok">↑</span>' : diff <= -3 ? '<span class="td">↓</span>' : '';
           const tCls = gradeToneCls(p.grade.tone);
           const seedTag = p.grade.seedAlert === 'S_SEED' ? ' <span class="tag tag-ok">⚡7天S种子</span>'
             : p.grade.seedAlert === 'DEAD_RISK' ? ' <span class="tag tag-dg">🔴7天死款预警</span>' : '';
           const promoBadge = p.grade.promoTag ? (' <span class="tag tag-wn">' + esc(p.grade.promoTag) + '</span>') : '';
           const shopBadge = p.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:4px">InGozen</span>' : '';
+          const fbmBadge = adj.hasFbm ? (' <span class="tag ' + (adj.pureFbm ? 'tag-in' : 'tag-wn') + '" style="font-size:10px">' + (adj.pureFbm ? '纯FBM' : '含FBM ' + adj.mfnV + '单') + '</span>') : '';
+          const fbmOpSub = adj.hasFbm ? ('<div class="sub" style="color:#B45309">扣FBM运 -' + fM(adj.fbmShipDeduct, p.sym) + ' <span style="color:var(--muted)">(原 ' + fM(adj.rawOp, p.sym) + ')</span></div>') : '';
+          const fbmOmSub = adj.hasFbm ? ('<div class="sub">领星原 ' + adj.rawOm + '% · ' + esc(adj.shipSrcLabel) + '</div>') : '';
           const ctrVal = w.ctr != null ? w.ctr : 0;
           const natVal = w.nat != null ? w.nat : 0;
-          return '<tr><td><div class="row-w" style="flex-wrap:nowrap;gap:9px;cursor:pointer" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 42, !p.hasMainImg) + '<div><div class="b">' + shopBadge + esc(p.msku) + seedTag + promoBadge + (an && !p.grade.promoTag ? (' <span class="tag tag-dg">' + esc(an.tag) + '</span>') : '') + '</div><div class="sub">' + esc(mLine(p)) + ' · ' + esc(p.fw.tag) + '</div></div></div></td>'
+          return '<tr><td><div class="row-w" style="flex-wrap:nowrap;gap:9px;cursor:pointer" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 42, !p.hasMainImg) + '<div><div class="b">' + shopBadge + esc(p.msku) + fbmBadge + seedTag + promoBadge + (an && !p.grade.promoTag ? (' <span class="tag tag-dg">' + esc(an.tag) + '</span>') : '') + '</div><div class="sub">' + esc(mLine(p)) + ' · ' + esc(p.fw.tag) + '</div></div></div></td>'
             + '<td>' + renderScoreCell(p) + '</td>'
-            + '<td class="tnum"><div class="b ' + (w.op >= 0 ? 'tok' : 'td') + '">' + fM(w.op, p.sym) + '</div><div class="sub">' + w.vol + '件 · ' + fM0(w.amt, p.sym) + '</div></td>'
-            + '<td class="tnum"><div class="b ' + (w.om >= 22 ? 'tok' : w.om >= 10 ? 'tw' : 'td') + '">' + w.om.toFixed(1) + '% ' + arr + '</div><div class="sub">' + p.w.d7.om + '% / ' + p.w.d14.om + '% / ' + p.w.d30.om + '%</div></td>'
+            + '<td class="tnum"><div class="b ' + (adj.op >= 0 ? 'tok' : 'td') + '">' + fM(adj.op, p.sym) + '</div><div class="sub">' + w.vol + '件 · ' + fM0(w.amt, p.sym) + '</div>' + fbmOpSub + '</td>'
+            + '<td class="tnum"><div class="b ' + (adj.om >= 22 ? 'tok' : adj.om >= 10 ? 'tw' : 'td') + '">' + adj.om.toFixed(1) + '% ' + arr + '</div><div class="sub">' + adj7.om + '% / ' + adj14.om + '% / ' + adj30.om + '%</div>' + fbmOmSub + '</td>'
             + '<td class="tnum"><div>CVR <b class="' + (w.cvr >= 9.5 ? 'tok' : w.cvr < 5 ? 'td' : '') + '">' + w.cvr + '%</b> · CTR <b class="' + (ctrVal >= 2 ? 'tok' : ctrVal > 0 && ctrVal < 1.1 ? 'td' : '') + '">' + ctrVal + '%</b></div><div class="sub">自然 <b class="' + (natVal >= 40 ? 'tok' : natVal < 25 && w.vol >= 5 ? 'td' : '') + '">' + natVal + '%</b> · TACoS ' + w.tacos + '% · 库 ' + p.avail + '/' + p.inb + '</div></td>'
             + '<td style="max-width:255px"><span class="tag ' + tCls + '">' + esc(p.grade.label) + '</span><div class="sub" style="margin-top:3px">' + esc(p.grade.advice) + '</div></td>'
             + '<td><button class="btn btn-sm btn-soft" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">主图&amp;评分</button></td></tr>';
