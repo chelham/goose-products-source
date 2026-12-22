@@ -681,32 +681,96 @@
     function isFocusCatalog(p) {
       return Boolean(p.fw.f27 || p.isEvergreen);
     }
-    // 7/14/30天订单利润异常检测（Giga + InGozen 双店铺）
+    // 实时扣减领星历史实收 FBM 运费后的订单毛利 / 毛利率（纯FBA款保持领星原值不变）
+    function getAdjOrderProfit(p, wk) {
+      const w = p && p.w && p.w[wk];
+      if (!w) return { op: 0, om: 0, rawOp: 0, rawOm: 0, fbmShipDeduct: 0, unitFbmRmb: 0, shipSrcLabel: '', hasFbm: false, mfnV: 0, pureFbm: false };
+      const rawOp = Number(w.op || 0);
+      const rawOm = Number(w.om || 0);
+      const fbm = w.fbm;
+      if (!fbm || !(fbm.mfnV > 0)) {
+        return { op: rawOp, om: rawOm, rawOp: rawOp, rawOm: rawOm, fbmShipDeduct: 0, unitFbmRmb: 0, shipSrcLabel: '', hasFbm: false, mfnV: 0, pureFbm: false };
+      }
+      const fcfg = (typeof S !== 'undefined' && S && S.fbmAn) ? S.fbmAn : {};
+      const isCa = p.site === 'CA';
+      const perKg = Number(isCa ? fcfg.caPerKg : fcfg.usPerKg) || (isCa ? 105 : 90);
+      const regRmb = Number(isCa ? fcfg.caRegRmb : fcfg.usRegRmb) || (isCa ? 20 : 18);
+      const packRmb = Number(fcfg.packRmb != null ? fcfg.packRmb : 2);
+      const shipAdjRmb = Number(fcfg.shipAdjRmb || 0);
+      const fx = Number(isCa ? fcfg.cadRate : fcfg.usdRate) || (isCa ? 4.8 : 6.7);
+      const weightG = Number(p.weightG || 140);
+      const formulaRmb = Math.round(((weightG / 1000) * perKg + regRmb + packRmb) * 100) / 100;
+      const histSum = (typeof DATA !== 'undefined' && DATA && DATA.fbmHistSummary) ? DATA.fbmHistSummary : null;
+      const siteHistFloor = Number(isCa ? (histSum && histSum.CA ? histSum.CA.unitRmb : 32.17) : (histSum && histSum.US ? histSum.US.unitRmb : 37.16)) || (isCa ? 32.17 : 37.16);
+      const useHist = fcfg.shipMode !== 'formula';
+      let baseShipRmb = formulaRmb;
+      let shipSrcLabel = '毛重公式';
+      if (useHist) {
+        if (Number(p.fbmHistUnitRmb || 0) > 0) {
+          baseShipRmb = Number(p.fbmHistUnitRmb);
+          shipSrcLabel = (p.fbmHistSrc === 'model' ? '领星同款' : '领星实收') + '(' + (p.fbmHistQty || 0) + '单)';
+        } else if (formulaRmb >= siteHistFloor) {
+          baseShipRmb = formulaRmb;
+          shipSrcLabel = '重货公式';
+        } else {
+          baseShipRmb = siteHistFloor;
+          shipSrcLabel = '领星站均兜底';
+        }
+      }
+      const unitFbmRmb = Math.max(0, Math.round((baseShipRmb + shipAdjRmb) * 100) / 100);
+      const unitFbmCur = Math.round((unitFbmRmb / fx) * 100) / 100;
+      const grossShipCur = Math.round((unitFbmCur * fbm.mfnV) * 100) / 100;
+      const shipDeductCur = fcfg.deductMfnLog ? Math.max(0, Math.round((grossShipCur - (fbm.mfnLog || 0)) * 100) / 100) : grossShipCur;
+      const adjOp = Math.round((rawOp - shipDeductCur) * 100) / 100;
+      const revDenom = Number(fbm.totNet || 0) > 0 ? Number(fbm.totNet) : (Number(w.amt || 0) + Number(fbm.mfnShipRev || 0));
+      const adjOm = revDenom > 0 ? Math.round((adjOp / revDenom) * 1000) / 10 : rawOm;
+      return {
+        op: adjOp, om: adjOm, rawOp: rawOp, rawOm: rawOm,
+        fbmShipDeduct: shipDeductCur, unitFbmRmb: unitFbmRmb, shipSrcLabel: shipSrcLabel,
+        hasFbm: true, mfnV: fbm.mfnV, pureFbm: Boolean(fbm.pure)
+      };
+    }
+
+    // 7/14/30天订单利润异常检测（Giga + InGozen 双店铺 · 自动扣减领星真实FBM运费）
     function detectProfitAnomaly(p, wk) {
       const w = p.w[wk];
-      if (!w || (w.vol <= 0 && w.op >= 0)) return null;
+      if (!w) return null;
+      const adj = getAdjOrderProfit(p, wk);
+      if (w.vol <= 0 && adj.op >= 0) return null;
+      const adj7 = wk === 'd7' ? adj : getAdjOrderProfit(p, 'd7');
+      const adj14 = wk === 'd14' ? adj : getAdjOrderProfit(p, 'd14');
+      const adj30 = wk === 'd30' ? adj : getAdjOrderProfit(p, 'd30');
       const reasons = [];
       let sev = 0, type = '', tag = '', advice = '';
-      if (w.op < 0 || w.om < 0) {
+      const fbmNote = adj.hasFbm ? ('（含' + adj.mfnV + '单FBM · 已扣运费 ' + fM(adj.fbmShipDeduct, p.sym) + '）') : '';
+      if (adj.op < 0 || adj.om < 0) {
         sev = 3; type = 'loss'; tag = '🔴 订单亏损';
-        reasons.push('近' + wk.slice(1) + '天订单毛利 ' + fM(w.op, p.sym) + ' (' + w.om + '%)');
-        advice = w.tacos >= 25 ? '广告占比过高 (TACoS ' + w.tacos + '%)，立刻降竞价/否废词止血！' : '实售毛利转负，核查退货率、售价或折扣叠加！';
-      } else if (wk === 'd7' && p.w.d7.vol >= 2 && p.w.d30.vol >= 5 && (p.w.d30.om - p.w.d7.om) >= 10) {
+        reasons.push('近' + wk.slice(1) + '天实算毛利 ' + fM(adj.op, p.sym) + ' (' + adj.om + '%)' + fbmNote);
+        advice = adj.hasFbm && adj.rawOp >= 0
+          ? '扣领星真实FBM运费后由盈转亏（原' + fM(adj.rawOp, p.sym) + '），建议提价、压降-FBM广告或加速转FBA！'
+          : w.tacos >= 25 ? '广告占比过高 (TACoS ' + w.tacos + '%)，立刻降竞价/否废词止血！' : '实售毛利转负，核查退货率、售价或折扣叠加！';
+      } else if (wk === 'd7' && p.w.d7.vol >= 2 && p.w.d30.vol >= 5 && (adj30.om - adj7.om) >= 10) {
         sev = 2; type = 'drop'; tag = '📉 毛利骤降';
-        const dp = Math.round((p.w.d30.om - p.w.d7.om) * 10) / 10;
-        reasons.push('7d毛利 ' + p.w.d7.om + '% 较30d (' + p.w.d30.om + '%) 骤降 ' + dp + '%');
-        advice = '近期毛利断崖下跌，优先排查近7天广告花费飙升或退货异常。';
-      } else if (w.vol >= 2 && w.om < 15) {
+        const dp = Math.round((adj30.om - adj7.om) * 10) / 10;
+        reasons.push('7d实算毛利 ' + adj7.om + '% 较30d (' + adj30.om + '%) 骤降 ' + dp + '%' + fbmNote);
+        advice = '近期毛利断崖下跌，优先排查近7天广告花费飙升、FBM占比上升或退货异常。';
+      } else if (w.vol >= 2 && adj.om < 15) {
         sev = 2; type = 'low_margin'; tag = '🟠 低毛利(<15%)';
-        reasons.push('近' + wk.slice(1) + '天订单毛利率仅 ' + w.om + '% (' + w.vol + '件)');
-        advice = w.tacos >= 20 ? '广告吃掉利润 (TACoS ' + w.tacos + '%)，收紧高ACoS词或微提售价。' : '毛利偏薄，建议优化主图提转化或小幅提价。';
-      } else if (w.vol >= 2 && w.tacos >= 28 && w.om < 22) {
+        reasons.push('近' + wk.slice(1) + '天实算毛利率仅 ' + adj.om + '% (' + w.vol + '件)' + fbmNote);
+        advice = adj.hasFbm && adj.rawOm >= 15
+          ? '扣领星真实FBM运费后毛利率由 ' + adj.rawOm + '% 降至 ' + adj.om + '%，点「✈️ FBM利润细化」核对广告红线或提价。'
+          : w.tacos >= 20 ? '广告吃掉利润 (TACoS ' + w.tacos + '%)，收紧高ACoS词或微提售价。' : '毛利偏薄，建议优化主图提转化或小幅提价。';
+      } else if (w.vol >= 2 && w.tacos >= 28 && adj.om < 22) {
         sev = 1; type = 'high_tacos'; tag = '🟡 广告侵蚀';
-        reasons.push('TACoS 高达 ' + w.tacos + '%，压低毛利至 ' + w.om + '%');
+        reasons.push('TACoS 高达 ' + w.tacos + '%，压低实算毛利至 ' + adj.om + '%' + fbmNote);
         advice = '广告费用占比偏高，点「查广告」收紧出血广告组。';
       }
       if (!sev) return null;
-      return { p: p, wk: wk, w: w, sev: sev, type: type, tag: tag, reasons: reasons, advice: advice, drop7v30: Math.round((p.w.d7.om - p.w.d30.om) * 10) / 10 };
+      return {
+        p: p, wk: wk, w: w, adj: adj, adj7: adj7, adj14: adj14, adj30: adj30,
+        sev: sev, type: type, tag: tag, reasons: reasons, advice: advice,
+        drop7v30: Math.round((adj7.om - adj30.om) * 10) / 10
+      };
     }
 
     // Rule 4: 抢做主图的新品 = 没亚马逊主图(双店铺) OR (未来2~6/7个月窗口期 且 初次发货) — 绝不混入万圣/秋/圣诞老品！
@@ -1037,7 +1101,7 @@
           const a = detectProfitAnomaly(p, wk);
           if (a) profAbn[wk].push(a);
         });
-        profAbn[wk].sort(function (a, b) { return b.sev - a.sev || a.w.om - b.w.om || b.w.vol - a.w.vol; });
+        profAbn[wk].sort(function (a, b) { return b.sev - a.sev || a.adj.om - b.adj.om || b.w.vol - a.w.vol; });
       });
 
       // Image Sprint: No Amazon main image (Giga+InGozen) OR (future 2-6/7m window & first-shipped)
@@ -1270,18 +1334,18 @@
             + '<div class="q-act"><button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'提价控速\',\'' + jsq(p.msku + ' ' + actTxt) + '\')">+待办</button><button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(p.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></div></div>';
         }).join('') || '<div class="empty"><b>🎉 窗口期/四季在售产品暂无断档急事</b></div>') + '</div></div>';
 
-      // 2. Profit Anomaly Card right on Today Focus (7 / 14 / 30d toggleable!)
-      const sProf = '<div class="card"><div class="c-head"><h2>⚠️ 利润异常预警 <span class="sub">(窗口期/四季)</span></h2><div class="row-w"><div class="seg" style="width:144px">'
+      // 2. Profit Anomaly Card right on Today Focus (7 / 14 / 30d toggleable · 已扣真实FBM运费!)
+      const sProf = '<div class="card"><div class="c-head"><h2>⚠️ 利润异常预警 <span class="sub">(窗口期/四季 · 已扣真实FBM运费)</span></h2><div class="row-w"><div class="seg" style="width:144px">'
         + '<button class="seg-b ' + (tpw === 'd7' ? 'on' : '') + '" onclick="S.tProfWin=\'d7\';render()">7d(' + sig.profAbn.d7.length + ')</button>'
         + '<button class="seg-b ' + (tpw === 'd14' ? 'on' : '') + '" onclick="S.tProfWin=\'d14\';render()">14d(' + sig.profAbn.d14.length + ')</button>'
         + '<button class="seg-b ' + (tpw === 'd30' ? 'on' : '') + '" onclick="S.tProfWin=\'d30\';render()">30d(' + sig.profAbn.d30.length + ')</button>'
         + '</div><button class="btn btn-ghost btn-sm" onclick="S.anWin=\'' + tpw + '\';goTab(\'anomaly\')">全部 →</button></div></div><div class="q-list">'
         + (profList.slice(0, 5).map(function (a) {
-          const p = a.p, dk = 'pan_' + tpw + '_' + p.site + '_' + p.asin;
+          const p = a.p, adj = a.adj, dk = 'pan_' + tpw + '_' + p.site + '_' + p.asin;
           return '<div class="q-item ' + (isDone(dk) ? 'done' : '') + '">'
             + '<div class="q-main" style="cursor:pointer" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 40)
-            + '<div style="min-width:0"><div class="q-title">' + esc(p.msku) + ' <span class="tag ' + (a.sev >= 3 ? 'tag-dg' : 'tag-wn') + '">' + esc(a.tag) + '</span></div><div class="q-meta">' + esc(mLine(p)) + ' · ' + a.w.vol + '件 · TACoS ' + a.w.tacos + '%</div></div></div>'
-            + '<div class="q-metric"><div class="q-big tnum ' + (a.w.op < 0 ? 'td' : 'tw') + '">' + a.w.om + '% (' + fM0(a.w.op, p.sym) + ')</div><div class="sub">7/14/30: ' + p.w.d7.om + '%/' + p.w.d14.om + '%/' + p.w.d30.om + '%</div></div>'
+            + '<div style="min-width:0"><div class="q-title">' + esc(p.msku) + ' <span class="tag ' + (a.sev >= 3 ? 'tag-dg' : 'tag-wn') + '">' + esc(a.tag) + '</span>' + (adj.hasFbm ? ' <span class="tag tag-in" style="font-size:10px">扣FBM运-' + fM0(adj.fbmShipDeduct, p.sym) + '</span>' : '') + '</div><div class="q-meta">' + esc(mLine(p)) + ' · ' + a.w.vol + '件 · TACoS ' + a.w.tacos + '%</div></div></div>'
+            + '<div class="q-metric"><div class="q-big tnum ' + (adj.op < 0 ? 'td' : 'tw') + '">' + adj.om + '% (' + fM0(adj.op, p.sym) + ')</div><div class="sub">7/14/30: ' + a.adj7.om + '%/' + a.adj14.om + '%/' + a.adj30.om + '%</div></div>'
             + '<div class="q-act"><button class="btn btn-sm btn-soft" onclick="jumpAsin(\'' + p.site + ':' + p.asin + '\')">查广告</button><button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(p.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></div></div>';
         }).join('') || '<div class="empty"><b>🎉 近' + tpw.slice(1) + '天窗口期/四季产品利润健康</b></div>') + '</div></div>';
 
@@ -3938,7 +4002,7 @@
       const weightG = Number(p.weightG || 140);
       const formulaRmb = Math.round(((weightG / 1000) * perKg + regRmb + packRmb) * 100) / 100;
       const histSum = (typeof DATA !== 'undefined' && DATA && DATA.fbmHistSummary) ? DATA.fbmHistSummary : null;
-      const siteHistFloor = Number(isCa ? (histSum && histSum.CA ? histSum.CA.unitRmb : 32.33) : (histSum && histSum.US ? histSum.US.unitRmb : 34.85)) || (isCa ? 32.33 : 34.85);
+      const siteHistFloor = Number(isCa ? (histSum && histSum.CA ? histSum.CA.unitRmb : 32.17) : (histSum && histSum.US ? histSum.US.unitRmb : 37.16)) || (isCa ? 32.17 : 37.16);
       const useHist = fcfg.shipMode !== 'formula';
       let baseShipRmb = formulaRmb;
       let shipSrcLabel = '毛重公式';
@@ -4068,7 +4132,7 @@
       const curPerKg = isCa ? f.caPerKg : f.usPerKg;
       const curReg = isCa ? f.caRegRmb : f.usRegRmb;
       const curFx = isCa ? f.cadRate : f.usdRate;
-      const histSum = (typeof DATA !== 'undefined' && DATA && DATA.fbmHistSummary) ? DATA.fbmHistSummary : { US: { unitRmb: 34.85, qty: 0 }, CA: { unitRmb: 32.33, qty: 0 }, months: [] };
+      const histSum = (typeof DATA !== 'undefined' && DATA && DATA.fbmHistSummary) ? DATA.fbmHistSummary : { US: { unitRmb: 37.16, qty: 0 }, CA: { unitRmb: 32.17, qty: 0 }, months: [] };
       const useHistShip = f.shipMode !== 'formula';
 
       // Compute FBM rows for all 3 windows (Giga + InGozen)
@@ -4320,7 +4384,7 @@
 
       const subSwitch = '<div class="row-b" style="flex-wrap:wrap;gap:8px">'
         + '<div class="seg" style="width:auto">'
-        + '<button class="seg-b ' + (S.anTab !== 'fbm' ? 'on' : '') + '" style="padding:6px 14px" onclick="S.anTab=\'all\';render()">⚠️ 利润异常总览 (领星全口径)</button>'
+        + '<button class="seg-b ' + (S.anTab !== 'fbm' ? 'on' : '') + '" style="padding:6px 14px" onclick="S.anTab=\'all\';render()">⚠️ 利润异常总览 (已扣真实FBM运费)</button>'
         + '<button class="seg-b ' + (S.anTab === 'fbm' ? 'on' : '') + '" style="padding:6px 14px" onclick="S.anTab=\'fbm\';render()">✈️ FBM 售卖产品利润细化 (扣配送费 · ' + fbmAllCur.length + '款' + (fbmRiskCnt > 0 ? (' / ' + fbmRiskCnt + '异常') : '') + ')</button>'
         + '</div>'
         + (S.anTab !== 'fbm' && fbmAllCur.length > 0
@@ -4331,7 +4395,6 @@
       if (S.anTab === 'fbm') return rFbmProfit(d, subSwitch);
 
       const scopeProds = d.products.filter(function (p) {
-        if (p.store === 'InGozen') return false;
         return S.anScope === 'focus' ? isFocusCatalog(p) : true;
       });
       const byW = { d7: [], d14: [], d30: [] };
@@ -4340,7 +4403,7 @@
           const a = detectProfitAnomaly(p, wk);
           if (a) byW[wk].push(a);
         });
-        byW[wk].sort(function (a, b) { return b.sev - a.sev || a.w.om - b.w.om || b.w.vol - a.w.vol; });
+        byW[wk].sort(function (a, b) { return b.sev - a.sev || a.adj.om - b.adj.om || b.w.vol - a.w.vol; });
       });
 
       const wk = S.anWin;
@@ -4352,7 +4415,7 @@
       const q = S.anQ.trim().toLowerCase();
       const fil = list.filter(function (a) {
         if (S.anType !== 'all' && a.type !== S.anType) return false;
-        return !q || (a.p.msku + ' ' + a.p.model + ' ' + a.p.seasonName).toLowerCase().indexOf(q) !== -1;
+        return !q || (a.p.msku + ' ' + a.p.model + ' ' + a.p.seasonName + ' ' + a.p.store).toLowerCase().indexOf(q) !== -1;
       });
 
       const ctl = '<div class="row-b"><div class="pills">'
@@ -4371,17 +4434,24 @@
         + '</div>';
 
       return '<div class="stack">' + subSwitch + ctl + kpis
-        + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>⚠️ 近 ' + wk.slice(1) + ' 天利润异常清单（共 ' + fil.length + ' 款 · 领星订单利润口径）</h2><span class="sub">点击 SKU 查看 360° 详情与海空运测算</span></div><div class="tw"><table class="ct"><thead><tr><th>产品 / 季节</th><th>异常类型</th><th>近' + wk.slice(1) + '天订单毛利</th><th>7d → 14d → 30d 毛利率</th><th>TACoS / CVR</th><th>排查动作</th><th>处理</th></tr></thead><tbody>'
+        + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>⚠️ 近 ' + wk.slice(1) + ' 天利润异常清单（共 ' + fil.length + ' 款 · 已扣领星真实FBM运费）</h2><span class="sub">FBM出单款已自动按领星近3月真实自配送收费扣减 · 点击 SKU 查看 360° 详情</span></div><div class="tw"><table class="ct"><thead><tr><th>产品 / 季节</th><th>异常类型</th><th>近' + wk.slice(1) + '天真实毛利</th><th>7d → 14d → 30d 实算毛利率</th><th>TACoS / CVR</th><th>排查动作</th><th>处理</th></tr></thead><tbody>'
         + (fil.map(function (a) {
-          const p = a.p, w = a.w, dk = 'pan_' + wk + '_' + p.site + '_' + p.asin;
+          const p = a.p, w = a.w, adj = a.adj, dk = 'pan_' + wk + '_' + p.site + '_' + p.asin;
+          const shopBadge = p.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:4px">InGozen</span>' : '';
+          const fbmSub = adj.hasFbm
+            ? ('<div class="sub" style="color:#B45309">已扣FBM运 -' + fM(adj.fbmShipDeduct, p.sym) + ' <span style="color:var(--muted)">(领星原 ' + fM(adj.rawOp, p.sym) + ')</span></div>')
+            : '';
+          const fbmOmSub = adj.hasFbm
+            ? ('<div class="sub">领星原 ' + adj.rawOm + '% · ' + esc(adj.shipSrcLabel) + '</div>')
+            : '';
           return '<tr class="' + (isDone(dk) ? 'done' : '') + '">'
-            + '<td><div class="row-w" style="flex-wrap:nowrap;gap:9px;cursor:pointer" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 40) + '<div><div class="b">' + esc(p.msku) + '</div><div class="sub">' + esc(mLine(p)) + '</div></div></div></td>'
+            + '<td><div class="row-w" style="flex-wrap:nowrap;gap:9px;cursor:pointer" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 40) + '<div><div class="b">' + shopBadge + esc(p.msku) + (adj.hasFbm ? (' <span class="tag ' + (adj.pureFbm ? 'tag-in' : 'tag-wn') + '" style="font-size:10px">' + (adj.pureFbm ? '纯FBM' : '含FBM ' + adj.mfnV + '单') + '</span>') : '') + '</div><div class="sub">' + esc(mLine(p)) + '</div></div></div></td>'
             + '<td><span class="tag ' + (a.sev >= 3 ? 'tag-dg' : 'tag-wn') + '">' + esc(a.tag) + '</span><div class="sub" style="margin-top:3px">' + esc(a.reasons[0] || '') + '</div></td>'
-            + '<td class="tnum"><div class="b ' + (w.op < 0 ? 'td' : 'tw') + '" style="font-size:14.5px">' + fM(w.op, p.sym) + '</div><div class="sub">' + w.vol + '件 · ' + fM0(w.amt, p.sym) + '</div></td>'
-            + '<td class="tnum"><b class="' + (p.w.d7.om < 15 ? 'td' : 'tok') + '">' + p.w.d7.om + '%</b> → ' + p.w.d14.om + '% → <span class="sub">' + p.w.d30.om + '%</span></td>'
+            + '<td class="tnum"><div class="b ' + (adj.op < 0 ? 'td' : 'tw') + '" style="font-size:14.5px">' + fM(adj.op, p.sym) + '</div><div class="sub">' + w.vol + '件 · ' + fM0(w.amt, p.sym) + '</div>' + fbmSub + '</td>'
+            + '<td class="tnum"><b class="' + (a.adj7.om < 15 ? 'td' : 'tok') + '">' + a.adj7.om + '%</b> → ' + a.adj14.om + '% → <span class="sub">' + a.adj30.om + '%</span>' + fbmOmSub + '</td>'
             + '<td class="tnum">TACoS <b class="' + (w.tacos >= 25 ? 'td' : '') + '">' + w.tacos + '%</b><div class="sub">CVR ' + w.cvr + '% · 库 ' + p.avail + '</div></td>'
             + '<td style="max-width:240px" class="sub">' + esc(a.advice) + '</td>'
-            + '<td style="white-space:nowrap"><button class="btn btn-sm btn-soft" onclick="jumpAsin(\'' + p.site + ':' + p.asin + '\')">查广告</button> <button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'广告调优\',\'' + jsq(p.msku + ' ' + a.tag + '：' + a.advice) + '\')">+待办</button> <button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(p.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></td></tr>';
+            + '<td style="white-space:nowrap"><button class="btn btn-sm btn-soft" onclick="jumpAsin(\'' + p.site + ':' + p.asin + '\')">查广告</button>' + (adj.hasFbm ? (' <button class="btn btn-sm" onclick="S.anTab=\'fbm\';S.fbmAn.win=\'' + wk + '\';S.fbmAn.q=\'' + jsq(p.model || p.asin) + '\';render()">FBM拆解</button>') : '') + ' <button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'广告调优\',\'' + jsq(p.msku + ' ' + a.tag + '：' + a.advice) + '\')">+待办</button> <button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(p.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></td></tr>';
         }).join('') || '<tr><td colspan="7"><div class="empty"><b>🎉 近 ' + wk.slice(1) + ' 天当前范围没有利润异常产品！</b>切换 14天 / 30天 或「全部产品」查看</div></td></tr>')
         + '</tbody></table></div></div></div>';
     }
@@ -6424,7 +6494,8 @@
         const st = prodStatsBySea[sid];
         const v30 = Number(p.w && p.w.d30 ? p.w.d30.vol : 0);
         const amt30 = Number(p.w && p.w.d30 ? p.w.d30.amt : 0) * fx;
-        const op30 = Number(p.w && p.w.d30 ? p.w.d30.op : 0) * fx;
+        const adj30 = getAdjOrderProfit(p, 'd30');
+        const op30 = Number(adj30.op || 0) * fx;
         const prc = Number(p.price || (p.w && p.w.d30 ? p.w.d30.prc : 0) || 0) * fx;
         if (v30 > 0 && amt30 > 0) {
           st.revSum += amt30;
@@ -6691,14 +6762,20 @@
         + '<div class="sub" style="margin-top:8px">' + esc(g.yearMeta.note || '') + ' · 提成约滞后 <b>' + (cfg.commissionLagMonths || 2) + '</b> 个月发放 · 本地业绩目录：<code style="font-size:11.5px;background:var(--subtle);padding:1px 6px;border-radius:4px">' + esc(cfg.localDir || 'E:\\资料\\业绩') + '</code></div>'
         + '</div>';
 
+      const histSumG = g.fbmHistSummary || { US: { unitRmb: 37.16, qty: 0 }, CA: { unitRmb: 32.17, qty: 0 }, months: [] };
+      const histUsAvg = Number((histSumG.US && histSumG.US.unitRmb) || 37.16).toFixed(2);
+      const histCaAvg = Number((histSumG.CA && histSumG.CA.unitRmb) || 32.17).toFixed(2);
+      const isHistMode = cfg.fbmMode !== 'by_weight' && cfg.fbmMode !== 'fixed';
+
       // Collapsible Config Panel
       const cfgPanel = gs.cfgOpen ? (
         '<div class="card c-pad" style="border:1.5px solid var(--ac);background:#F8FFFD">'
-        + '<div class="row-b" style="margin-bottom:10px"><div class="b">⚙️ FBM 运费扣减公式 &amp; 本地业绩目录配置</div><button class="btn btn-sm btn-ghost" onclick="S.goals.cfgOpen=false;render()">收起</button></div>'
+        + '<div class="row-b" style="margin-bottom:10px"><div class="b">⚙️ FBM 运费扣减口径 &amp; 本地业绩目录配置</div><button class="btn btn-sm btn-ghost" onclick="S.goals.cfgOpen=false;render()">收起</button></div>'
         + '<div class="g3" style="gap:10px">'
         + '<label class="sub">本地业绩文件夹路径（Windows一键扫描）<input id="gcfg_dir" class="ctl" style="width:100%;margin-top:3px" value="' + esc(cfg.localDir || 'E:\\资料\\业绩') + '" /></label>'
         + '<label class="sub">FBM 运费计算方式<select id="gcfg_fbm_mode" class="ctl" style="width:100%;margin-top:3px">'
-        + '<option value="by_weight"' + (cfg.fbmMode !== 'fixed' ? ' selected' : '') + '>按各 SKU 真实毛重计算（推荐 · 同定价测算）</option>'
+        + '<option value="lingxing_hist"' + (isHistMode ? ' selected' : '') + '>按领星近3月历史实收单价（推荐 · US均¥' + histUsAvg + ' / CA均¥' + histCaAvg + '）</option>'
+        + '<option value="by_weight"' + (cfg.fbmMode === 'by_weight' ? ' selected' : '') + '>按各 SKU 本地毛重公式计算</option>'
         + '<option value="fixed"' + (cfg.fbmMode === 'fixed' ? ' selected' : '') + '>按美/加固定单均运费计算</option>'
         + '</select></label>'
         + '<label class="sub">提成发放滞后月数<input id="gcfg_lag" type="number" min="0" max="6" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.commissionLagMonths ?? 2) + '" /></label>'
@@ -6711,8 +6788,8 @@
         + '</div>'
         + '<div class="g4" style="gap:10px;margin-top:10px">'
         + '<label class="sub">无毛重SKU默认克重 (g)<input id="gcfg_wt" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.defaultWeightG ?? 140) + '" /></label>'
-        + '<label class="sub">固定模式·美单均 (¥/单)<input id="gcfg_fix_us" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmFixedUsRmb ?? 30.6) + '" /></label>'
-        + '<label class="sub">固定模式·加单均 (¥/单)<input id="gcfg_fix_ca" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmFixedCaRmb ?? 34.7) + '" /></label>'
+        + '<label class="sub">固定模式·美单均 (¥/单)<input id="gcfg_fix_us" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmFixedUsRmb ?? 37.16) + '" /></label>'
+        + '<label class="sub">固定模式·加单均 (¥/单)<input id="gcfg_fix_ca" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.fbmFixedCaRmb ?? 32.17) + '" /></label>'
         + '<div class="row-w" style="gap:6px"><label class="sub" style="flex:1">USD汇率<input id="gcfg_usd" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.usdRate ?? 6.7) + '" /></label><label class="sub" style="flex:1">CAD汇率<input id="gcfg_cad" type="text" inputmode="decimal" class="ctl tnum" style="width:100%;margin-top:3px" value="' + esc(cfg.cadRate ?? 4.8) + '" /></label></div>'
         + '</div>'
         + '<div class="row-b" style="margin-top:12px;flex-wrap:wrap;gap:8px">'
@@ -6824,7 +6901,7 @@
             + '<div class="row-b"><span class="sub b">📦 预估月 · FBM 运费自动扣减</span><span class="tag tag-wn tnum">' + k.totalFbmVolume + ' 单</span></div>'
             + '<div class="tnum" style="margin-top:6px"><span style="font-size:24px;font-weight:800;color:#B45309">-' + fRmb0(k.totalFbmDeductRmb) + '</span> <span class="sub">(-' + fWan(k.totalFbmDeductWan) + '万)</span></div>'
             + '<div class="sub tnum" style="margin-top:10px">预估月领星原毛利 <b>¥' + fWan(k.estRawProfitWan) + '万</b> → 扣运费后 <b class="tok">¥' + fWan(k.estProfitWan) + '万</b></div>'
-            + '<div class="sub" style="margin-top:3px">' + (cfg.fbmMode === 'fixed' ? ('固定单均：美¥' + cfg.fbmFixedUsRmb + ' / 加¥' + cfg.fbmFixedCaRmb) : ('按SKU毛重：美¥' + cfg.fbmUsPerKg + '/kg+¥' + cfg.fbmUsRegRmb + ' · 加¥' + cfg.fbmCaPerKg + '/kg+¥' + cfg.fbmCaRegRmb)) + '</div>'
+            + '<div class="sub" style="margin-top:3px">' + (isHistMode ? ('领星历史实收单价：美均¥' + histUsAvg + ' / 加均¥' + histCaAvg + (histSumG.months && histSumG.months.length ? (' (' + histSumG.months[0].slice(2) + '~' + histSumG.months[histSumG.months.length - 1].slice(2) + ')') : '')) : cfg.fbmMode === 'fixed' ? ('固定单均：美¥' + cfg.fbmFixedUsRmb + ' / 加¥' + cfg.fbmFixedCaRmb) : ('按SKU毛重：美¥' + cfg.fbmUsPerKg + '/kg+¥' + cfg.fbmUsRegRmb + ' · 加¥' + cfg.fbmCaPerKg + '/kg+¥' + cfg.fbmCaRegRmb)) + '</div>'
             + '</div>'))
 
         // Card 4: Pacing & Runway (or 4-Month Gap/Surplus on 2027)
@@ -7258,7 +7335,7 @@
             }).join('')
             + '</div>'
             + '<div class="row-b" style="background:#fff;padding:8px 10px;border-radius:8px;border:1px solid #FDE68A;margin-bottom:10px;flex-wrap:wrap;gap:8px">'
-            + '<div class="sub">自动按SKU毛重估算 FBM 运费：<b>' + fRmb0(m.fbmDetail.estFbmShipRmb) + '</b>' + (m.mfnLogisticsAlreadyRmb > 0 ? ('（领星内部另已计默认头程 ' + fRmb0(m.mfnLogisticsAlreadyRmb) + ' · 买家付FBM运费收入 ' + fRmb0(m.buyerShipRevRmb) + '）') : '') + '</div>'
+            + '<div class="sub">' + (isHistMode ? ('按领星历史实收单价核算 FBM 运费（命中 ' + (m.fbmDetail.histMatchedCount || 0) + '/' + items.length + ' 款实收）：') : '自动按公式估算 FBM 运费：') + '<b>' + fRmb0(m.fbmDetail.estFbmShipRmb) + '</b>' + (m.mfnLogisticsAlreadyRmb > 0 ? ('（领星内部另已计默认头程 ' + fRmb0(m.mfnLogisticsAlreadyRmb) + ' · 买家付FBM运费收入 ' + fRmb0(m.buyerShipRevRmb) + '）') : '') + '</div>'
             + '<div class="row-w" style="gap:6px">'
             + '<input id="gfbm_ov_' + m.ym + '" type="text" inputmode="decimal" class="ctl tnum" style="width:120px;padding:3px 7px" value="' + esc(m.fbmDetail.isManualOverride ? m.fbmDeductRmb : '') + '" placeholder="填实付运费(元)" />'
             + '<input id="gfbm_note_' + m.ym + '" class="ctl" style="width:130px;padding:3px 7px" value="' + esc(m.fbmDetail.overrideNote || '') + '" placeholder="运费账单备注" />'
@@ -7267,7 +7344,7 @@
             + '</div></div>'
             + (items.length ? (
               '<div class="tw" style="max-height:240px;background:#fff;border-radius:8px;border:1px solid #FDE68A"><table class="ct"><thead><tr>'
-              + '<th>SKU / 型号 / 品名</th><th>店铺/站点</th><th class="tnum">FBM件数</th><th class="tnum">本地毛重</th><th class="tnum">单件运费</th><th class="tnum">扣减FBM运费</th><th class="tnum">买家付运费收入</th><th class="tnum">领星原毛利</th>'
+              + '<th>SKU / 型号 / 品名</th><th>店铺/站点</th><th class="tnum">FBM件数</th><th class="tnum">本地毛重</th><th class="tnum">单件运费 / 来源</th><th class="tnum">扣减FBM运费</th><th class="tnum">买家付运费收入</th><th class="tnum">领星原毛利</th>'
               + '</tr></thead><tbody>'
               + items.map(function (it) {
                 return '<tr>'
@@ -7275,7 +7352,7 @@
                   + '<td><span class="tag ' + (it.site === 'CA' ? 'tag-wn' : 'tag-ac') + '">' + esc(it.shop) + '</span></td>'
                   + '<td class="tnum b">' + it.mfnVol + ' 件</td>'
                   + '<td class="tnum">' + it.weightG + ' g</td>'
-                  + '<td class="tnum">¥' + Number(it.unitFbmRmb).toFixed(2) + '</td>'
+                  + '<td class="tnum"><b>¥' + Number(it.unitFbmRmb).toFixed(2) + '</b>' + (it.fbmRateSrc ? ('<div class="sub" style="' + (it.isHistReal ? 'color:#0F766E' : '') + '">' + esc(it.fbmRateSrc) + '</div>') : '') + '</td>'
                   + '<td class="tnum b" style="color:#B45309">-' + fRmb0(it.netDeductRmb) + '</td>'
                   + '<td class="tnum tok">+' + fRmb0(it.mfnShipRevRmb) + '</td>'
                   + '<td class="tnum">' + fRmb0(it.rawGpRmb) + '</td></tr>';

@@ -661,14 +661,22 @@ export class GooseDataService {
    * from `get_profit_report_msku` over the last 3 calendar months (12h cache).
    */
   async fetchFbmHistFreight(shops = [], forceRefresh = false) {
+    const sidecarPath = path.join(DATA_DIR, 'fbm-hist-freight.json');
+    const writeSidecar = (payload) => {
+      try {
+        ensureDataDir();
+        fs.writeFileSync(sidecarPath, JSON.stringify(payload, null, 2), 'utf-8');
+      } catch {}
+    };
     const existing = this.cache.fbmHistFreightCache;
     const hasData = Boolean(existing?.bySiteAsin && Object.keys(existing.bySiteAsin).length > 0);
     if (!forceRefresh && hasData && this.isCacheUsable(existing.fetchedAtMs, 12 * 3600 * 1000)) {
+      if (!fs.existsSync(sidecarPath)) writeSidecar(existing);
       return existing;
     }
     const sids = (shops || []).map((s) => Number(s.sid)).filter((n) => Number.isFinite(n) && n > 0);
     if (!sids.length) {
-      return existing || { fetchedAtMs: 0, months: [], bySiteAsin: {}, bySiteSku: {}, bySiteModel: {}, siteAvg: { US: { unitRmb: 34.85, qty: 0 }, CA: { unitRmb: 32.33, qty: 0 } } };
+      return existing || { fetchedAtMs: 0, months: [], bySiteAsin: {}, bySiteSku: {}, bySiteModel: {}, siteAvg: { US: { unitRmb: 37.16, qty: 0 }, CA: { unitRmb: 32.17, qty: 0 } } };
     }
     const today = new Date();
     const curY = today.getUTCFullYear();
@@ -751,12 +759,13 @@ export class GooseDataService {
         bySiteSku: toObj(accSku),
         bySiteModel: toObj(accModel),
         siteAvg: {
-          US: { unitRmb: accSite.US.q > 0 ? Math.round((accSite.US.cost / accSite.US.q) * 100) / 100 : 34.85, qty: accSite.US.q },
-          CA: { unitRmb: accSite.CA.q > 0 ? Math.round((accSite.CA.cost / accSite.CA.q) * 100) / 100 : 32.33, qty: accSite.CA.q },
+          US: { unitRmb: accSite.US.q > 0 ? Math.round((accSite.US.cost / accSite.US.q) * 100) / 100 : 37.16, qty: accSite.US.q },
+          CA: { unitRmb: accSite.CA.q > 0 ? Math.round((accSite.CA.cost / accSite.CA.q) * 100) / 100 : 32.17, qty: accSite.CA.q },
         },
       };
       this.cache.fbmHistFreightCache = payload;
       writeCacheFile(this.cache);
+      writeSidecar(payload);
       return payload;
     }
     return existing || {
@@ -765,7 +774,7 @@ export class GooseDataService {
       bySiteAsin: {},
       bySiteSku: {},
       bySiteModel: {},
-      siteAvg: { US: { unitRmb: 34.85, qty: 0 }, CA: { unitRmb: 32.33, qty: 0 } },
+      siteAvg: { US: { unitRmb: 37.16, qty: 0 }, CA: { unitRmb: 32.17, qty: 0 } },
     };
   }
 

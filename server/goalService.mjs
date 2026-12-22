@@ -10,6 +10,8 @@ import {
 
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const GOALS_FILE = path.join(DATA_DIR, 'cct-goals.json');
+const FBM_HIST_FILE = path.join(DATA_DIR, 'fbm-hist-freight.json');
+const DATA_CACHE_FILE = path.join(DATA_DIR, 'cache.json');
 
 const CA_SIDS = new Set(['5846', '7205']);
 const SHOP_NAMES = {
@@ -34,14 +36,15 @@ export const DEFAULT_GOALS_STATE = {
     localDir: 'E:\\资料\\业绩',
     usdRate: 6.7,
     cadRate: 4.8,
-    fbmMode: 'by_weight', // 'by_weight' | 'fixed'
+    fbmMode: 'lingxing_hist', // 'lingxing_hist' | 'by_weight' | 'fixed'
+    fbmModeHistMigrated: true,
     fbmUsPerKg: 90,
     fbmUsRegRmb: 18,
     fbmCaPerKg: 105,
     fbmCaRegRmb: 20,
     defaultWeightG: 140,
-    fbmFixedUsRmb: 30.6,
-    fbmFixedCaRmb: 34.7,
+    fbmFixedUsRmb: 37.16,
+    fbmFixedCaRmb: 32.17,
     deductExistingMfnLog: false, // false = conservative full FBM freight deduction; true = subtract |mfn_logistics_costs| (~¥3/unit)
     commissionLagMonths: 2,
   },
@@ -129,13 +132,27 @@ export function loadGoalsStore() {
         if (mt['2'] && mt['2'].seasonNote === '无月度指标') mt['2'].seasonNote = '入职前（3.22入职·不计入）';
         if (mt['3'] && mt['3'].seasonNote && mt['3'].seasonNote.startsWith('无月度指标')) mt['3'].seasonNote = '3.22入职起算（3.22–3.31计入累计）';
       }
+      const mergedCfg = {
+        ...DEFAULT_GOALS_STATE.config,
+        ...(parsed.config || {}),
+      };
+      // One-time auto-upgrade from legacy weight-formula default to Lingxing real historical FBM charges
+      if (!parsed.config?.fbmModeHistMigrated) {
+        if (!parsed.config?.fbmMode || parsed.config.fbmMode === 'by_weight') {
+          mergedCfg.fbmMode = 'lingxing_hist';
+        }
+        if (!parsed.config?.fbmFixedUsRmb || Number(parsed.config.fbmFixedUsRmb) === 30.6) {
+          mergedCfg.fbmFixedUsRmb = 37.16;
+        }
+        if (!parsed.config?.fbmFixedCaRmb || Number(parsed.config.fbmFixedCaRmb) === 34.7) {
+          mergedCfg.fbmFixedCaRmb = 32.17;
+        }
+        mergedCfg.fbmModeHistMigrated = true;
+      }
       return {
         ...structuredClone(DEFAULT_GOALS_STATE),
         ...parsed,
-        config: {
-          ...DEFAULT_GOALS_STATE.config,
-          ...(parsed.config || {}),
-        },
+        config: mergedCfg,
         years: mergedYears,
         settlements: parsed.settlements || {},
         lingxingCache: parsed.lingxingCache || {},
@@ -152,6 +169,57 @@ export function loadGoalsStore() {
 export function saveGoalsStore(store) {
   ensureDir();
   fs.writeFileSync(GOALS_FILE, JSON.stringify(store, null, 2), 'utf-8');
+}
+
+const DEFAULT_FBM_HIST = {
+  fetchedAtMs: 0,
+  months: [],
+  bySiteAsin: {},
+  bySiteSku: {},
+  bySiteModel: {},
+  siteAvg: { US: { unitRmb: 37.16, qty: 0 }, CA: { unitRmb: 32.17, qty: 0 } },
+};
+
+let _fbmHistMem = { mtimeMs: -1, data: DEFAULT_FBM_HIST };
+
+export function loadFbmHistFreight() {
+  try {
+    if (fs.existsSync(FBM_HIST_FILE)) {
+      const st = fs.statSync(FBM_HIST_FILE);
+      if (st.mtimeMs === _fbmHistMem.mtimeMs && _fbmHistMem.data) {
+        return _fbmHistMem.data;
+      }
+      const parsed = JSON.parse(fs.readFileSync(FBM_HIST_FILE, 'utf-8'));
+      if (parsed && typeof parsed === 'object') {
+        _fbmHistMem = { mtimeMs: st.mtimeMs, data: { ...DEFAULT_FBM_HIST, ...parsed } };
+        return _fbmHistMem.data;
+      }
+    }
+    // Bootstrap from data/cache.json once if sidecar hasn't been written yet
+    if (fs.existsSync(DATA_CACHE_FILE)) {
+      const st = fs.statSync(DATA_CACHE_FILE);
+      if (st.mtimeMs === _fbmHistMem.mtimeMs && _fbmHistMem.data) {
+        return _fbmHistMem.data;
+      }
+      const raw = JSON.parse(fs.readFileSync(DATA_CACHE_FILE, 'utf-8'));
+      const h = raw?.fbmHistFreightCache;
+      if (h && typeof h === 'object' && h.bySiteAsin && Object.keys(h.bySiteAsin).length > 0) {
+        const merged = { ...DEFAULT_FBM_HIST, ...h };
+        try {
+          ensureDir();
+          fs.writeFileSync(FBM_HIST_FILE, JSON.stringify(merged, null, 2), 'utf-8');
+          const stNew = fs.statSync(FBM_HIST_FILE);
+          _fbmHistMem = { mtimeMs: stNew.mtimeMs, data: merged };
+        } catch {
+          _fbmHistMem = { mtimeMs: st.mtimeMs, data: merged };
+        }
+        return merged;
+      }
+    }
+  } catch (err) {
+    console.warn('[goalService] Failed to read fbm-hist-freight.json:', err.message);
+  }
+  return DEFAULT_FBM_HIST;
 }
 
 function buildWeightLookup(dataService) {
@@ -185,15 +253,44 @@ function lookupSkuWeightG(localSku, model, weightMap, defaultWeightG = 140) {
   return Number(defaultWeightG) || 140;
 }
 
-function calcUnitFbmRmb(site, weightG, cfg) {
+function resolveUnitFbmRmb(it, cfg, fbmHist) {
+  const site = it.site === 'CA' ? 'CA' : 'US';
   const isCA = site === 'CA';
-  if (cfg.fbmMode === 'fixed') {
-    return isCA ? Number(cfg.fbmFixedCaRmb || 34.7) : Number(cfg.fbmFixedUsRmb || 30.6);
-  }
-  const kg = Math.max(0.05, (Number(weightG) || Number(cfg.defaultWeightG) || 140) / 1000);
+  const kg = Math.max(0.05, (Number(it.weightG) || Number(cfg.defaultWeightG) || 140) / 1000);
   const perKg = isCA ? Number(cfg.fbmCaPerKg || 105) : Number(cfg.fbmUsPerKg || 90);
   const reg = isCA ? Number(cfg.fbmCaRegRmb || 20) : Number(cfg.fbmUsRegRmb || 18);
-  return round(kg * perKg + reg, 2);
+  const formulaRmb = round(kg * perKg + reg, 2);
+
+  if (cfg.fbmMode === 'fixed') {
+    const fixedVal = isCA ? Number(cfg.fbmFixedCaRmb || 32.17) : Number(cfg.fbmFixedUsRmb || 37.16);
+    return { unitRmb: round(fixedVal, 2), rateSrc: '固定单均', isHistReal: false };
+  }
+  if (cfg.fbmMode === 'by_weight') {
+    return { unitRmb: formulaRmb, rateSrc: '毛重公式', isHistReal: false };
+  }
+
+  // Default: 'lingxing_hist' — exact per-SKU historical Lingxing charges, fallback to max(weight formula, site historical avg)
+  const hist = fbmHist || DEFAULT_FBM_HIST;
+  const asin = String(it.asin || '').trim();
+  const lsku = String(it.localSku || '').trim().toUpperCase();
+  const mod = String(it.model || '').trim().toUpperCase();
+  const hitAsin = asin ? hist.bySiteAsin?.[`${site}:${asin}`] : null;
+  if (hitAsin && Number(hitAsin.unitRmb) > 0) {
+    return { unitRmb: round(hitAsin.unitRmb, 2), rateSrc: `领星实收(${hitAsin.qty}单)`, isHistReal: true };
+  }
+  const hitSku = lsku ? hist.bySiteSku?.[`${site}:${lsku}`] : null;
+  if (hitSku && Number(hitSku.unitRmb) > 0) {
+    return { unitRmb: round(hitSku.unitRmb, 2), rateSrc: `领星实收(${hitSku.qty}单)`, isHistReal: true };
+  }
+  const hitMod = mod ? hist.bySiteModel?.[`${site}:${mod}`] : null;
+  if (hitMod && Number(hitMod.unitRmb) > 0) {
+    return { unitRmb: round(hitMod.unitRmb, 2), rateSrc: `领星同款(${hitMod.qty}单)`, isHistReal: true };
+  }
+  const siteFloor = Number(hist.siteAvg?.[site]?.unitRmb || (isCA ? 32.17 : 37.16));
+  if (formulaRmb >= siteFloor) {
+    return { unitRmb: formulaRmb, rateSrc: '重货公式', isHistReal: false };
+  }
+  return { unitRmb: round(siteFloor, 2), rateSrc: '领星站均兜底', isHistReal: false };
 }
 
 function isMonthBeforeStart(year, month, effectiveStartDate = '') {
@@ -413,7 +510,7 @@ export async function fetchLingxingMonthProfit(dataService, year, month, cfg, ef
   };
 }
 
-function evaluateFbmForMonth(lx, cfg, fbmOverride) {
+function evaluateFbmForMonth(lx, cfg, fbmOverride, fbmHist) {
   if (!lx) {
     return {
       estFbmShipRmb: 0,
@@ -422,16 +519,22 @@ function evaluateFbmForMonth(lx, cfg, fbmOverride) {
       overrideNote: fbmOverride?.note || '',
       fbmItemsCalc: [],
       avgUnitFbmRmb: 0,
+      histMatchedCount: 0,
     };
   }
+  let histMatchedCount = 0;
   const fbmItemsCalc = (lx.fbmItems || []).map((it) => {
-    const unitRmb = calcUnitFbmRmb(it.site, it.weightG, cfg);
+    const resolved = resolveUnitFbmRmb(it, cfg, fbmHist);
+    const unitRmb = resolved.unitRmb;
+    if (resolved.isHistReal) histMatchedCount += 1;
     const grossShip = round(it.mfnVol * unitRmb, 2);
     const offset = cfg.deductExistingMfnLog ? Number(it.mfnLogAlreadyRmb || 0) : 0;
     const netDeduct = round(Math.max(0, grossShip - offset), 2);
     return {
       ...it,
       unitFbmRmb: unitRmb,
+      fbmRateSrc: resolved.rateSrc,
+      isHistReal: resolved.isHistReal,
       estFbmShipRmb: grossShip,
       netDeductRmb: netDeduct,
     };
@@ -451,11 +554,13 @@ function evaluateFbmForMonth(lx, cfg, fbmOverride) {
     overrideNote: hasOverride ? (fbmOverride.note || '') : '',
     fbmItemsCalc,
     avgUnitFbmRmb,
+    histMatchedCount,
   };
 }
 
 export function buildYearSummary(yearInput = 2026) {
   const store = loadGoalsStore();
+  const fbmHist = loadFbmHistFreight();
   const year = String(yearInput || 2026);
   const yearCfg = store.years[year] || {
     year: Number(year),
@@ -526,7 +631,7 @@ export function buildYearSummary(yearInput = 2026) {
     const lxStaleRange = Boolean(lxRaw && expectedRange.startDate && lxRaw.startDate && lxRaw.startDate < expectedRange.startDate);
     const lx = lxRaw;
     const fbmOverride = preOnboard ? null : (store.fbmOverrides?.[ym] || null);
-    const fbmCalc = evaluateFbmForMonth(lx, cfg, fbmOverride);
+    const fbmCalc = evaluateFbmForMonth(lx, cfg, fbmOverride, fbmHist);
 
     let source = preOnboard ? 'pre_onboard' : 'empty'; // 'pre_onboard' | 'excel' | 'lingxing_est' | 'empty'
     let salesRmb = 0;
@@ -657,6 +762,7 @@ export function buildYearSummary(yearInput = 2026) {
         overrideNote: fbmCalc.overrideNote,
         estFbmShipRmb: fbmCalc.estFbmShipRmb,
         avgUnitFbmRmb: fbmCalc.avgUnitFbmRmb,
+        histMatchedCount: fbmCalc.histMatchedCount || 0,
         items: fbmCalc.fbmItemsCalc,
       },
       lxCompare,
@@ -702,6 +808,11 @@ export function buildYearSummary(yearInput = 2026) {
       modelRef: yearCfg.modelRef || null,
     },
     config: store.config,
+    fbmHistSummary: {
+      months: fbmHist.months || [],
+      US: fbmHist.siteAvg?.US || { unitRmb: 37.16, qty: 0 },
+      CA: fbmHist.siteAvg?.CA || { unitRmb: 32.17, qty: 0 },
+    },
     seasonPlan: store.seasonPlans?.[year] || null,
     kpis: {
       totalSalesWan,
@@ -1044,7 +1155,10 @@ export function updateGoalsConfig(body = {}) {
     if (c.localDir !== undefined) store.config.localDir = String(c.localDir).trim();
     if (c.usdRate !== undefined && Number(c.usdRate) > 0) store.config.usdRate = Number(c.usdRate);
     if (c.cadRate !== undefined && Number(c.cadRate) > 0) store.config.cadRate = Number(c.cadRate);
-    if (c.fbmMode === 'by_weight' || c.fbmMode === 'fixed') store.config.fbmMode = c.fbmMode;
+    if (c.fbmMode === 'lingxing_hist' || c.fbmMode === 'by_weight' || c.fbmMode === 'fixed') {
+      store.config.fbmMode = c.fbmMode;
+      store.config.fbmModeHistMigrated = true;
+    }
     if (c.fbmUsPerKg !== undefined && Number(c.fbmUsPerKg) >= 0) store.config.fbmUsPerKg = Number(c.fbmUsPerKg);
     if (c.fbmUsRegRmb !== undefined && Number(c.fbmUsRegRmb) >= 0) store.config.fbmUsRegRmb = Number(c.fbmUsRegRmb);
     if (c.fbmCaPerKg !== undefined && Number(c.fbmCaPerKg) >= 0) store.config.fbmCaPerKg = Number(c.fbmCaPerKg);
