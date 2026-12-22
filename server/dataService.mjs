@@ -656,6 +656,119 @@ export class GooseDataService {
     return existing || { fetchedAtMs: 0, bySidAsin: {}, bySiteModel: {} };
   }
 
+  /**
+   * Fetch real historical Lingxing FBM shipping charges (`cgOtherCostsTotal` / `fbmSalesQuantity`)
+   * from `get_profit_report_msku` over the last 3 calendar months (12h cache).
+   */
+  async fetchFbmHistFreight(shops = [], forceRefresh = false) {
+    const existing = this.cache.fbmHistFreightCache;
+    const hasData = Boolean(existing?.bySiteAsin && Object.keys(existing.bySiteAsin).length > 0);
+    if (!forceRefresh && hasData && this.isCacheUsable(existing.fetchedAtMs, 12 * 3600 * 1000)) {
+      return existing;
+    }
+    const sids = (shops || []).map((s) => Number(s.sid)).filter((n) => Number.isFinite(n) && n > 0);
+    if (!sids.length) {
+      return existing || { fetchedAtMs: 0, months: [], bySiteAsin: {}, bySiteSku: {}, bySiteModel: {}, siteAvg: { US: { unitRmb: 34.85, qty: 0 }, CA: { unitRmb: 32.33, qty: 0 } } };
+    }
+    const today = new Date();
+    const curY = today.getUTCFullYear();
+    const curM = today.getUTCMonth() + 1;
+    const todayYmd = today.toISOString().slice(0, 10);
+    const ranges = [];
+    for (let delta = 2; delta >= 0; delta--) {
+      const d = new Date(Date.UTC(curY, curM - 1 - delta, 1));
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      const ym = `${y}-${String(m).padStart(2, '0')}`;
+      const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const startDate = `${ym}-01`;
+      const monthEnd = `${ym}-${String(lastDay).padStart(2, '0')}`;
+      ranges.push({ ym, startDate, endDate: monthEnd > todayYmd ? todayYmd : monthEnd });
+    }
+
+    const accAsin = new Map();
+    const accSku = new Map();
+    const accModel = new Map();
+    const accSite = { US: { q: 0, cost: 0 }, CA: { q: 0, cost: 0 } };
+    let fetchedRows = 0;
+
+    try {
+      for (const rg of ranges) {
+        for (let offset = 0; offset < 800; offset += 200) {
+          const res = await this.client.action('get_profit_report_msku', {
+            sids,
+            startDate: rg.startDate,
+            endDate: rg.endDate,
+            currencyCode: 'CNY',
+            offset,
+            length: 200,
+          }).catch(() => null);
+          const recs = res?.records || res?.data?.records || res?.data?.list || [];
+          fetchedRows += recs.length;
+          for (const r of recs) {
+            const fbmQ = Number(r.fbmSalesQuantity || 0);
+            const otherCost = Math.abs(Number(r.cgOtherCostsTotal || 0));
+            if (!(fbmQ > 0 && otherCost > 0)) continue;
+            const site = String(r.countryCode || '').toUpperCase() === 'CA' || /CA/i.test(String(r.storeName || '')) ? 'CA' : 'US';
+            accSite[site].q += fbmQ;
+            accSite[site].cost += otherCost;
+            const bump = (map, key) => {
+              if (!key) return;
+              const prev = map.get(key) || { q: 0, cost: 0 };
+              prev.q += fbmQ;
+              prev.cost += otherCost;
+              map.set(key, prev);
+            };
+            const asin = String(r.asin || '').trim();
+            const lsku = String(r.localSku || '').trim().toUpperCase();
+            const mod = String(r.model || '').trim().toUpperCase();
+            if (asin) bump(accAsin, `${site}:${asin}`);
+            if (lsku) bump(accSku, `${site}:${lsku}`);
+            if (mod) bump(accModel, `${site}:${mod}`);
+          }
+          if (recs.length < 200) break;
+        }
+      }
+    } catch (err) {
+      console.warn('[dataService] fetchFbmHistFreight warning:', err.message);
+    }
+
+    const toObj = (map) => {
+      const o = {};
+      for (const [k, v] of map.entries()) {
+        if (v.q > 0 && v.cost > 0) {
+          o[k] = { unitRmb: Math.round((v.cost / v.q) * 100) / 100, qty: v.q, costRmb: Math.round(v.cost * 100) / 100 };
+        }
+      }
+      return o;
+    };
+
+    if (fetchedRows > 0 && (accSite.US.q > 0 || accSite.CA.q > 0)) {
+      const payload = {
+        fetchedAtMs: Date.now(),
+        months: ranges.map((x) => x.ym),
+        bySiteAsin: toObj(accAsin),
+        bySiteSku: toObj(accSku),
+        bySiteModel: toObj(accModel),
+        siteAvg: {
+          US: { unitRmb: accSite.US.q > 0 ? Math.round((accSite.US.cost / accSite.US.q) * 100) / 100 : 34.85, qty: accSite.US.q },
+          CA: { unitRmb: accSite.CA.q > 0 ? Math.round((accSite.CA.cost / accSite.CA.q) * 100) / 100 : 32.33, qty: accSite.CA.q },
+        },
+      };
+      this.cache.fbmHistFreightCache = payload;
+      writeCacheFile(this.cache);
+      return payload;
+    }
+    return existing || {
+      fetchedAtMs: 0,
+      months: ranges.map((x) => x.ym),
+      bySiteAsin: {},
+      bySiteSku: {},
+      bySiteModel: {},
+      siteAvg: { US: { unitRmb: 34.85, qty: 0 }, CA: { unitRmb: 32.33, qty: 0 } },
+    };
+  }
+
   async fetchRawSnapshot({ sid, profileId, currency = 'USD', days = 30, forceRefresh = false }) {
     const cacheKey = `${sid}_${days}_v4`;
     const existing = this.cache.snapshots?.[cacheKey];
@@ -1202,7 +1315,7 @@ export class GooseDataService {
     if (useStaleDiskNow) this._preferDiskCache = true;
 
     let shops, gigaUs, gigaCa, igUs, igCa, allSids;
-    let allListings, allShipments, localProducts, purchaseReport, localStock, purchaseOrders, cumSales;
+    let allListings, allShipments, localProducts, purchaseReport, localStock, purchaseOrders, cumSales, fbmHist;
     let usRaw, caRaw, igUsPerf, igCaPerf, igUsAds, igCaAds;
     try {
       // During 30-min background auto-sync, keep slow static catalogs (shops/localProducts/cumSales) on their 6h/12h TTL
@@ -1227,6 +1340,7 @@ export class GooseDataService {
       localStock = await this.fetchLocalWarehouseStock(refreshLive);
       purchaseOrders = await this.fetchPurchaseOrders(refreshLive);
       cumSales = await this.fetchCumulativeSales(shops, refreshStatic);
+      fbmHist = await this.fetchFbmHistFreight(shops, refreshStatic);
       report('拉取 Giga US 7/14/30天利润与广告...', 45);
       usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh: refreshLive }) : null;
       report('拉取 Giga CA 7/14/30天利润与广告...', 66);
@@ -1331,6 +1445,33 @@ export class GooseDataService {
       const modU = String(model || extractModelCode(msku) || '').trim().toUpperCase();
       if (modU && weightByModel.has(modU)) return { weightG: weightByModel.get(modU), weightSrc: 'model' };
       return { weightG: 140, weightSrc: 'default' };
+    };
+
+    const lookupFbmHistRmb = (site = 'US', asin = '', localSku = '', msku = '', model = '') => {
+      const s = site === 'CA' ? 'CA' : 'US';
+      const byA = fbmHist?.bySiteAsin || {};
+      const byS = fbmHist?.bySiteSku || {};
+      const byM = fbmHist?.bySiteModel || {};
+      if (asin && byA[`${s}:${asin}`]) {
+        const hit = byA[`${s}:${asin}`];
+        return { unitRmb: hit.unitRmb, qty: hit.qty, src: 'asin' };
+      }
+      const trySkus = [
+        String(localSku || '').trim().toUpperCase(),
+        String(msku || '').trim().toUpperCase().replace(/^(CCT|GKY)[_-]/, '').replace(/-IG$|-FBM$|-\d+$/g, ''),
+      ].filter(Boolean);
+      for (const sk of trySkus) {
+        if (byS[`${s}:${sk}`]) {
+          const hit = byS[`${s}:${sk}`];
+          return { unitRmb: hit.unitRmb, qty: hit.qty, src: 'sku' };
+        }
+      }
+      const modU = String(model || extractModelCode(msku) || '').trim().toUpperCase();
+      if (modU && byM[`${s}:${modU}`]) {
+        const hit = byM[`${s}:${modU}`];
+        return { unitRmb: hit.unitRmb, qty: hit.qty, src: 'model' };
+      }
+      return { unitRmb: 0, qty: 0, src: '' };
     };
 
     // Index raw orderProfit rows by ASIN and extract exact FBM metrics (only populated when mfn_volume > 0)
@@ -1477,11 +1618,13 @@ export class GooseDataService {
         const locSkuHint = (fbm30?.localSku || fbm14?.localSku || fbm7?.localSku || lm?.r?.local_sku || '');
         const modCode = extractModelCode(p.msku, p.model);
         const wtInfo = lookupWeightG(locSkuHint, p.msku, modCode);
+        const fhInfo = lookupFbmHistRmb(site, p.asin, locSkuHint, p.msku, modCode);
         return {
           asin: p.asin, store: 'Giga', site, currency: p.currency, sym, img: imgUrl,
           msku: p.msku, model: modCode, mNum: extractModelNum(p.msku, p.model),
           letterCode: extractLetterCode(p.msku),
           weightG: wtInfo.weightG, weightSrc: wtInfo.weightSrc,
+          fbmHistUnitRmb: fhInfo.unitRmb, fbmHistQty: fhInfo.qty, fbmHistSrc: fhInfo.src,
           principal: p.principal, title: (p.title || '').slice(0, 72), amazonUrl: p.amazonUrl,
           seasonId: p.seasonId, seasonName: p.seasonName, seasonColor: p.seasonColor,
           isEvergreen: Boolean(p.isEvergreen), daysToPeakEnd: p.isEvergreen ? 999 : (sw.daysToPeakEnd ?? 999),
@@ -1514,12 +1657,15 @@ export class GooseDataService {
         if (info.hasImg && inb === 0 && info.avail === 0 && !fw.isFuture2to7m && !fbm30 && !fbm14 && !fbm7) continue;
         const sw = computeSeasonWindow(seasonObj, today);
         const modCode = extractModelCode(r.msku);
-        const wtInfo = lookupWeightG(fbm30?.localSku || fbm14?.localSku || r.local_sku || '', r.msku, modCode);
+        const locHint2 = fbm30?.localSku || fbm14?.localSku || r.local_sku || '';
+        const wtInfo = lookupWeightG(locHint2, r.msku, modCode);
+        const fhInfo = lookupFbmHistRmb(site, r.asin, locHint2, r.msku, modCode);
         products.push({
           asin: r.asin, store: 'Giga', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
           msku: r.msku, model: modCode, mNum: extractModelNum(r.msku),
           letterCode: extractLetterCode(r.msku),
           weightG: wtInfo.weightG, weightSrc: wtInfo.weightSrc,
+          fbmHistUnitRmb: fhInfo.unitRmb, fbmHistQty: fhInfo.qty, fbmHistSrc: fhInfo.src,
           principal: resolvePrincipal(r.principal_realname, r.msku),
           title: String(r.item_name || r.msku).slice(0, 72), amazonUrl: `https://www.${domain}/dp/${r.asin}`,
           seasonId: seasonObj.id, seasonName: seasonObj.name, seasonColor: seasonObj.color,
@@ -1598,12 +1744,15 @@ export class GooseDataService {
             : { code: 'PREP', label: '📦 InGozen新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', preAdM: 0, unitPre: 0, promoPhase: false, promoTag: '', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' };
 
           const modCode = extractModelCode(r.msku);
-          const wtInfo = lookupWeightG(d30.fbm?.localSku || d14.fbm?.localSku || d7.fbm?.localSku || r.local_sku || '', r.msku, modCode);
+          const locHint3 = d30.fbm?.localSku || d14.fbm?.localSku || d7.fbm?.localSku || r.local_sku || '';
+          const wtInfo = lookupWeightG(locHint3, r.msku, modCode);
+          const fhInfo = lookupFbmHistRmb(site, r.asin, locHint3, r.msku, modCode);
           products.push({
             asin: r.asin, store: 'InGozen', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
             msku: r.msku, model: modCode, mNum: extractModelNum(r.msku),
             letterCode: extractLetterCode(r.msku),
             weightG: wtInfo.weightG, weightSrc: wtInfo.weightSrc,
+            fbmHistUnitRmb: fhInfo.unitRmb, fbmHistQty: fhInfo.qty, fbmHistSrc: fhInfo.src,
             principal: resolvePrincipal(r.principal_realname, r.msku),
             title: String(r.item_name || r.msku).slice(0, 72), amazonUrl: `https://www.${domain}/dp/${r.asin}`,
             seasonId: seasonObj.id, seasonName: seasonObj.name, seasonColor: seasonObj.color,
@@ -2862,6 +3011,11 @@ export class GooseDataService {
       fromCache: Boolean(!forceRefresh && usRaw?.fromCache && caRaw?.fromCache),
       pricingCatalog,
       inventoryLedger,
+      fbmHistSummary: {
+        US: fbmHist?.siteAvg?.US || { unitRmb: 34.85, qty: 0 },
+        CA: fbmHist?.siteAvg?.CA || { unitRmb: 32.33, qty: 0 },
+        months: fbmHist?.months || [],
+      },
       us: usPack,
       ca: caPack,
     };
