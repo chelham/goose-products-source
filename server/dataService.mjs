@@ -1295,13 +1295,87 @@ export class GooseDataService {
     };
     const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
     const r1 = (n) => Math.round(Number(n || 0) * 10) / 10;
-    const packWin = (w) => ({
-      vol: w?.vol || 0, amt: r2(w?.amt), op: r2(w?.orderProfit), om: r1(w?.orderMargin),
-      preM: r1(w?.preAdMargin), uPre: r2(w?.unitPreAd),
-      cvr: r1(w?.cvr), tacos: r1(w?.tacos), vel: r2(w?.dailyVel),
-      ctr: r2(w?.ctr), nat: r1(w?.natRate), prc: r2(w?.price), impr: w?.impressions || 0,
-      sess: w?.sessions || 0, cl: w?.clicks || 0, spn: r2(w?.spend),
-    });
+    const packWin = (w, fbm = null) => {
+      const obj = {
+        vol: w?.vol || 0, amt: r2(w?.amt), op: r2(w?.orderProfit), om: r1(w?.orderMargin),
+        preM: r1(w?.preAdMargin), uPre: r2(w?.unitPreAd),
+        cvr: r1(w?.cvr), tacos: r1(w?.tacos), vel: r2(w?.dailyVel),
+        ctr: r2(w?.ctr), nat: r1(w?.natRate), prc: r2(w?.price), impr: w?.impressions || 0,
+        sess: w?.sessions || 0, cl: w?.clicks || 0, spn: r2(w?.spend),
+      };
+      if (fbm) obj.fbm = fbm;
+      return obj;
+    };
+
+    // Build SKU/Model gross weight map (in grams) for exact FBM shipping cost calculation
+    const weightBySku = new Map();
+    const weightByModel = new Map();
+    for (const lp of (this.cache?.localProductsCache?.list || [])) {
+      let wt = Number(lp.cg_product_gross_weight || 0);
+      if (String(lp.cg_product_gross_weight_unit || 'g').toLowerCase() === 'kg') wt *= 1000;
+      if (!(wt > 0)) continue;
+      wt = Math.round(wt);
+      const skuU = String(lp.sku || '').trim().toUpperCase();
+      const modU = String(lp.model || '').trim().toUpperCase();
+      if (skuU) weightBySku.set(skuU, wt);
+      if (modU) weightByModel.set(modU, Math.max(wt, weightByModel.get(modU) || 0));
+    }
+    const lookupWeightG = (localSku = '', msku = '', model = '') => {
+      const tryKeys = [
+        String(localSku || '').trim().toUpperCase(),
+        String(msku || '').trim().toUpperCase().replace(/^(CCT|GKY)[_-]/, '').replace(/-IG$|-FBM$|-\d+$/g, ''),
+      ].filter(Boolean);
+      for (const k of tryKeys) {
+        if (weightBySku.has(k)) return { weightG: weightBySku.get(k), weightSrc: 'sku' };
+      }
+      const modU = String(model || extractModelCode(msku) || '').trim().toUpperCase();
+      if (modU && weightByModel.has(modU)) return { weightG: weightByModel.get(modU), weightSrc: 'model' };
+      return { weightG: 140, weightSrc: 'default' };
+    };
+
+    // Index raw orderProfit rows by ASIN and extract exact FBM metrics (only populated when mfn_volume > 0)
+    const indexOpByAsin = (arr) => {
+      const m = new Map();
+      for (const row of arr || []) {
+        const a = (Array.isArray(row.asin_list) && row.asin_list[0]) || (Array.isArray(row.asins) && row.asins[0]?.asin) || row.asin || row.relation_key;
+        if (a) m.set(a, row);
+      }
+      return m;
+    };
+    const extractFbmWin = (op) => {
+      if (!op) return null;
+      const mfnV = Number(op.mfn_volume || 0);
+      if (!(mfnV > 0)) return null;
+      const afnV = Number(op.afn_volume || 0);
+      const pure = afnV === 0;
+      const mfnAmt = r2(op.mfn_amount || 0);
+      const mfnShipRev = r2(op.mfn_shipping_cost || 0);
+      const fbmRev = r2(mfnAmt + mfnShipRev);
+      const totNet = r2(Number(op.net_amount || 0) || (Number(op.amount || 0) + Number(op.shipping_cost || 0)));
+      const share = pure ? 1 : (totNet > 0 ? Math.min(1, fbmRev / totNet) : (mfnV / Math.max(1, mfnV + afnV)));
+      const mfnPur = r2(Math.abs(Number(op.mfn_purchase_costs || 0)) || (mfnV * Math.abs(Number(op.avg_purchase_costs || 0))));
+      const mfnLog = r2(Math.abs(Number(op.mfn_logistics_costs || 0)));
+      const totSpend = r2(Math.abs(Number(op.spend || 0)) || (Math.abs(Number(op.ads_sp_cost || 0)) + Math.abs(Number(op.ads_sd_cost || 0)) + Math.abs(Number(op.ads_sb_cost || 0)) + Math.abs(Number(op.shared_cost_of_advertising || 0))));
+      const fbmSpend = r2(pure ? totSpend : totSpend * share);
+      const sellFeeAbs = Math.abs(Number(op.selling_fee || 0));
+      const sellFeeRate = totNet > 0 && sellFeeAbs > 0 ? Math.min(0.24, Math.max(0.10, sellFeeAbs / totNet)) : 0.15;
+      const fbmComm = r2(pure && sellFeeAbs > 0 ? sellFeeAbs : fbmRev * sellFeeRate);
+      const totRef = Math.abs(Number(op.refund_amount || 0)) + Math.abs(Number(op.promotion_discount || 0)) + Math.abs(Number(op.promotion_fee || 0));
+      const fbmRef = r2(pure ? totRef : totRef * share);
+      const lxGp = r2(Number(op.gross_profit || 0));
+      const lxOm = r1(Number(op.net_gross_margin || op.gross_margin || 0) * 100);
+      const localSku = (Array.isArray(op.local_infos) && op.local_infos[0]?.local_sku)
+        || (Array.isArray(op.price_list) && op.price_list[0]?.local_sku)
+        || '';
+      return {
+        mfnV, afnV, pure, mfnAmt, mfnShipRev, fbmRev,
+        mfnPur, mfnLog, sellFeeRate: Math.round(sellFeeRate * 1000) / 1000,
+        fbmComm, fbmRef, fbmSpend, lxGp, lxOm, totSpend, totNet,
+        share: Math.round(share * 1000) / 1000,
+        localSku,
+      };
+    };
+
     const classifyExtra = (title) => {
       const t = String(title || '').toLowerCase();
       if (/mardi gras|carnival/.test(t)) return cfg.seasons.find((s) => s.id === 'spring') || cfg.seasons[0];
@@ -1320,6 +1394,13 @@ export class GooseDataService {
       const gigaShipIdx = indexShipmentsByAsin({ rawShipments: allShipments, sid: gigaSid, freightTracks, today });
       const igShipIdx = igSid ? indexShipmentsByAsin({ rawShipments: allShipments, sid: igSid, freightTracks, today }) : { byAsin: new Map(), flatShipments: [] };
 
+      // Raw Giga 7/14/30d orderProfit maps for exact FBM breakdown
+      const gigaSnap = this.cache?.snapshots?.[`${gigaSid}_30_v4`]
+        || Object.values(this.cache?.snapshots || {}).find((s) => String(s?.sid) === String(gigaSid));
+      const gOp7M = indexOpByAsin(gigaSnap?.raw?.op7 || []);
+      const gOp14M = indexOpByAsin(gigaSnap?.raw?.op14 || []);
+      const gOp30M = indexOpByAsin(gigaSnap?.raw?.orderProfitList || []);
+
       const products = d.products.map((p) => {
         const lm = listAgg.get(`${gigaSid}_${p.asin}`);
         const hasMainImg = lm ? lm.hasImg : Boolean(p.image);
@@ -1337,16 +1418,23 @@ export class GooseDataService {
         const realPur = r2(p.windows?.d30?.avgCost || p.windows?.d14?.avgCost || p.supply?.purchaseCost || 0);
         const realLog = r2(p.windows?.d30?.avgLog || p.windows?.d14?.avgLog || p.supply?.seaFreight || 0);
         const realFba = r2(Math.max(lm ? lm.fbaFee : 0, p.supply?.estFbaFee || 0));
+        const fbm7 = extractFbmWin(gOp7M.get(p.asin));
+        const fbm14 = extractFbmWin(gOp14M.get(p.asin));
+        const fbm30 = extractFbmWin(gOp30M.get(p.asin));
+        const locSkuHint = (fbm30?.localSku || fbm14?.localSku || fbm7?.localSku || lm?.r?.local_sku || '');
+        const modCode = extractModelCode(p.msku, p.model);
+        const wtInfo = lookupWeightG(locSkuHint, p.msku, modCode);
         return {
           asin: p.asin, store: 'Giga', site, currency: p.currency, sym, img: imgUrl,
-          msku: p.msku, model: extractModelCode(p.msku, p.model), mNum: extractModelNum(p.msku, p.model),
+          msku: p.msku, model: modCode, mNum: extractModelNum(p.msku, p.model),
           letterCode: extractLetterCode(p.msku),
+          weightG: wtInfo.weightG, weightSrc: wtInfo.weightSrc,
           principal: p.principal, title: (p.title || '').slice(0, 72), amazonUrl: p.amazonUrl,
           seasonId: p.seasonId, seasonName: p.seasonName, seasonColor: p.seasonColor,
           isEvergreen: Boolean(p.isEvergreen), daysToPeakEnd: p.isEvergreen ? 999 : (sw.daysToPeakEnd ?? 999),
           hasMainImg, firstShip, totalVol: totVol, ageDays: p.ageDays,
           fw: { m: p.futureWindow?.monthsToPeak ?? 0, f27: Boolean(p.futureWindow?.isFuture2to7m), tag: p.futureWindow?.windowTag || '' },
-          w: { d7: packWin(p.windows?.d7), d14: packWin(p.windows?.d14), d30: packWin(p.windows?.d30) },
+          w: { d7: packWin(p.windows?.d7, fbm7), d14: packWin(p.windows?.d14, fbm14), d30: packWin(p.windows?.d30, fbm30) },
           vel: r2(p.weightedVel), avail, fcRes, inb,
           price: r2(p.metrics?.price), spend: r2(p.metrics?.spend), cvr: r1(p.metrics?.cvr), gm: r1(p.metrics?.grossMargin),
           cost: realPur || 3.5, sea: realLog || 0.6, air: r2(p.supply?.airFreight ?? 5.5),
@@ -1366,19 +1454,25 @@ export class GooseDataService {
         const inb = shArr.reduce((s, x) => s + x.qtyInTransit, 0);
         const seasonObj = classifyExtra(r.item_name);
         const fw = computeFutureWindowInfo(seasonObj, today);
-        if (info.hasImg && inb === 0 && info.avail === 0 && !fw.isFuture2to7m) continue;
+        const fbm7 = extractFbmWin(gOp7M.get(r.asin));
+        const fbm14 = extractFbmWin(gOp14M.get(r.asin));
+        const fbm30 = extractFbmWin(gOp30M.get(r.asin));
+        if (info.hasImg && inb === 0 && info.avail === 0 && !fw.isFuture2to7m && !fbm30 && !fbm14 && !fbm7) continue;
         const sw = computeSeasonWindow(seasonObj, today);
+        const modCode = extractModelCode(r.msku);
+        const wtInfo = lookupWeightG(fbm30?.localSku || fbm14?.localSku || r.local_sku || '', r.msku, modCode);
         products.push({
           asin: r.asin, store: 'Giga', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
-          msku: r.msku, model: extractModelCode(r.msku), mNum: extractModelNum(r.msku),
+          msku: r.msku, model: modCode, mNum: extractModelNum(r.msku),
           letterCode: extractLetterCode(r.msku),
+          weightG: wtInfo.weightG, weightSrc: wtInfo.weightSrc,
           principal: resolvePrincipal(r.principal_realname, r.msku),
           title: String(r.item_name || r.msku).slice(0, 72), amazonUrl: `https://www.${domain}/dp/${r.asin}`,
           seasonId: seasonObj.id, seasonName: seasonObj.name, seasonColor: seasonObj.color,
           isEvergreen: Boolean(seasonObj.isEvergreen), daysToPeakEnd: seasonObj.isEvergreen ? 999 : sw.daysToPeakEnd,
           hasMainImg: info.hasImg, firstShip: info.avail === 0 && inb > 0 && info.totVol === 0, totalVol: info.totVol, ageDays: 5,
           fw: { m: fw.monthsToPeak, f27: fw.isFuture2to7m, tag: fw.windowTag },
-          w: { d7: packWin(), d14: packWin(), d30: packWin() },
+          w: { d7: packWin(null, fbm7), d14: packWin(null, fbm14), d30: packWin(null, fbm30) },
           vel: 0, avail: info.avail, fcRes: info.fcRes, inb, price: r2(r.price), spend: 0, cvr: 0, gm: 0,
           cost: 3.5, sea: 0.6, air: 5.5, unitPur: 0, unitLog: 0, unitFba: r2(info.fbaFee || 0),
           grade: { code: 'PREP', label: '📦 筹备新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', advice: '无主图/在途新品，优先完成主图与Listing，抢占节前100天窗口。' },
@@ -1388,14 +1482,7 @@ export class GooseDataService {
       }
 
       if (igSid) {
-        const idxByAsin = (arr) => {
-          const m = new Map();
-          for (const row of arr || []) {
-            const a = (Array.isArray(row.asin_list) && row.asin_list[0]) || (Array.isArray(row.asins) && row.asins[0]?.asin) || row.asin || row.relation_key;
-            if (a) m.set(a, row);
-          }
-          return m;
-        };
+        const idxByAsin = indexOpByAsin;
         const p30M = idxByAsin(igPerf?.perf30), p14M = idxByAsin(igPerf?.perf14), p7M = idxByAsin(igPerf?.perf7);
         const o30M = idxByAsin(igPerf?.op30), o14M = idxByAsin(igPerf?.op14), o7M = idxByAsin(igPerf?.op7);
         const mkIgWin = (asin, days, pMap, oMap, fbPrice) => {
@@ -1424,7 +1511,7 @@ export class GooseDataService {
           const avgLog = hasOp ? r2(Math.abs(Number(op.avg_logistics_costs || 0))) : 0;
           const dailyVel = r2(vol / days);
           const price = vol > 0 ? r2(amt / vol) : (Number(pf?.avg_landed_price || pf?.avg_custom_price || 0) || fbPrice);
-          return { days, vol, amt, sessions, spend, clicks, impressions, ctr, adOrders, natOrders, natRate, cvr, tacos, orderProfit, orderMargin, preAdProfit, preAdMargin, unitPreAd, hasOp, avgCost, avgLog, dailyVel, price };
+          return { days, vol, amt, sessions, spend, clicks, impressions, ctr, adOrders, natOrders, natRate, cvr, tacos, orderProfit, orderMargin, preAdProfit, preAdMargin, unitPreAd, hasOp, avgCost, avgLog, dailyVel, price, fbm: extractFbmWin(op) };
         };
 
         for (const [k, info] of listAgg.entries()) {
@@ -1454,17 +1541,20 @@ export class GooseDataService {
               })
             : { code: 'PREP', label: '📦 InGozen新品', tone: 'teal', score: null, bd: null, seedAlert: '', seedText: '', gate30: 'PREP', preAdM: 0, unitPre: 0, promoPhase: false, promoTag: '', advice: 'InGozen 新店未来窗口新品，抢在到仓前做好主图/A+。' };
 
+          const modCode = extractModelCode(r.msku);
+          const wtInfo = lookupWeightG(d30.fbm?.localSku || d14.fbm?.localSku || d7.fbm?.localSku || r.local_sku || '', r.msku, modCode);
           products.push({
             asin: r.asin, store: 'InGozen', site, currency: d.shop.currency, sym, img: info.imgUrl || '',
-            msku: r.msku, model: extractModelCode(r.msku), mNum: extractModelNum(r.msku),
+            msku: r.msku, model: modCode, mNum: extractModelNum(r.msku),
             letterCode: extractLetterCode(r.msku),
+            weightG: wtInfo.weightG, weightSrc: wtInfo.weightSrc,
             principal: resolvePrincipal(r.principal_realname, r.msku),
             title: String(r.item_name || r.msku).slice(0, 72), amazonUrl: `https://www.${domain}/dp/${r.asin}`,
             seasonId: seasonObj.id, seasonName: seasonObj.name, seasonColor: seasonObj.color,
             isEvergreen: Boolean(seasonObj.isEvergreen), daysToPeakEnd: seasonObj.isEvergreen ? 999 : sw.daysToPeakEnd,
             hasMainImg: info.hasImg, firstShip: info.avail === 0 && inb > 0 && Math.max(info.totVol, d30.vol) === 0, totalVol: Math.max(info.totVol, d30.vol), ageDays: d30.vol > 0 ? 15 : 5,
             fw: { m: fw.monthsToPeak, f27: fw.isFuture2to7m, tag: fw.windowTag },
-            w: { d7: packWin(d7), d14: packWin(d14), d30: packWin(d30) },
+            w: { d7: packWin(d7, d7.fbm), d14: packWin(d14, d14.fbm), d30: packWin(d30, d30.fbm) },
             vel, avail: info.avail, fcRes: info.fcRes, inb, price: d30.price || fbPrice, spend: d30.spend, cvr: r1(d30.cvr), gm: r1(d30.orderMargin),
             cost: realPur || 3.5, sea: realLog || 0.6, air: 5.5, unitPur: realPur, unitLog: realLog, unitFba: realFba,
             grade: igGrade,
