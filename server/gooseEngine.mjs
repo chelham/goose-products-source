@@ -649,12 +649,26 @@ export function isSeasonConflict(productSeason, querySeason) {
  * 3) Per-Product-Type (Season) ASIN Collection unified negate/harvest + cross-season irrelevant-term blocking (byProductType)
  * 4) Full Search Terms list & N-gram word roots
  */
-export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRows = [], products = [], config, site = 'US', currency = 'USD' }) {
+export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRows = [], campaigns = [], products = [], config, site = 'US', currency = 'USD' }) {
   const rules = config.adRules;
   const seasons = config.seasons;
   const negRoots = config.negativeRoots || [];
   const decisions = config.keywordDecisions || {};
   const currSym = currency === 'CAD' ? 'CA$' : '$';
+
+  // Live campaign & ad-group state maps (Lingxing search_term_report often returns stale campaign_state='enabled' for paused campaigns!)
+  const liveCampStateById = new Map();
+  for (const c of campaigns || []) {
+    const cid = String(c?.campaign_id || c?.campaignId || c?.id || '');
+    const st = String(c?.state || '').toLowerCase();
+    if (cid && st) liveCampStateById.set(cid, st);
+  }
+  const liveAgStateById = new Map();
+  for (const ag of adGroupRows || []) {
+    const agid = String(ag?.ad_group_id || ag?.adGroupId || '');
+    const st = String(ag?.state || '').toLowerCase();
+    if (agid && st) liveAgStateById.set(agid, st);
+  }
 
   // Quick lookups
   const productByAsin = new Map();
@@ -699,12 +713,12 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
     arr.sort((a, b) => b.spends - a.spends);
   }
 
-  // Track which queries already have an enabled exact match keyword in any campaign
+  // Track which queries already have an enabled exact match keyword in any campaign,
+  // AND aggregate rows sharing the same (campaignId, adGroupId, queryLower) across multiple targets/auto match types!
   const exactTargetedQueries = new Set();
-  const cleanRows = [];
+  const aggByTermKey = new Map();
   for (const r of rawRows) {
-    if (!r.query || String(r.query).trim() === '') continue;
-    cleanRows.push(r);
+    if (!r || !r.query || String(r.query).trim() === '' || r.spends_percent === '100%') continue;
     if (r.target_match_type === 'exact' && r.target_state === 'enabled') {
       exactTargetedQueries.add(String(r.query).toLowerCase().trim());
     }
@@ -715,7 +729,57 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
         }
       }
     }
+    const qLower = String(r.query).trim().toLowerCase();
+    const cid = String(r.campaign_id || '');
+    const agid = String(r.ad_group_id || '');
+    const aggKey = `${cid}|${agid}|${qLower}`;
+    const rSpends = num(r.spends);
+    const rNeg = Number(r.st_negative) === 1 || Number(r.kw_negative) === 1
+      || (Array.isArray(r.st_negatives) && r.st_negatives.length > 0)
+      || (Array.isArray(r.kw_negatives) && r.kw_negatives.length > 0);
+    if (!aggByTermKey.has(aggKey)) {
+      aggByTermKey.set(aggKey, {
+        ...r,
+        impressions: num(r.impressions),
+        clicks: num(r.clicks),
+        spends: rSpends,
+        sales: num(r.sales),
+        orders: num(r.orders),
+        direct_orders: num(r.direct_orders),
+        indirect_orders: num(r.indirect_orders),
+        direct_sales: num(r.direct_sales),
+        indirect_sales: num(r.indirect_sales),
+        _maxRowSpend: rSpends,
+        _mergedNeg: rNeg,
+        _mergedCount: 1,
+      });
+    } else {
+      const acc = aggByTermKey.get(aggKey);
+      acc.impressions += num(r.impressions);
+      acc.clicks += num(r.clicks);
+      acc.spends += rSpends;
+      acc.sales += num(r.sales);
+      acc.orders += num(r.orders);
+      acc.direct_orders += num(r.direct_orders);
+      acc.indirect_orders += num(r.indirect_orders);
+      acc.direct_sales += num(r.direct_sales);
+      acc.indirect_sales += num(r.indirect_sales);
+      acc._mergedNeg = acc._mergedNeg || rNeg;
+      acc._mergedCount += 1;
+      if (rSpends > acc._maxRowSpend) {
+        acc._maxRowSpend = rSpends;
+        acc.bid = r.bid;
+        acc.target_text = r.target_text;
+        acc.keyword_text = r.keyword_text;
+        acc.targeting_text = r.targeting_text;
+        acc.target_match_type = r.target_match_type;
+        acc.target_match_type_zh = r.target_match_type_zh;
+        acc.exp_type_text = r.exp_type_text;
+        acc.target_state = r.target_state;
+      }
+    }
   }
+  const cleanRows = [...aggByTermKey.values()];
 
   const terms = [];
   const ngramMap = new Map();
@@ -791,14 +855,23 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
     const alreadyExact = exactTargetedQueries.has(queryLower);
     const directOrders = num(r.direct_orders);
     const indirectOrders = num(r.indirect_orders);
+    const directSales = round(num(r.direct_sales), 2);
     const haloPct = orders > 0 ? round((indirectOrders / orders) * 100, 0) : 0;
-    const directAcos = num(r.direct_acos);
+    const directAcos = directSales > 0 ? round((spends / directSales) * 100, 1) : num(r.direct_acos);
     const alreadyNeg = Boolean(
+      r._mergedNeg ||
       Number(r.st_negative) === 1 ||
       Number(r.kw_negative) === 1 ||
       (Array.isArray(r.st_negatives) && r.st_negatives.length > 0) ||
       (Array.isArray(r.kw_negatives) && r.kw_negatives.length > 0)
     );
+    const liveCampState = liveCampStateById.get(campaignId) || String(r.campaign_state || '').toLowerCase();
+    const liveAgState = liveAgStateById.get(adGroupId) || String(r.ad_group_state || '').toLowerCase();
+    const effectiveCampState = (liveCampState && liveCampState !== 'enabled')
+      ? liveCampState
+      : (liveAgState && liveAgState !== 'enabled')
+        ? liveAgState
+        : (liveCampState || 'enabled');
     const isHaloHero = Boolean(indirectOrders >= 2 && haloPct >= 35);
 
     // Stage-aware Target ACoS: Promo launches (>2.5m before peak) get relaxed target; Harvest/Ending gets tight target
@@ -907,7 +980,7 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
       reasons.push(`命中高危词根【${matchedNegRoots.map((x) => x.root).join(', ')}】，当前花费 ${currSym}${spends}`);
     }
 
-    const rowKey = r.st_md5 || r.record_id || `${campaignId}_${adGroupId}_${queryLower}`;
+    const rowKey = `${campaignId}_${adGroupId}_${queryLower}`;
     const savedDecision = decisions[rowKey] || null;
 
     const termObj = {
@@ -921,11 +994,11 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
       campaignName,
       adGroupId,
       adGroupName,
-      adGroupState: String(r.ad_group_state || ''),
+      adGroupState: liveAgState || 'enabled',
       targetText: String(r.target_text || r.keyword_text || r.targeting_text || ''),
       portfolioName,
       matchType: r.target_match_type_zh || r.target_match_type || r.exp_type_text || '',
-      campaignState: r.campaign_state || '',
+      campaignState: effectiveCampState,
       alreadyNeg,
       bid: num(r.bid),
       suggestedBid,

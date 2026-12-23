@@ -39,17 +39,29 @@ function writeCacheFile(cache) {
   fs.writeFileSync(CACHE_PATH, JSON.stringify(cache), 'utf-8');
 }
 
-function formatDateUtc(d) {
-  return d.toISOString().slice(0, 10);
+function formatDateUsSite(d) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
 }
 
 function getDateRange(days = 30) {
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 86400000);
+  const n = Math.max(1, Math.round(Number(days) || 30));
+  const endYmd = formatDateUsSite(new Date());
+  const endUtc = new Date(`${endYmd}T12:00:00Z`);
+  const startUtc = new Date(endUtc.getTime() - (n - 1) * 86400000);
+  const startYmd = startUtc.toISOString().slice(0, 10);
   return {
-    startDate: formatDateUtc(start),
-    endDate: formatDateUtc(end),
-    reportDate: `${formatDateUtc(start)} - ${formatDateUtc(end)}`,
+    startDate: startYmd,
+    endDate: endYmd,
+    reportDate: `${startYmd} - ${endYmd}`,
   };
 }
 
@@ -813,6 +825,7 @@ export class GooseDataService {
         camp30, adProductRows,
         camp14, adGroupRows,
         camp7, searchTermRows,
+        searchTermRows14, searchTermRows7,
       ] = await runBatch([
         () => this.fetchAllProductPerformance({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
         () => this.fetchOrderProfitList({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
@@ -828,6 +841,8 @@ export class GooseDataService {
         () => this.fetchAdGroupReport({ profileId, reportDate: drSel.reportDate }),
         () => this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
         () => this.fetchSearchTerms({ profileId, reportDate: drSel.reportDate }),
+        () => this.fetchSearchTerms({ profileId, reportDate: dr14.reportDate, compact: true }),
+        () => this.fetchSearchTerms({ profileId, reportDate: dr7.reportDate, compact: true }),
       ], 2);
 
       const prevRaw = existing?.raw || {};
@@ -855,6 +870,8 @@ export class GooseDataService {
           adProductRows: adProductRows.length ? adProductRows : (prevRaw.adProductRows || []),
           adGroupRows: adGroupRows.length ? adGroupRows : (prevRaw.adGroupRows || []),
           searchTermRows: searchTermRows.length ? searchTermRows : (prevRaw.searchTermRows || []),
+          searchTermRows14: searchTermRows14.length ? searchTermRows14 : (prevRaw.searchTermRows14 || []),
+          searchTermRows7: searchTermRows7.length ? searchTermRows7 : (prevRaw.searchTermRows7 || []),
         },
       };
 
@@ -1037,32 +1054,46 @@ export class GooseDataService {
     }
   }
 
-  async fetchSearchTerms({ profileId, reportDate }) {
+  async fetchSearchTerms({ profileId, reportDate, compact = false }) {
     const byKey = new Map();
-    const queries = [
-      { page: 1, length: 200, sort_field: 'spends', sort_type: 'desc' },
-      { page: 2, length: 200, sort_field: 'spends', sort_type: 'desc' },
-      { page: 3, length: 200, sort_field: 'spends', sort_type: 'desc' },
-      { page: 1, length: 200, sort_field: 'clicks', sort_type: 'desc' },
-      { page: 1, length: 200, sort_field: 'orders', sort_type: 'desc' },
-      { page: 1, length: 200, sort_field: 'impressions', sort_type: 'desc' },
-    ];
+    const queries = compact
+      ? [
+          { page: 1, length: 200, sort_field: 'spends', sort_type: 'desc' },
+          { page: 2, length: 200, sort_field: 'spends', sort_type: 'desc' },
+          { page: 1, length: 200, sort_field: 'orders', sort_type: 'desc' },
+        ]
+      : [
+          { page: 1, length: 200, sort_field: 'spends', sort_type: 'desc' },
+          { page: 2, length: 200, sort_field: 'spends', sort_type: 'desc' },
+          { page: 3, length: 200, sort_field: 'spends', sort_type: 'desc' },
+          { page: 1, length: 200, sort_field: 'clicks', sort_type: 'desc' },
+          { page: 1, length: 200, sort_field: 'orders', sort_type: 'desc' },
+          { page: 1, length: 200, sort_field: 'impressions', sort_type: 'desc' },
+        ];
 
     for (const q of queries) {
-      try {
-        const pageRes = await this.client.action('ad_campaign_search_term_report', {
-          profile_ids: [String(profileId)],
-          report_date: reportDate,
-          ...q,
-        });
-        const list = Array.isArray(pageRes) ? pageRes : (Array.isArray(pageRes?.data) ? pageRes.data : []);
-        for (const row of list) {
-          if (!row?.query) continue;
-          const k = row.st_md5 || row.record_id || `${row.campaign_id}_${row.ad_group_id}_${row.query}`;
-          if (!byKey.has(k)) byKey.set(k, row);
+      let list = [];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const pageRes = await this.client.action('ad_campaign_search_term_report', {
+            profile_ids: [String(profileId)],
+            report_date: reportDate,
+            ...q,
+          });
+          list = Array.isArray(pageRes) ? pageRes : (Array.isArray(pageRes?.data) ? pageRes.data : []);
+          break;
+        } catch (err) {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 600));
+            continue;
+          }
+          console.warn(`[fetchSearchTerms] ${q.sort_field} p${q.page} failed:`, err.message);
         }
-      } catch (err) {
-        console.warn(`[fetchSearchTerms] ${q.sort_field} p${q.page} failed:`, err.message);
+      }
+      for (const row of list) {
+        if (!row?.query || row.spends_percent === '100%') continue;
+        const k = row.st_md5 || row.record_id || `${row.campaign_id}_${row.ad_group_id}_${row.query}`;
+        if (!byKey.has(k)) byKey.set(k, row);
       }
     }
     return [...byKey.values()];
@@ -1123,6 +1154,11 @@ export class GooseDataService {
       rawRows: snapshot.raw.searchTermRows || [],
       adProductRows: snapshot.raw.adProductRows || [],
       adGroupRows: snapshot.raw.adGroupRows || [],
+      campaigns: [
+        ...(snapshot.raw.camp30 || []),
+        ...(snapshot.raw.camp14 || []),
+        ...(snapshot.raw.camp7 || []),
+      ],
       products,
       config,
       site: shop.country,
@@ -1283,7 +1319,7 @@ export class GooseDataService {
     ]);
     // Skip extra 14d/7d/term calls if store has zero campaigns at all (e.g. InGozen-CA)
     if (!camp30.length && !adProductRows.length) {
-      const emptyRec = { profileId: String(profileId), fetchedAtMs: Date.now(), camp30: [], camp14: [], camp7: [], adProductRows: [], searchTermRows: [] };
+      const emptyRec = { profileId: String(profileId), fetchedAtMs: Date.now(), camp30: [], camp14: [], camp7: [], adProductRows: [], searchTermRows: [], searchTermRows14: [], searchTermRows7: [] };
       this.cache.igAdsCache[key] = emptyRec;
       writeCacheFile(this.cache);
       return emptyRec;
@@ -1293,6 +1329,10 @@ export class GooseDataService {
       this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
     ]);
     const searchTermRows = await this.fetchSearchTerms({ profileId, reportDate: dr30.reportDate });
+    const [searchTermRows14, searchTermRows7] = await Promise.all([
+      this.fetchSearchTerms({ profileId, reportDate: dr14.reportDate, compact: true }),
+      this.fetchSearchTerms({ profileId, reportDate: dr7.reportDate, compact: true }),
+    ]);
     const prev = existing || {};
     const rec = {
       profileId: String(profileId),
@@ -1302,6 +1342,8 @@ export class GooseDataService {
       camp7: camp7.length ? camp7 : (prev.camp7 || []),
       adProductRows: adProductRows.length ? adProductRows : (prev.adProductRows || []),
       searchTermRows: searchTermRows.length ? searchTermRows : (prev.searchTermRows || []),
+      searchTermRows14: searchTermRows14.length ? searchTermRows14 : (prev.searchTermRows14 || []),
+      searchTermRows7: searchTermRows7.length ? searchTermRows7 : (prev.searchTermRows7 || []),
     };
     this.cache.igAdsCache[key] = rec;
     writeCacheFile(this.cache);
@@ -1587,7 +1629,8 @@ export class GooseDataService {
 
     const packSite = (d, gigaSid, igSid, igPerf = null, igAds = null) => {
       if (!d) {
-        return { shop: { alias: '未授权', country: 'US', currency: 'USD' }, sym: '$', dr: {}, seasons: [], products: [], shipments: [], ads: { campaigns: [], byAsin: [], roots: [], exp: { head: [], lt: [] }, actionTerms: [], asinTerms: [], convTerms: [], exactNegPool: [], seasonNegPresets: {}, wordCloud: { queries: [], roots: [] }, stockBrake: [], alreadyNegHiddenCnt: 0 } };
+        const emptyTp = { actionTerms: [], asinTerms: [], convTerms: [], exactNegPool: [], wordCloud: { queries: [], roots: [] }, alreadyNegHiddenCnt: 0 };
+        return { shop: { alias: '未授权', country: 'US', currency: 'USD' }, sym: '$', dr: {}, seasons: [], products: [], shipments: [], ads: { campaigns: [], byAsin: [], roots: [], exp: { head: [], lt: [] }, actionTerms: [], asinTerms: [], convTerms: [], exactNegPool: [], seasonNegPresets: {}, wordCloud: { queries: [], roots: [] }, stockBrake: [], alreadyNegHiddenCnt: 0, termsByWin: { d7: emptyTp, d14: emptyTp, d30: emptyTp } } };
       }
       const sym = d.shop.currency === 'CAD' ? 'CA$' : '$';
       const site = d.shop.country;
@@ -1962,6 +2005,8 @@ export class GooseDataService {
 
       let igCampaignsRaw = [];
       let igTermsRaw = [];
+      let igTermsRaw14 = [];
+      let igTermsRaw7 = [];
       if (igAds && (igAds.camp30?.length || igAds.searchTermRows?.length)) {
         igCampaignsRaw = analyzeCampaignsMultiWindow({
           camp30: igAds.camp30 || [],
@@ -1974,19 +2019,45 @@ export class GooseDataService {
           currency: d.shop.currency,
         }).map((c) => ({ ...c, _store: 'InGozen' }));
 
-        if (igAds.searchTermRows?.length) {
-          const igAdRes = analyzeSearchTerms({
-            rawRows: igAds.searchTermRows || [],
+        const igAllCamps = [...(igAds.camp30 || []), ...(igAds.camp14 || []), ...(igAds.camp7 || [])];
+        const runIgTerms = (rows) => {
+          if (!rows?.length) return [];
+          const res = analyzeSearchTerms({
+            rawRows: rows,
             adGroupRows: [],
             adProductRows: igAds.adProductRows || [],
+            campaigns: igAllCamps,
             products: igProdLookup,
             config: cfg,
             site,
             currency: d.shop.currency,
           });
-          igTermsRaw = (igAdRes?.terms || []).map((t) => ({ ...t, _store: 'InGozen' }));
-        }
+          return (res?.terms || []).map((t) => ({ ...t, _store: 'InGozen' }));
+        };
+        igTermsRaw = runIgTerms(igAds.searchTermRows || []);
+        igTermsRaw14 = igAds.searchTermRows14?.length ? runIgTerms(igAds.searchTermRows14) : igTermsRaw;
+        igTermsRaw7 = igAds.searchTermRows7?.length ? runIgTerms(igAds.searchTermRows7) : igTermsRaw14;
       }
+
+      // Also analyze Giga 7d & 14d search term windows with live campaign states (fallback to 30d if cache predates multi-window sync)
+      const gigaAllCamps = [...(gigaSnap?.raw?.camp30 || []), ...(gigaSnap?.raw?.camp14 || []), ...(gigaSnap?.raw?.camp7 || [])];
+      const runGigaTerms = (rows) => {
+        if (!rows?.length) return null;
+        const res = analyzeSearchTerms({
+          rawRows: rows,
+          adGroupRows: gigaSnap?.raw?.adGroupRows || [],
+          adProductRows: gigaSnap?.raw?.adProductRows || [],
+          campaigns: gigaAllCamps,
+          products: d.products || [],
+          config: cfg,
+          site,
+          currency: d.shop.currency,
+        });
+        return (res?.terms || []).map((t) => ({ ...t, _store: 'Giga' }));
+      };
+      const gigaTerms30 = (d.ads.terms || []).map((t) => ({ ...t, _store: 'Giga' }));
+      const gigaTerms14 = runGigaTerms(gigaSnap?.raw?.searchTermRows14) || gigaTerms30;
+      const gigaTerms7 = runGigaTerms(gigaSnap?.raw?.searchTermRows7) || gigaTerms14;
 
       const packCamp = (c, storeLabel) => {
         const asins = (c.linkedAsins || []).map((x) => x.asin).filter(Boolean);
@@ -2227,150 +2298,184 @@ export class GooseDataService {
         return { conflict: hits.length > 0, cat, hits: [...new Set(hits)].slice(0, 4) };
       };
 
+      const prodByAsinMap = new Map();
       const prodSeasonByAsin = new Map();
       for (const p of products) {
-        if (p.asin && p.seasonId) prodSeasonByAsin.set(p.asin, p.seasonId);
-      }
-
-      let alreadyNegHiddenCnt = 0;
-      const actionTerms = [];
-      const exactNegPool = [];
-      const convTerms = [];
-
-      for (const t of allTerms) {
-        const owner = resolveTermOwner(t);
-        const impr = Number(t.impressions || 0);
-        const ctr = r2(t.ctr ?? (impr > 0 ? (t.clicks / impr) * 100 : 0));
-        const isNegCandidate = t.bucket === 'negate' || t.bucket === 'cross_season' || (t.orders === 0 && t.spends >= 4);
-        if (isNegCandidate && t.alreadyNeg) alreadyNegHiddenCnt++;
-        if (isNegCandidate || t.isAsinQuery || t.bucket === 'harvest' || t.orders >= 2) {
-          actionTerms.push({
-            q: t.query, isAsin: Boolean(t.isAsinQuery), store: t._store || 'Giga', owner,
-            cid: t.campaignId, cn: (t.campaignName || '').slice(0, 52),
-            agid: t.adGroupId, gn: (t.adGroupName || '').slice(0, 44),
-            cState: t.campaignState || 'enabled', alreadyNeg: Boolean(t.alreadyNeg),
-            impr, ctr, spn: r2(t.spends), cl: t.clicks, ord: t.orders,
-            dirOrd: t.directOrders || 0, indOrd: t.indirectOrders || 0, haloPct: t.haloPct || 0, isHalo: Boolean(t.isHaloHero),
-            sales: r2(t.sales), acos: r1(t.acos), cvr: r1(t.cvr), cpc: r2(t.cpc),
-            sugBid: r2(t.suggestedBid), tAcos: r1(t.targetAcos || t.breakEvenAcos),
-            b: t.bucket, qs: t.querySeasonName || '', act: t.actionLabel,
-            asin: t.linkedProduct?.asin || (t.attributedAsins || [])[0] || '',
-            msku: t.linkedProduct?.msku || t.linkedProduct?.model || '',
-            sid: t.campaignSeasonId || 'evergreen', sName: t.campaignSeasonName || '',
-            alreadyExact: Boolean(t.alreadyExact),
-          });
-        }
-
-        // Non-ASIN search terms for Exact Negation workbench & Owner-aware Word Cloud
-        if (!t.isAsinQuery) {
-          const skuSidsSet = new Set();
-          if (t.linkedProduct?.seasonId && t.linkedProduct.seasonId !== 'unclassified') {
-            skuSidsSet.add(t.linkedProduct.seasonId);
-          }
-          for (const a of (t.attributedAsins || [])) {
-            const ps = prodSeasonByAsin.get(a);
-            if (ps && ps !== 'unclassified') skuSidsSet.add(ps);
-          }
-          if (!skuSidsSet.size && t.campaignSeasonId && t.campaignSeasonId !== 'unclassified') {
-            skuSidsSet.add(t.campaignSeasonId);
-          }
-          const sids = [...skuSidsSet];
-          const primarySid = sids[0] || t.campaignSeasonId || 'unclassified';
-          const tc = evalThemeConflict(t.query, primarySid);
-          if (tc.conflict || t.clicks >= 1 || t.spends > 0 || ctr >= 12) {
-            exactNegPool.push({
-              q: t.query, store: t._store || 'Giga', site, sym, owner,
-              cid: t.campaignId, cn: (t.campaignName || '').slice(0, 52),
-              agid: t.adGroupId, gn: (t.adGroupName || '').slice(0, 44),
-              cState: t.campaignState || 'enabled', alreadyNeg: Boolean(t.alreadyNeg),
-              impr, cl: t.clicks, ctr, spn: r2(t.spends), ord: t.orders,
-              sales: r2(t.sales), cvr: r1(t.cvr), acos: r1(t.acos), cpc: r2(t.cpc),
-              asin: t.linkedProduct?.asin || (t.attributedAsins || [])[0] || '',
-              msku: t.linkedProduct?.msku || t.linkedProduct?.model || '',
-              sid: primarySid, sids, sName: t.campaignSeasonName || '未分类',
-              tc: tc.conflict, tcCat: tc.cat, tcHits: tc.hits,
-            });
-          }
-          if ((t.orders || 0) > 0) {
-            convTerms.push({
-              q: String(t.query || '').trim(), store: t._store || 'Giga', owner,
-              ord: t.orders, dirOrd: t.directOrders || 0, indOrd: t.indirectOrders || 0,
-              sales: r2(t.sales), spn: r2(t.spends), cl: t.clicks, impr, ctr,
-              sid: t.campaignSeasonId || 'evergreen', sName: t.campaignSeasonName || '',
-              model: t.linkedProduct?.model || '', alreadyExact: Boolean(t.alreadyExact),
-            });
-          }
+        if (p.asin) {
+          prodByAsinMap.set(p.asin, p);
+          if (p.seasonId) prodSeasonByAsin.set(p.asin, p.seasonId);
         }
       }
-      actionTerms.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || b.spn - a.spn || b.ord - a.ord);
-      exactNegPool.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || (b.tc ? 1 : 0) - (a.tc ? 1 : 0) || b.spn - a.spn || b.cl - a.cl);
 
-      // Build Converting-Keywords & Converting-Roots Word Cloud (from ALL orders >= 1 non-ASIN search terms!)
       const WC_GENERIC = new Set([
         'porch', 'goose', 'geese', 'outfit', 'outfits', 'clothes', 'costume', 'costumes', 'clothing',
         'for', 'the', 'and', 'with', 'inch', 'inches', '23', '23in', '23"', 'large', 'cement', 'concrete',
         'statue', 'lawn', 'yard', 'outdoor', 'decor', 'decoration', 'decorations', 'accessory', 'accessories',
         'set', 'sets', 'day', 'gift', 'gifts', 'funny', 'cute', 'dress', 'dresses', 'hat',
       ]);
-      const wcQueryMap = new Map();
-      const wcRootMap = new Map();
-      for (const t of convTerms) {
-        const ql = String(t.q || '').toLowerCase().trim();
-        if (!ql) continue;
-        if (!wcQueryMap.has(ql)) {
-          wcQueryMap.set(ql, {
-            q: t.q, ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0,
-            sids: new Set(), sName: t.sName || '', models: new Set(), owners: new Set(), alreadyExact: false,
-          });
-        }
-        const qe = wcQueryMap.get(ql);
-        qe.ord += t.ord; qe.dirOrd += (t.dirOrd || 0); qe.indOrd += (t.indOrd || 0);
-        qe.sales += t.sales; qe.spn += t.spn; qe.cl += t.cl;
-        if (t.sid) qe.sids.add(t.sid);
-        if (t.model) qe.models.add(t.model);
-        if (t.owner) qe.owners.add(t.owner);
-        if (t.alreadyExact) qe.alreadyExact = true;
 
-        const toks = ql.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && !WC_GENERIC.has(w));
-        const seenRoots = new Set(toks);
-        for (const rt of seenRoots) {
-          if (!wcRootMap.has(rt)) {
-            wcRootMap.set(rt, {
-              q: rt, ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0,
-              termCnt: 0, sampleQ: [], sids: new Set(), sName: t.sName || '', models: new Set(), owners: new Set(),
+      const buildTermWindowPack = (winTerms) => {
+        let alreadyNegHiddenCnt = 0;
+        const actionTerms = [];
+        const exactNegPool = [];
+        const convTerms = [];
+
+        for (const t of winTerms) {
+          const owner = resolveTermOwner(t);
+          const impr = Number(t.impressions || 0);
+          const ctr = r2(t.ctr ?? (impr > 0 ? (t.clicks / impr) * 100 : 0));
+          const asin = t.linkedProduct?.asin || (t.attributedAsins || [])[0] || '';
+          const pInfo = asin ? prodByAsinMap.get(asin) : null;
+          const model = pInfo?.model || t.linkedProduct?.model || extractModelCode(t.linkedProduct?.msku || t.campaignName || '');
+          const msku = pInfo?.msku || t.linkedProduct?.msku || model || '';
+          const asinsArr = [...new Set([asin, ...(t.attributedAsins || [])].filter(Boolean))];
+          // Sync post-FBM accurate break-even/target ACoS when FBM-adjusted preAdM exists
+          const adjPreM = Number(pInfo?.grade?.preAdM || 0);
+          const effectiveTAcos = (adjPreM > 5 && adjPreM < 65)
+            ? r1(Math.max(15, Math.min(45, t.adStage === 'promo' ? adjPreM * 1.05 : t.adStage === 'harvest' ? adjPreM * 0.68 : adjPreM * 0.85)))
+            : r1(t.targetAcos || t.breakEvenAcos);
+
+          const isNegCandidate = t.bucket === 'negate' || t.bucket === 'cross_season' || (t.orders === 0 && t.spends >= 4);
+          if (isNegCandidate && t.alreadyNeg) alreadyNegHiddenCnt++;
+          if (isNegCandidate || t.isAsinQuery || t.bucket === 'harvest' || t.orders >= 2) {
+            actionTerms.push({
+              q: t.query, isAsin: Boolean(t.isAsinQuery), store: t._store || 'Giga', owner,
+              cid: t.campaignId, cn: (t.campaignName || '').slice(0, 52),
+              agid: t.adGroupId, gn: (t.adGroupName || '').slice(0, 44),
+              cState: t.campaignState || 'enabled', alreadyNeg: Boolean(t.alreadyNeg),
+              impr, ctr, spn: r2(t.spends), cl: t.clicks, ord: t.orders,
+              dirOrd: t.directOrders || 0, indOrd: t.indirectOrders || 0, haloPct: t.haloPct || 0, isHalo: Boolean(t.isHaloHero),
+              sales: r2(t.sales), acos: r1(t.acos), cvr: r1(t.cvr), cpc: r2(t.cpc),
+              sugBid: r2(t.suggestedBid), tAcos: effectiveTAcos,
+              b: t.bucket, qs: t.querySeasonName || '', act: t.actionLabel,
+              asin, asins: asinsArr, msku, model,
+              sid: t.campaignSeasonId || 'evergreen', sName: t.campaignSeasonName || '',
+              alreadyExact: Boolean(t.alreadyExact),
             });
           }
-          const re = wcRootMap.get(rt);
-          re.ord += t.ord; re.dirOrd += (t.dirOrd || 0); re.indOrd += (t.indOrd || 0);
-          re.sales += t.sales; re.spn += t.spn; re.cl += t.cl; re.termCnt += 1;
-          if (re.sampleQ.length < 4 && !re.sampleQ.includes(t.q)) re.sampleQ.push(t.q);
-          if (t.sid) re.sids.add(t.sid);
-          if (t.model) re.models.add(t.model);
-          if (t.owner) re.owners.add(t.owner);
-        }
-      }
-      const finalizeWc = (entries, limit) => entries
-        .map((e) => {
-          const acos = e.sales > 0 ? r1((e.spn / e.sales) * 100) : 0;
-          const cvr = e.cl > 0 ? r1((e.ord / e.cl) * 100) : 0;
-          const cpc = e.cl > 0 ? r2(e.spn / e.cl) : 0;
-          const haloPct = e.ord > 0 ? Math.round((e.indOrd / e.ord) * 100) : 0;
-          const up = e.ord > 0 && e.sales > 0 ? (e.sales / e.ord) : 18;
-          const sugBid = e.cl > 0 ? r2(Math.max(0.2, Math.min(Math.max(2.2, cpc * 1.4), 0.28 * up * (e.ord / e.cl)))) : r2(cpc);
-          return {
-            q: e.q, ord: e.ord, dirOrd: e.dirOrd, indOrd: e.indOrd, haloPct,
-            sales: r2(e.sales), spn: r2(e.spn), cl: e.cl, acos, cvr, cpc, sugBid,
-            sids: [...e.sids], sName: e.sName, models: [...e.models].slice(0, 5), owners: [...(e.owners || [])],
-            alreadyExact: Boolean(e.alreadyExact), termCnt: e.termCnt || 1, sampleQ: e.sampleQ || [],
-          };
-        })
-        .sort((a, b) => b.ord - a.ord || b.sales - a.sales)
-        .slice(0, limit);
 
-      const wordCloud = {
-        queries: finalizeWc([...wcQueryMap.values()], 90),
-        roots: finalizeWc([...wcRootMap.values()], 65),
+          if (!t.isAsinQuery) {
+            const skuSidsSet = new Set();
+            if (t.linkedProduct?.seasonId && t.linkedProduct.seasonId !== 'unclassified') {
+              skuSidsSet.add(t.linkedProduct.seasonId);
+            }
+            for (const a of (t.attributedAsins || [])) {
+              const ps = prodSeasonByAsin.get(a);
+              if (ps && ps !== 'unclassified') skuSidsSet.add(ps);
+            }
+            if (!skuSidsSet.size && t.campaignSeasonId && t.campaignSeasonId !== 'unclassified') {
+              skuSidsSet.add(t.campaignSeasonId);
+            }
+            const sids = [...skuSidsSet];
+            const primarySid = sids[0] || t.campaignSeasonId || 'unclassified';
+            const tc = evalThemeConflict(t.query, primarySid);
+            if (tc.conflict || t.clicks >= 1 || t.spends > 0 || ctr >= 12) {
+              exactNegPool.push({
+                q: t.query, store: t._store || 'Giga', site, sym, owner,
+                cid: t.campaignId, cn: (t.campaignName || '').slice(0, 52),
+                agid: t.adGroupId, gn: (t.adGroupName || '').slice(0, 44),
+                cState: t.campaignState || 'enabled', alreadyNeg: Boolean(t.alreadyNeg),
+                impr, cl: t.clicks, ctr, spn: r2(t.spends), ord: t.orders,
+                sales: r2(t.sales), cvr: r1(t.cvr), acos: r1(t.acos), cpc: r2(t.cpc),
+                asin, asins: asinsArr, msku, model,
+                sid: primarySid, sids, sName: t.campaignSeasonName || '未分类',
+                tc: tc.conflict, tcCat: tc.cat, tcHits: tc.hits,
+              });
+            }
+            if ((t.orders || 0) > 0) {
+              convTerms.push({
+                q: String(t.query || '').trim(), store: t._store || 'Giga', owner,
+                ord: t.orders, dirOrd: t.directOrders || 0, indOrd: t.indirectOrders || 0,
+                sales: r2(t.sales), spn: r2(t.spends), cl: t.clicks, impr, ctr,
+                sid: t.campaignSeasonId || 'evergreen', sName: t.campaignSeasonName || '',
+                asin, asins: asinsArr, msku, model, alreadyExact: Boolean(t.alreadyExact),
+              });
+            }
+          }
+        }
+        actionTerms.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || b.spn - a.spn || b.ord - a.ord);
+        exactNegPool.sort((a, b) => (a.alreadyNeg ? 1 : 0) - (b.alreadyNeg ? 1 : 0) || (b.tc ? 1 : 0) - (a.tc ? 1 : 0) || b.spn - a.spn || b.cl - a.cl);
+
+        const wcQueryMap = new Map();
+        const wcRootMap = new Map();
+        for (const t of convTerms) {
+          const ql = String(t.q || '').toLowerCase().trim();
+          if (!ql) continue;
+          if (!wcQueryMap.has(ql)) {
+            wcQueryMap.set(ql, {
+              q: t.q, ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0,
+              sids: new Set(), sName: t.sName || '', models: new Set(), asins: new Set(), owners: new Set(), alreadyExact: false,
+            });
+          }
+          const qe = wcQueryMap.get(ql);
+          qe.ord += t.ord; qe.dirOrd += (t.dirOrd || 0); qe.indOrd += (t.indOrd || 0);
+          qe.sales += t.sales; qe.spn += t.spn; qe.cl += t.cl;
+          if (t.sid) qe.sids.add(t.sid);
+          if (t.model) qe.models.add(t.model);
+          if (t.asin) qe.asins.add(t.asin);
+          if (t.owner) qe.owners.add(t.owner);
+          if (t.alreadyExact) qe.alreadyExact = true;
+
+          const toks = ql.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && !WC_GENERIC.has(w));
+          const seenRoots = new Set(toks);
+          for (const rt of seenRoots) {
+            if (!wcRootMap.has(rt)) {
+              wcRootMap.set(rt, {
+                q: rt, ord: 0, dirOrd: 0, indOrd: 0, sales: 0, spn: 0, cl: 0,
+                termCnt: 0, sampleQ: [], sids: new Set(), sName: t.sName || '', models: new Set(), asins: new Set(), owners: new Set(),
+              });
+            }
+            const re = wcRootMap.get(rt);
+            re.ord += t.ord; re.dirOrd += (t.dirOrd || 0); re.indOrd += (t.indOrd || 0);
+            re.sales += t.sales; re.spn += t.spn; re.cl += t.cl; re.termCnt += 1;
+            if (re.sampleQ.length < 4 && !re.sampleQ.includes(t.q)) re.sampleQ.push(t.q);
+            if (t.sid) re.sids.add(t.sid);
+            if (t.model) re.models.add(t.model);
+            if (t.asin) re.asins.add(t.asin);
+            if (t.owner) re.owners.add(t.owner);
+          }
+        }
+        const finalizeWc = (entries, limit) => entries
+          .map((e) => {
+            const acos = e.sales > 0 ? r1((e.spn / e.sales) * 100) : 0;
+            const cvr = e.cl > 0 ? r1((e.ord / e.cl) * 100) : 0;
+            const cpc = e.cl > 0 ? r2(e.spn / e.cl) : 0;
+            const haloPct = e.ord > 0 ? Math.round((e.indOrd / e.ord) * 100) : 0;
+            const up = e.ord > 0 && e.sales > 0 ? (e.sales / e.ord) : 18;
+            const sugBid = e.cl > 0 ? r2(Math.max(0.2, Math.min(Math.max(2.2, cpc * 1.4), 0.28 * up * (e.ord / e.cl)))) : r2(cpc);
+            return {
+              q: e.q, ord: e.ord, dirOrd: e.dirOrd, indOrd: e.indOrd, haloPct,
+              sales: r2(e.sales), spn: r2(e.spn), cl: e.cl, acos, cvr, cpc, sugBid,
+              sids: [...e.sids], sName: e.sName, models: [...e.models].slice(0, 8), asins: [...e.asins].slice(0, 8), owners: [...(e.owners || [])],
+              alreadyExact: Boolean(e.alreadyExact), termCnt: e.termCnt || 1, sampleQ: e.sampleQ || [],
+            };
+          })
+          .sort((a, b) => b.ord - a.ord || b.sales - a.sales)
+          .slice(0, limit);
+
+        return {
+          actionTerms: actionTerms.filter((t) => !t.isAsin).slice(0, 260),
+          asinTerms: actionTerms.filter((t) => t.isAsin).slice(0, 60),
+          convTerms: convTerms.slice(0, 500),
+          exactNegPool: exactNegPool.slice(0, 2000),
+          wordCloud: {
+            queries: finalizeWc([...wcQueryMap.values()], 90),
+            roots: finalizeWc([...wcRootMap.values()], 65),
+          },
+          alreadyNegHiddenCnt,
+        };
       };
+
+      const tp30 = buildTermWindowPack(allTerms);
+      const tp14 = buildTermWindowPack([...gigaTerms14, ...igTermsRaw14]);
+      const tp7 = buildTermWindowPack([...gigaTerms7, ...igTermsRaw7]);
+      const actionTerms = tp30.actionTerms;
+      const asinTerms = tp30.asinTerms;
+      const convTerms = tp30.convTerms;
+      const exactNegPool = tp30.exactNegPool;
+      const wordCloud = tp30.wordCloud;
+      const alreadyNegHiddenCnt = tp30.alreadyNegHiddenCnt;
+      const termsByWin = { d7: tp7, d14: tp14, d30: tp30 };
 
       // ==================== AD STRUCTURE AUDIT (v5.6): Mix + Over-Budget Profitable Winners + Per-SKU Exact/PT/SB/SD Gap Check ====================
       const classifyCampBucket = (c) => {
@@ -2725,7 +2830,6 @@ export class GooseDataService {
         alreadyExact: Boolean(t.alreadyExact), orders: t.orders, sales: r2(t.sales), cvr: r1(t.cvr), acos: r1(t.acos), cpc: r2(t.cpc), suggestedBid: r2(t.suggestedBid), hitModels: (t.hitModels || []).slice(0, 3),
       }));
 
-      const asinTerms = actionTerms.filter((t) => t.isAsin).slice(0, 60);
       return {
         shop: { ...d.shop, alias: `${site} (Giga${igSid ? ' + InGozen' : ''})` }, sym, dr: d.dateRange,
         seasons: d.seasonOverview.map((s) => ({ id: s.id, name: s.name })),
@@ -2733,15 +2837,16 @@ export class GooseDataService {
         ads: {
           campaigns, byAsin, roots,
           exp: { head: packExp(d.ads.expansionPool?.headTerms), lt: packExp(d.ads.expansionPool?.longTailTerms) },
-          actionTerms: actionTerms.filter((t) => !t.isAsin).slice(0, 260),
+          actionTerms,
           asinTerms,
-          convTerms: convTerms.slice(0, 500),
-          exactNegPool: exactNegPool.slice(0, 2000),
+          convTerms,
+          exactNegPool,
           seasonNegPresets,
           wordCloud,
           stockBrake: stockBrake.slice(0, 60),
           structureAudit,
           alreadyNegHiddenCnt,
+          termsByWin,
         },
       };
     };
