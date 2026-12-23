@@ -95,6 +95,7 @@ function normalizeBoardOrdersToTrackMap(orders = []) {
       sn: String(o.sn || ''),
       sku: String(o.sku || ''),
       supplier: String(o.supplier || ''),
+      supplierInherited: Boolean(o.supplierInherited),
       stage: String(o.stage || 'ordered'),
       eta: String(o.eta || ''),
       arrivedAt: String(o.arrivedAt || ''),
@@ -136,18 +137,50 @@ function tryReadLocalSiblingBoardDb() {
       const orders = Array.isArray(db?.cache?.orders) ? db.cache.orders : [];
       const poTrack = db?.poTrack && typeof db.poTrack === 'object' ? db.poTrack : {};
       const poReceiveBySn = db?.cache?.poReceiveBySn && typeof db.cache.poReceiveBySn === 'object' ? db.cache.poReceiveBySn : {};
+      const orderByKey = new Map(orders.map((o) => [o.key, o]));
+      const extractCode = (sku = '') => {
+        const m = String(sku || '').toUpperCase().match(/(HM\d{4,6}|IG\d{4,6})/);
+        return m ? m[1] : '';
+      };
       const supplierBySn = new Map();
+      const supplierBySkuHist = new Map();
+      const supplierByCodeHist = new Map();
       for (const [k, tr] of Object.entries(poTrack)) {
-        if (tr && tr.supplier) {
-          const snPart = String(k || '').split('_')[0].trim().toUpperCase();
-          if (snPart && !supplierBySn.has(snPart)) supplierBySn.set(snPart, String(tr.supplier).trim());
+        const sup = String(tr?.supplier || '').trim();
+        if (!sup) continue;
+        const oo = orderByKey.get(k) || {};
+        const snPart = String(oo.sn || k.split('_')[0] || '').trim().toUpperCase();
+        const skuPart = String(oo.sku || k.split('_').slice(1).join('_') || '').trim().toUpperCase();
+        const codePart = String(oo.code || extractCode(skuPart) || '').trim().toUpperCase();
+        const orderDate = String(oo.orderDate || '').slice(0, 10);
+        const updatedAt = String(tr?.updatedAt || '');
+        if (snPart) {
+          const prev = supplierBySn.get(snPart);
+          if (!prev || updatedAt > prev.updatedAt) supplierBySn.set(snPart, { supplier: sup, updatedAt });
+        }
+        if (skuPart) {
+          if (!supplierBySkuHist.has(skuPart)) supplierBySkuHist.set(skuPart, []);
+          supplierBySkuHist.get(skuPart).push({ supplier: sup, orderDate, updatedAt });
+        }
+        if (codePart) {
+          if (!supplierByCodeHist.has(codePart)) supplierByCodeHist.set(codePart, []);
+          supplierByCodeHist.get(codePart).push({ supplier: sup, orderDate, updatedAt });
         }
       }
+      const pickHist = (list, targetDate) => {
+        if (!list || !list.length) return '';
+        const cmpDesc = (a, b) => (b.orderDate || '').localeCompare(a.orderDate || '')
+          || (b.updatedAt || '').localeCompare(a.updatedAt || '');
+        if (targetDate) {
+          const prior = list.filter((x) => x.orderDate && x.orderDate <= targetDate).sort(cmpDesc);
+          if (prior.length) return prior[0].supplier;
+        }
+        return [...list].sort(cmpDesc)[0].supplier;
+      };
 
       const trackByKey = {};
       let trackedCount = 0;
       const allKeys = new Set([...orders.map((o) => o.key), ...Object.keys(poTrack)]);
-      const orderByKey = new Map(orders.map((o) => [o.key, o]));
 
       for (const key of allKeys) {
         const o = orderByKey.get(key) || {};
@@ -162,11 +195,19 @@ function tryReadLocalSiblingBoardDb() {
         const arrivedAt = tr.arrivedAt || (rec ? rec.slice(0, 10) : '');
         const arrivedTimeFull = tr.arrivedTimeFull || (rec ? rec.slice(0, 16) : arrivedAt);
         const snStr = String(o.sn || key.split('_')[0] || '');
-        const supplier = String(tr.supplier || supplierBySn.get(snStr.trim().toUpperCase()) || o.erpSupplier || '');
+        const skuStr = String(o.sku || key.split('_').slice(1).join('_') || '');
+        const targetDate = String(o.orderDate || '').slice(0, 10);
+        const explicitSup = String(tr.supplier || '').trim();
+        const sibSup = supplierBySn.get(snStr.trim().toUpperCase())?.supplier || '';
+        const skuSup = pickHist(supplierBySkuHist.get(skuStr.trim().toUpperCase()), targetDate);
+        const codeSup = pickHist(supplierByCodeHist.get(String(o.code || extractCode(skuStr)).toUpperCase()), targetDate);
+        const supplier = explicitSup || sibSup || skuSup || codeSup || String(o.erpSupplier || '');
+        const supplierInherited = Boolean(!explicitSup && (sibSup || skuSup || codeSup));
         const entry = {
           sn: snStr,
-          sku: String(o.sku || key.split('_').slice(1).join('_') || ''),
+          sku: skuStr,
           supplier,
+          supplierInherited,
           stage,
           eta: tr.eta != null ? String(tr.eta) : String(o.erpEta || ''),
           arrivedAt,

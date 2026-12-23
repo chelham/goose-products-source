@@ -3628,12 +3628,33 @@
         ? primary.note
         : ((secondary && secondary.note) ? secondary.note : '');
 
-      const supplier = (primary && primary.supplier)
+      let supplier = (primary && primary.supplier)
         ? primary.supplier
         : ((secondary && secondary.supplier) ? secondary.supplier : ((board && board.supplier) || ''));
+      let supplierInherited = Boolean(board && board.supplierInherited && !(local && local.supplier));
+      if (!supplier && o && o.sku) {
+        const skuUp = String(o.sku || '').trim().toUpperCase();
+        const mCode = (skuUp.match(/(HM\d{4,6}|IG\d{4,6})/) || [])[1] || '';
+        let bestSup = '', bestTs = '';
+        const scanMap = function (mp) {
+          Object.keys(mp || {}).forEach(function (k) {
+            const it = mp[k];
+            if (!it || !it.supplier) return;
+            const kSku = String(it.sku || k.split('_').slice(1).join('_') || '').trim().toUpperCase();
+            const kCode = (kSku.match(/(HM\d{4,6}|IG\d{4,6})/) || [])[1] || '';
+            if (kSku !== skuUp && (!mCode || kCode !== mCode)) return;
+            const ts = String(it.updatedAt || it.updatedAtIso || '');
+            if (!bestSup || (kSku === skuUp && ts >= bestTs) || ts > bestTs) { bestSup = it.supplier; bestTs = ts; }
+          });
+        };
+        scanMap(S.pb && S.pb.trackByKey);
+        scanMap(localMap);
+        if (bestSup) { supplier = bestSup; supplierInherited = true; }
+      }
 
       return {
         supplier: supplier,
+        supplierInherited: supplierInherited,
         stage: stage,
         eta: eta,
         note: note,
@@ -3924,8 +3945,8 @@
         else supUnsetCnt++;
       });
       const supTotalCnt = Object.keys(supCnt).reduce(function (s, k) { return s + supCnt[k]; }, 0) + supUnsetCnt;
-      const supBar = '<div class="row-w" style="gap:6px"><span class="b" style="font-size:12px;color:var(--ink2);white-space:nowrap">🏭 供应商：</span><div class="pills">'
-        + '<button class="pill ' + (curSup === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logSup=\'all\';render()">全部供应商 (' + supTotalCnt + ')</button>'
+      const supBar = '<div class="row-w" style="gap:6px"><span class="b" style="font-size:12px;color:var(--ink2);white-space:nowrap">🏭 工厂：</span><div class="pills">'
+        + '<button class="pill ' + (curSup === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logSup=\'all\';render()">全部工厂 (' + supTotalCnt + ')</button>'
         + allSupNames.map(function (sp) {
           const cnt = supCnt[sp] || 0;
           const on = curSup === sp;
@@ -3939,11 +3960,11 @@
       const sCnt = {};
       sourceRows.forEach(function (r) { if (matchSup(r)) sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
       const seaSupTotal = sourceRows.filter(matchSup).length;
-      const seaBar = '<div class="pills">'
+      const seaBar = '<div class="row-w" style="gap:6px"><span class="b" style="font-size:12px;color:var(--ink2);white-space:nowrap">🌸 节日/季节：</span><div class="pills">'
         + '<button class="pill ' + (S.inv.logSea === 'all' ? 'on' : '') + '" onclick="S.inv.logSea=\'all\';render()">全部季节 (' + seaSupTotal + '单)</button>'
         + d.seasons.filter(function (s) { return sCnt[s.id]; }).map(function (s) {
           return '<button class="pill ' + (S.inv.logSea === s.id ? 'on-ac' : '') + '" onclick="S.inv.logSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
-        }).join('') + '</div>';
+        }).join('') + '</div></div>';
 
       const stCnt = {};
       PO_STAGES.forEach(function (s) { stCnt[s[0]] = 0; });
@@ -3995,14 +4016,14 @@
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📅 预计到货排期</div><div class="v tnum" style="font-size:18px"><span class="tok">' + etaSetCnt + '</span><span class="sub"> 已设</span>' + (etaOverCnt > 0 ? (' / <span class="td">' + etaOverCnt + '超期</span>') : '') + '</div><div class="sub" style="margin-top:2px">未设ETA ' + (fil.length - etaSetCnt) + ' 单</div></div>'
         + '</div>';
 
-      const stagePills = '<div class="row-b"><div class="pills">'
+      const stagePills = '<div class="row-b"><div class="row-w" style="gap:6px"><span class="b" style="font-size:12px;color:var(--ink2);white-space:nowrap">📋 状态：</span><div class="pills">'
         + '<button class="pill ' + (S.inv.logStage === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'all\';render()">全部未到货 (' + seaPendingCnt + ')</button>'
         + PO_STAGES.filter(function (s) { return s[0] !== 'closed' && (s[0] !== 'arrived' || stCnt[s[0]] > 0); }).map(function (s) {
           return '<button class="pill ' + (S.inv.logStage === s[0] ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'' + s[0] + '\';render()">' + s[1] + ' <span class="pcnt">' + (stCnt[s[0]] || 0) + '</span></button>';
         }).join('')
         + '<button class="pill ' + (S.inv.logStage === 'closed' ? 'on' : '') + '" style="' + (S.inv.logStage === 'closed' ? '' : 'border-style:dashed;color:var(--ink2)') + '" onclick="S.inv.logStage=(S.inv.logStage===\'closed\'?\'all\':\'closed\');if(S.inv.logStage===\'closed\')S.inv.logSort=\'arrived_desc\';else if(S.inv.logSort===\'arrived_desc\')S.inv.logSort=\'date_asc\';render()">🏁 已结单 <span class="pcnt">' + seaClosedCnt + '</span></button>'
         + '<button class="pill ' + (S.inv.logStage === 'need_eta' ? 'on-dg' : '') + '" onclick="S.inv.logStage=\'need_eta\';render()">⚠️ 未设ETA/超期 (' + needEtaCnt + ')</button>'
-        + '</div><div class="row-w">'
+        + '</div></div><div class="row-w">'
         + '<label style="font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none" title="默认隐藏下单超过 90 天的老单"><input type="checkbox" ' + (S.inv.logShowOver90 ? 'checked' : '') + ' onchange="S.inv.logShowOver90=this.checked;render()"/>含&gt;3月老单(' + over90Cnt + ')</label>'
         + '<label style="font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none" title="隐藏待到≤10件且已到≥90%的尾差单"><input type="checkbox" ' + (S.inv.logHideTail ? 'checked' : '') + ' onchange="S.inv.logHideTail=this.checked;render()"/>隐藏尾差单(' + tailCnt + ')</label>'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.inv.logSort=this.value;render()">'
@@ -4013,13 +4034,13 @@
         + '<option value="wait_desc"' + (S.inv.logSort === 'wait_desc' ? ' selected' : '') + '>📦 待到数量最多</option>'
         + '<option value="num_asc"' + (S.inv.logSort === 'num_asc' ? ' selected' : '') + '>🔢 编号从小到大</option>'
         + '</select>'
-        + '<input data-fk="inv_log_q" class="ctl" style="width:190px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜供应商/下单日/单号/编号..." />'
+        + '<input data-fk="inv_log_q" class="ctl" style="width:190px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜工厂/下单日/单号/编号..." />'
         + '<button class="btn btn-sm btn-p" onclick="expLogisticsCsv()">⬇ 导出跟单CSV</button>'
         + '</div></div>';
 
-      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚚 ' + (isClosedView ? '已结单 / 已到货归档' : '已下单未到货 · 采购物流跟进表') + '（共 ' + fil.length + ' 单 · 与独立采购看板双向实时同步）</h2><span class="sub">行内改供应商/状态/预计到货即自动回写采购看板</span></div>'
+      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚚 ' + (isClosedView ? '已结单 / 已到货归档' : '已下单未到货 · 采购物流跟进表') + '（共 ' + fil.length + ' 单 · 与独立采购看板双向实时同步）</h2><span class="sub">行内改工厂/状态/预计到货即自动回写采购看板</span></div>'
         + '<div id="gooseLogTblWrap" class="tw" style="max-height:68vh"><table class="ct"><thead><tr>'
-        + '<th>下单时间 / 供应商 / 采购单号</th><th>产品图 / 编号 / SKU / 季节</th><th>采购 / 已到 / 待到</th><th>物流跟进状态 (双向联动)</th><th>' + (isClosedView ? '实际入库时间 / 发货信息' : '预计到货 / 发货信息') + '</th>'
+        + '<th>下单时间 / 工厂 / 采购单号</th><th>产品图 / 编号 / SKU / 季节</th><th>采购 / 已到 / 待到</th><th>物流跟进状态 (双向联动)</th><th>' + (isClosedView ? '实际入库时间 / 发货信息' : '预计到货 / 发货信息') + '</th>'
         + '</tr></thead><tbody>'
         + (fil.map(function (r) {
           const x = r.x, o = r.o, tr = r.tr;
@@ -4038,8 +4059,11 @@
             ? ('<div class="sub tnum" style="margin-top:2px;font-size:10.5px;color:' + (tr.fromBoard ? 'var(--ac)' : 'var(--ink2)') + '">🕒 更新 ' + esc(fmtBoardShortTime(tr.updatedAt)) + (tr.updatedBy ? (' · ' + esc(tr.updatedBy)) : '') + '</div>')
             : (lxArrTime ? ('<div class="sub tnum" style="margin-top:2px;font-size:10.5px;color:var(--ok)">🕒 入库 ' + esc(lxArrTime.slice(5)) + ' · 领星</div>') : '');
           const supSt = tr.supplier ? getSupSt(tr.supplier) : null;
-          const supSelHtml = '<select class="ctl" title="切换供应商（同步回写独立采购看板）" style="padding:1px 5px;font-size:10.5px;font-weight:700;border-radius:6px;' + (supSt ? ('background:' + supSt.bg + ';color:' + supSt.fg + ';border-color:' + supSt.bd) : 'color:var(--ink3)') + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{supplier:this.value})">'
-            + '<option value="">未标供应商</option>'
+          const supTip = tr.supplierInherited
+            ? '默认沿用该 SKU 历史工厂（飞书插件同步不同工厂时将自动覆盖；也可手动切换）'
+            : '切换工厂（同步回写独立采购看板）';
+          const supSelHtml = '<select class="ctl" title="' + supTip + '" style="padding:1px 5px;font-size:10.5px;font-weight:700;border-radius:6px;' + (supSt ? ('background:' + supSt.bg + ';color:' + supSt.fg + ';border-color:' + supSt.bd + (tr.supplierInherited ? ';border-style:dashed' : '')) : 'color:var(--ink3)') + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{supplier:this.value})">'
+            + '<option value="">未标工厂</option>'
             + allSupNames.map(function (sp) { return '<option value="' + esc(sp) + '"' + (tr.supplier === sp ? ' selected' : '') + '>' + esc(sp) + '</option>'; }).join('')
             + '</select>';
 
