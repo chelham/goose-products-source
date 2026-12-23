@@ -563,7 +563,7 @@
       // New Product Pricing Calculator (Numeric Model Order, Multi-Suffix Takes Highest/_ZUHE Cost, FBA + FBM!)
       prc: { code: '', sku: '', siteSynced: '', scope: 'all', sort: 'num_asc', q: '', fulfill: 'fba', mode: 'sea', fxRmb: 6.7, seaPerKg: 18, airPerKg: 55, fbmPerKg: 90, fbmRegRmb: 18, fbmPackRmb: 1.5, fbmShipRmb: 30, price: 19.99, cgRmb: 0, weightG: 140, logVal: 0, fbaVal: 4.5, commPct: 15, tacosPct: 12, retPct: 3, couponPct: 0 },
       // Full-Chain Inventory & Procurement Ledger + Pure Logistics Tracking Sub-view
-      inv: { view: 'ledger', sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false, poCode: '', poFilter: 'all', logStage: 'all', logSort: 'date_asc', logSea: 'all', logQ: '', logHideTail: true, logShowOver90: false },
+      inv: { view: 'ledger', sea: 'all', scope: 'active', sort: 'num', q: '', showEnded: false, poCode: '', poFilter: 'all', logStage: 'all', logSort: 'date_asc', logSea: 'all', logSup: 'all', logQ: '', logHideTail: true, logShowOver90: false },
       // Promo-to-Peak Demand Forecast, Stock Audit, Dual-Site Allocation, Profit Projection & 7d/14d New-Product Reaction Restock (v5.8)
       fc: {
         mode: 'full', // full | early
@@ -3628,7 +3628,12 @@
         ? primary.note
         : ((secondary && secondary.note) ? secondary.note : '');
 
+      const supplier = (primary && primary.supplier)
+        ? primary.supplier
+        : ((secondary && secondary.supplier) ? secondary.supplier : ((board && board.supplier) || ''));
+
       return {
+        supplier: supplier,
         stage: stage,
         eta: eta,
         note: note,
@@ -3892,10 +3897,50 @@
       const isClosedView = S.inv.logStage === 'closed';
       const sourceRows = isClosedView ? closedAll : basePending;
 
+      const SUP_PRESETS = [
+        { name: 'YM（米）', bg: '#FFEDD5', fg: '#9A3412', bd: '#FDBA74' },
+        { name: 'FK（康）', bg: '#E0F2FE', fg: '#0369A1', bd: '#7DD3FC' },
+        { name: 'SW（吾）', bg: '#FEF3C7', fg: '#92400E', bd: '#FCD34D' },
+        { name: 'XHS（鑫）', bg: '#CCFBF1', fg: '#0F766E', bd: '#5EEAD4' },
+        { name: 'YM（云美）', bg: '#FFE4E6', fg: '#BE123C', bd: '#FDA4AF' },
+        { name: 'YF（梵）', bg: '#F3E8FF', fg: '#6B21A8', bd: '#D8B4FE' },
+        { name: 'YBH（伊）', bg: '#DCFCE7', fg: '#166534', bd: '#86EFAC' },
+      ];
+      const getSupSt = function (n) { return SUP_PRESETS.find(function (p) { return p.name === n; }) || { bg: '#EFECE4', fg: '#343A46', bd: '#D2CEC2' }; };
+      const allSupNames = SUP_PRESETS.map(function (p) { return p.name; });
+      sourceRows.forEach(function (r) { if (r.tr.supplier && allSupNames.indexOf(r.tr.supplier) === -1) allSupNames.push(r.tr.supplier); });
+      const curSup = S.inv.logSup || 'all';
+      const matchSup = function (r) { return curSup === 'all' ? true : curSup === '__unset__' ? !r.tr.supplier : r.tr.supplier === curSup; };
+
+      const supCnt = {};
+      let supUnsetCnt = 0;
+      sourceRows.forEach(function (r) {
+        if (S.inv.logSea !== 'all' && r.x.seasonId !== S.inv.logSea) return;
+        if (!isClosedView) {
+          if (S.inv.logStage === 'need_eta') { if (r.tr.eta && !r.isOverdueEta) return; }
+          else if (S.inv.logStage !== 'all' && r.tr.stage !== S.inv.logStage) return;
+        }
+        if (r.tr.supplier) supCnt[r.tr.supplier] = (supCnt[r.tr.supplier] || 0) + 1;
+        else supUnsetCnt++;
+      });
+      const supTotalCnt = Object.keys(supCnt).reduce(function (s, k) { return s + supCnt[k]; }, 0) + supUnsetCnt;
+      const supBar = '<div class="row-w" style="gap:6px"><span class="b" style="font-size:12px;color:var(--ink2);white-space:nowrap">🏭 供应商：</span><div class="pills">'
+        + '<button class="pill ' + (curSup === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logSup=\'all\';render()">全部供应商 (' + supTotalCnt + ')</button>'
+        + allSupNames.map(function (sp) {
+          const cnt = supCnt[sp] || 0;
+          const on = curSup === sp;
+          const st = getSupSt(sp);
+          const sty = on ? ('background:' + st.fg + ';border-color:' + st.fg + ';color:#FFF') : ('background:' + st.bg + ';border-color:' + st.bd + ';color:' + st.fg + (cnt === 0 ? ';opacity:.5' : ''));
+          return '<button class="pill" style="' + sty + '" onclick="S.inv.logSup=(S.inv.logSup===\'' + jsq(sp) + '\'?\'all\':\'' + jsq(sp) + '\');render()">' + esc(sp) + ' <span class="pcnt">' + cnt + '</span></button>';
+        }).join('')
+        + (supUnsetCnt > 0 || curSup === '__unset__' ? ('<button class="pill ' + (curSup === '__unset__' ? 'on' : '') + '" style="' + (curSup === '__unset__' ? '' : 'border-style:dashed;color:var(--ink3)') + '" onclick="S.inv.logSup=(S.inv.logSup===\'__unset__\'?\'all\':\'__unset__\');render()">未标注 <span class="pcnt">' + supUnsetCnt + '</span></button>') : '')
+        + '</div></div>';
+
       const sCnt = {};
-      sourceRows.forEach(function (r) { sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
+      sourceRows.forEach(function (r) { if (matchSup(r)) sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
+      const seaSupTotal = sourceRows.filter(matchSup).length;
       const seaBar = '<div class="pills">'
-        + '<button class="pill ' + (S.inv.logSea === 'all' ? 'on' : '') + '" onclick="S.inv.logSea=\'all\';render()">全部季节 (' + sourceRows.length + '单)</button>'
+        + '<button class="pill ' + (S.inv.logSea === 'all' ? 'on' : '') + '" onclick="S.inv.logSea=\'all\';render()">全部季节 (' + seaSupTotal + '单)</button>'
         + d.seasons.filter(function (s) { return sCnt[s.id]; }).map(function (s) {
           return '<button class="pill ' + (S.inv.logSea === s.id ? 'on-ac' : '') + '" onclick="S.inv.logSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
         }).join('') + '</div>';
@@ -3905,20 +3950,22 @@
       let needEtaCnt = 0;
       basePending.forEach(function (r) {
         if (S.inv.logSea !== 'all' && r.x.seasonId !== S.inv.logSea) return;
+        if (!matchSup(r)) return;
         stCnt[r.tr.stage] = (stCnt[r.tr.stage] || 0) + 1;
         if (!r.tr.eta || r.isOverdueEta) needEtaCnt++;
       });
-      const seaPendingCnt = basePending.filter(function (r) { return S.inv.logSea === 'all' || r.x.seasonId === S.inv.logSea; }).length;
-      const seaClosedCnt = closedAll.filter(function (r) { return S.inv.logSea === 'all' || r.x.seasonId === S.inv.logSea; }).length;
+      const seaPendingCnt = basePending.filter(function (r) { return (S.inv.logSea === 'all' || r.x.seasonId === S.inv.logSea) && matchSup(r); }).length;
+      const seaClosedCnt = closedAll.filter(function (r) { return (S.inv.logSea === 'all' || r.x.seasonId === S.inv.logSea) && matchSup(r); }).length;
 
       const q = (S.inv.logQ || '').trim().toLowerCase();
       const fil = sourceRows.filter(function (r) {
         if (S.inv.logSea !== 'all' && r.x.seasonId !== S.inv.logSea) return false;
+        if (!matchSup(r)) return false;
         if (!isClosedView) {
           if (S.inv.logStage === 'need_eta') { if (r.tr.eta && !r.isOverdueEta) return false; }
           else if (S.inv.logStage !== 'all' && r.tr.stage !== S.inv.logStage) return false;
         }
-        return !q || (r.o.orderDate + ' ' + (r.tr.arrivedAt || '') + ' ' + r.o.sn + ' ' + r.o.sku + ' ' + r.x.code + ' ' + r.x.shortNum + ' ' + r.x.cnName + ' ' + r.x.seasonName + ' ' + r.o.wh + ' ' + r.o.buyer + ' ' + r.tr.note + ' ' + r.o.remark).toLowerCase().indexOf(q) !== -1;
+        return !q || (r.o.orderDate + ' ' + (r.tr.arrivedAt || '') + ' ' + (r.tr.supplier || '') + ' ' + r.o.sn + ' ' + r.o.sku + ' ' + r.x.code + ' ' + r.x.shortNum + ' ' + r.x.cnName + ' ' + r.x.seasonName + ' ' + r.o.wh + ' ' + r.o.buyer + ' ' + r.tr.note + ' ' + r.o.remark).toLowerCase().indexOf(q) !== -1;
       }).sort(function (a, b) {
         if (S.inv.logSort === 'arrived_desc') return String(b.tr.arrivedTimeFull || b.tr.arrivedAt || '').localeCompare(String(a.tr.arrivedTimeFull || a.tr.arrivedAt || '')) || (b.o.orderDate || '').localeCompare(a.o.orderDate || '');
         if (S.inv.logSort === 'date_desc') return (b.o.orderDate || '').localeCompare(a.o.orderDate || '') || b.o.sn.localeCompare(a.o.sn);
@@ -3966,13 +4013,13 @@
         + '<option value="wait_desc"' + (S.inv.logSort === 'wait_desc' ? ' selected' : '') + '>📦 待到数量最多</option>'
         + '<option value="num_asc"' + (S.inv.logSort === 'num_asc' ? ' selected' : '') + '>🔢 编号从小到大</option>'
         + '</select>'
-        + '<input data-fk="inv_log_q" class="ctl" style="width:185px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜下单日/入库日/单号/编号..." />'
+        + '<input data-fk="inv_log_q" class="ctl" style="width:190px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜供应商/下单日/单号/编号..." />'
         + '<button class="btn btn-sm btn-p" onclick="expLogisticsCsv()">⬇ 导出跟单CSV</button>'
         + '</div></div>';
 
-      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚚 ' + (isClosedView ? '已结单 / 已到货归档' : '已下单未到货 · 采购物流跟进表') + '（共 ' + fil.length + ' 单 · 与独立采购看板双向实时同步）</h2><span class="sub">行内改状态/预计到货即自动回写采购看板</span></div>'
+      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚚 ' + (isClosedView ? '已结单 / 已到货归档' : '已下单未到货 · 采购物流跟进表') + '（共 ' + fil.length + ' 单 · 与独立采购看板双向实时同步）</h2><span class="sub">行内改供应商/状态/预计到货即自动回写采购看板</span></div>'
         + '<div id="gooseLogTblWrap" class="tw" style="max-height:68vh"><table class="ct"><thead><tr>'
-        + '<th>下单时间 / 采购单号 / 最近更新</th><th>产品图 / 编号 / SKU / 季节</th><th>采购 / 已到 / 待到</th><th>物流跟进状态 (双向联动)</th><th>' + (isClosedView ? '实际入库时间 / 发货信息' : '预计到货 / 发货信息') + '</th>'
+        + '<th>下单时间 / 供应商 / 采购单号</th><th>产品图 / 编号 / SKU / 季节</th><th>采购 / 已到 / 待到</th><th>物流跟进状态 (双向联动)</th><th>' + (isClosedView ? '实际入库时间 / 发货信息' : '预计到货 / 发货信息') + '</th>'
         + '</tr></thead><tbody>'
         + (fil.map(function (r) {
           const x = r.x, o = r.o, tr = r.tr;
@@ -3990,11 +4037,17 @@
           const updLine = tr.updatedAt
             ? ('<div class="sub tnum" style="margin-top:2px;font-size:10.5px;color:' + (tr.fromBoard ? 'var(--ac)' : 'var(--ink2)') + '">🕒 更新 ' + esc(fmtBoardShortTime(tr.updatedAt)) + (tr.updatedBy ? (' · ' + esc(tr.updatedBy)) : '') + '</div>')
             : (lxArrTime ? ('<div class="sub tnum" style="margin-top:2px;font-size:10.5px;color:var(--ok)">🕒 入库 ' + esc(lxArrTime.slice(5)) + ' · 领星</div>') : '');
+          const supSt = tr.supplier ? getSupSt(tr.supplier) : null;
+          const supSelHtml = '<select class="ctl" title="切换供应商（同步回写独立采购看板）" style="padding:1px 5px;font-size:10.5px;font-weight:700;border-radius:6px;' + (supSt ? ('background:' + supSt.bg + ';color:' + supSt.fg + ';border-color:' + supSt.bd) : 'color:var(--ink3)') + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{supplier:this.value})">'
+            + '<option value="">未标供应商</option>'
+            + allSupNames.map(function (sp) { return '<option value="' + esc(sp) + '"' + (tr.supplier === sp ? ' selected' : '') + '>' + esc(sp) + '</option>'; }).join('')
+            + '</select>';
 
           return '<tr style="' + rowBg + '">'
-            + '<td class="tnum" style="min-width:175px;white-space:nowrap">'
-            + '<div class="row-w" style="gap:6px"><span class="b" style="font-size:13.5px;color:var(--ink)">' + esc(o.orderDate || '-') + '</span>'
+            + '<td class="tnum" style="min-width:195px;white-space:nowrap">'
+            + '<div class="row-w" style="gap:5px"><span class="b" style="font-size:13.5px;color:var(--ink)">' + esc(o.orderDate || '-') + '</span>'
             + (r.isClosed ? '<span class="tag tag-ok" style="padding:0 5px;font-size:10.5px">已结单</span>' : (r.waitDays != null ? ('<span class="tag ' + waitCls + '" style="padding:0 5px;font-size:10.5px">已等' + r.waitDays + '天</span>') : ''))
+            + supSelHtml
             + '</div>'
             + '<div class="sub" style="margin-top:3px;font-family:monospace;font-size:11px">' + esc(o.sn) + ' · ' + esc(o.wh) + (o.buyer ? (' · ' + esc(o.buyer)) : '') + '</div>'
             + updLine
@@ -4032,7 +4085,7 @@
             + '</td></tr>';
         }).join('') || '<tr><td colspan="5" class="empty">当前筛选条件下暂无采购单</td></tr>') + '</tbody></table></div></div>';
 
-      return '<div class="stack">' + viewBar + buildProcurementLinkBar() + kpiBar + seaBar + stagePills + tbl + '</div>';
+      return '<div class="stack">' + viewBar + buildProcurementLinkBar() + kpiBar + supBar + seaBar + stagePills + tbl + '</div>';
     }
 
     function expInvCsv() {

@@ -94,6 +94,7 @@ function normalizeBoardOrdersToTrackMap(orders = []) {
     const entry = {
       sn: String(o.sn || ''),
       sku: String(o.sku || ''),
+      supplier: String(o.supplier || ''),
       stage: String(o.stage || 'ordered'),
       eta: String(o.eta || ''),
       arrivedAt: String(o.arrivedAt || ''),
@@ -114,7 +115,7 @@ function normalizeBoardOrdersToTrackMap(orders = []) {
       fromBoard: true,
     };
     trackByKey[key] = entry;
-    if (entry.stage !== 'ordered' || entry.eta || entry.note || entry.arrivedAt || entry.updatedAt) {
+    if (entry.stage !== 'ordered' || entry.eta || entry.note || entry.arrivedAt || entry.updatedAt || entry.supplier) {
       trackedCount++;
     }
   }
@@ -135,6 +136,13 @@ function tryReadLocalSiblingBoardDb() {
       const orders = Array.isArray(db?.cache?.orders) ? db.cache.orders : [];
       const poTrack = db?.poTrack && typeof db.poTrack === 'object' ? db.poTrack : {};
       const poReceiveBySn = db?.cache?.poReceiveBySn && typeof db.cache.poReceiveBySn === 'object' ? db.cache.poReceiveBySn : {};
+      const supplierBySn = new Map();
+      for (const [k, tr] of Object.entries(poTrack)) {
+        if (tr && tr.supplier) {
+          const snPart = String(k || '').split('_')[0].trim().toUpperCase();
+          if (snPart && !supplierBySn.has(snPart)) supplierBySn.set(snPart, String(tr.supplier).trim());
+        }
+      }
 
       const trackByKey = {};
       let trackedCount = 0;
@@ -153,9 +161,12 @@ function tryReadLocalSiblingBoardDb() {
           : '';
         const arrivedAt = tr.arrivedAt || (rec ? rec.slice(0, 10) : '');
         const arrivedTimeFull = tr.arrivedTimeFull || (rec ? rec.slice(0, 16) : arrivedAt);
+        const snStr = String(o.sn || key.split('_')[0] || '');
+        const supplier = String(tr.supplier || supplierBySn.get(snStr.trim().toUpperCase()) || o.erpSupplier || '');
         const entry = {
-          sn: String(o.sn || key.split('_')[0] || ''),
+          sn: snStr,
           sku: String(o.sku || key.split('_').slice(1).join('_') || ''),
+          supplier,
           stage,
           eta: tr.eta != null ? String(tr.eta) : String(o.erpEta || ''),
           arrivedAt,
@@ -176,7 +187,7 @@ function tryReadLocalSiblingBoardDb() {
           fromBoard: true,
         };
         trackByKey[key] = entry;
-        if (entry.stage !== 'ordered' || entry.eta || entry.note || entry.arrivedAt || entry.updatedAt) {
+        if (entry.stage !== 'ordered' || entry.eta || entry.note || entry.arrivedAt || entry.updatedAt || entry.supplier) {
           trackedCount++;
         }
       }
@@ -291,12 +302,13 @@ export async function fetchProcurementBoardSnapshot({ force = false } = {}) {
   return cachedSnapshot;
 }
 
-export async function pushPoUpdateToBoard({ sn, sku, stage, eta, arrivedAt, note } = {}) {
+export async function pushPoUpdateToBoard({ sn, sku, supplier, stage, eta, arrivedAt, note } = {}) {
   const cfg = getProcurementBoardConfig();
   if (!cfg.url) {
     return { ok: false, offline: true, detail: '未配置采购看板地址' };
   }
   const payload = { sn, sku };
+  if (supplier !== undefined) payload.supplier = supplier;
   if (stage !== undefined) payload.stage = stage;
   if (eta !== undefined) payload.eta = eta;
   if (arrivedAt !== undefined) payload.arrivedAt = arrivedAt;
@@ -339,6 +351,7 @@ export async function pushPoUpdateToBoard({ sn, sku, stage, eta, arrivedAt, note
       const k = `${String(sn || '').trim()}_${String(sku || '').trim().toUpperCase()}`;
       cachedSnapshot.trackByKey[k] = {
         ...(cachedSnapshot.trackByKey[k] || { sn, sku }),
+        ...(supplier !== undefined ? { supplier } : {}),
         ...(stage !== undefined ? { stage } : {}),
         ...(eta !== undefined ? { eta } : {}),
         ...(arrivedAt !== undefined ? { arrivedAt } : {}),

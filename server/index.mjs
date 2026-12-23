@@ -364,6 +364,7 @@ const server = http.createServer(async (req, res) => {
       const result = await pushPoUpdateToBoard({
         sn,
         sku,
+        supplier: body.supplier,
         stage: body.stage,
         eta: body.eta,
         arrivedAt: body.arrivedAt,
