@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GooseOps 5.3 · 美加鹅服提效工作台（广告行动台·出单词云·SP Bulk导出·双店全量）</title>
+  <title>GooseOps 5.8 · 美加鹅服提效工作台（广告行动台·出单词云·SP Bulk导出·双店全量）</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230D7A6F'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='19' font-weight='800' fill='%23fff' font-family='sans-serif'%3EG%3C/text%3E%3C/svg%3E" />
   <meta name="description" content="美加双站门廊鹅服运营工作台：今日聚焦、每日复盘前置、广告SVG可视化与先选品定位异常活动、50天每日库存数字矩阵、Giga+InGozen双店铺新品图片进度与7/14/30天订单利润定级。" />
   <style>
     :root {
@@ -45,76 +46,82 @@
     /* SHELL */
     .shell { display: flex; min-height: 100vh; width: 100%; }
     .side {
-      width: 212px; flex-shrink: 0;
+      width: 204px; flex-shrink: 0;
       background: var(--sidebar); border-right: 1px solid var(--line);
       position: sticky; top: 0; height: 100vh;
-      display: flex; flex-direction: column; padding: 14px 10px; gap: 12px;
+      display: flex; flex-direction: column; padding: 10px 9px; gap: 8px;
       overflow-y: auto;
     }
-    .brand { display: flex; align-items: center; gap: 9px; padding: 2px 6px; }
+    .brand { display: flex; align-items: center; gap: 8px; padding: 2px 5px; flex-shrink: 0; }
     .logo {
-      width: 30px; height: 30px; border-radius: 9px;
-      background: var(--ac); color: #fff !important; font-weight: 800; font-size: 15px;
+      width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+      background: var(--ac); color: #fff !important; font-weight: 800; font-size: 14px;
       display: flex; align-items: center; justify-content: center;
     }
-    .brand-t { font-size: 14.5px; font-weight: 700; letter-spacing: -.2px; color: var(--ink); }
-    .brand-s { font-size: 11px; color: var(--ink3); }
+    .brand-t { font-size: 14px; font-weight: 700; letter-spacing: -.2px; color: var(--ink); line-height: 1.2; }
+    .brand-s { font-size: 10.5px; color: var(--ink3); line-height: 1.25; }
 
     .scope-box {
-      background: var(--surface); border: 1px solid var(--line);
-      border-radius: 10px; padding: 7px; display: flex; flex-direction: column; gap: 6px;
+      background: var(--surface); border: 1px solid var(--line); flex-shrink: 0;
+      border-radius: 9px; padding: 5px; display: flex; flex-direction: column; gap: 4px;
     }
     .seg {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px;
+      display: inline-flex; align-items: center; gap: 2px;
       background: var(--subtle); padding: 2px; border-radius: 7px;
+    }
+    .scope-box .seg {
+      display: grid; grid-template-columns: repeat(3, 1fr); width: 100%;
     }
     .seg-b {
       border: 0; background: transparent; color: var(--ink2);
-      padding: 5px 3px; border-radius: 5px; font-size: 11.5px; font-weight: 600;
-      cursor: pointer; transition: all .12s;
+      padding: 4.5px 8px; border-radius: 5px; font-size: 11.5px; font-weight: 600;
+      cursor: pointer; transition: all .12s; white-space: nowrap; flex: 1; text-align: center;
     }
+    .scope-box .seg-b { padding: 4px 3px; }
     .seg-b:hover { color: var(--ink); }
     .seg-b.on { background: var(--surface); color: var(--ac); box-shadow: 0 1px 2px rgba(0,0,0,.07); }
 
-    .nav { display: flex; flex-direction: column; gap: 3px; flex: 1; }
-    .nav-grp { font-size: 11px; font-weight: 600; color: var(--ink3); padding: 8px 10px 3px; }
+    .nav { display: flex; flex-direction: column; gap: 1px; flex: 1; min-height: 0; }
+    .nav-grp { font-size: 10.5px; font-weight: 600; color: var(--ink3); padding: 5px 8px 2px; }
     .nav-i {
       border: 0; background: transparent; color: var(--ink2);
       display: flex; align-items: center; justify-content: space-between;
-      padding: 8px 10px; border-radius: 8px; font-size: 13px; font-weight: 500;
+      padding: 6.5px 9px; border-radius: 7px; font-size: 12.5px; font-weight: 500;
       cursor: pointer; text-align: left; transition: all .12s; width: 100%;
     }
     .nav-i:hover { background: var(--hover); color: var(--ink); }
     .nav-i.on { background: var(--ac-bg); color: var(--ac); font-weight: 700; }
-    .nav-l { display: flex; align-items: center; gap: 8px; }
+    .nav-l { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
     .cnt {
-      font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
-      background: var(--subtle); color: var(--ink2); min-width: 22px; text-align: center;
+      font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+      background: var(--subtle); color: var(--ink2); min-width: 20px; text-align: center;
     }
     .cnt.urg { background: var(--dg-bg); color: var(--dg); }
     .nav-i.on .cnt { background: var(--ac); color: #fff !important; }
 
-    .side-foot { border-top: 1px solid var(--line); padding: 10px 6px 0; font-size: 11px; color: var(--ink3); }
+    .side-foot { border-top: 1px solid var(--line); padding: 7px 5px 0; font-size: 10.5px; color: var(--ink3); line-height: 1.4; flex-shrink: 0; }
 
     /* MAIN */
     .main { flex: 1; min-width: 0; display: flex; flex-direction: column; width: 100%; }
     .topbar {
       position: sticky; top: 0; z-index: 30;
-      background: rgba(245, 244, 240, .92); backdrop-filter: blur(10px);
+      background: rgba(245, 244, 240, .94); backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--line);
-      padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      flex-wrap: nowrap;
     }
-    .page-h { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-    .page-h h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.2px; white-space: nowrap; color: var(--ink); }
-    .page-sub { font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .page-h { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; overflow: hidden; }
+    .page-h h1 { margin: 0; font-size: 15.5px; font-weight: 700; letter-spacing: -.2px; white-space: nowrap; color: var(--ink); flex-shrink: 0; }
+    .page-sub { font-size: 11.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .topbar-r { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
 
-    .gsearch-wrap { position: relative; width: 250px; flex-shrink: 0; }
+    .gsearch-wrap { position: relative; width: 195px; flex-shrink: 0; }
     .gsearch {
       width: 100%; border: 1px solid var(--line-s); background: var(--surface);
-      border-radius: 8px; padding: 6px 10px 6px 30px; font-size: 12.5px; color: var(--ink); outline: none;
+      border-radius: 8px; padding: 5px 8px 5px 28px; font-size: 12px; color: var(--ink); outline: none;
     }
     .gsearch:focus { border-color: var(--ac); box-shadow: 0 0 0 3px rgba(13,122,111,.1); }
-    .gsearch-ic { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--ink3); font-size: 12px; pointer-events: none; }
+    .gsearch-ic { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--ink3); font-size: 12px; pointer-events: none; }
     .gsearch-dd {
       position: absolute; top: calc(100% + 6px); right: 0; width: 370px; max-height: 360px; overflow-y: auto;
       background: var(--surface); border: 1px solid var(--line-s); border-radius: 10px;
@@ -124,13 +131,13 @@
     .gs-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--subtle); cursor: pointer; }
     .gs-item:hover { background: var(--subtle); }
 
-    .canvas { max-width: 100%; width: 100%; margin: 0; padding: 14px 18px 36px; }
+    .canvas { max-width: 100%; width: 100%; margin: 0; padding: 12px 16px 32px; }
 
     /* PRIMITIVES */
     .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--sh); }
-    .c-pad { padding: 16px 18px; }
+    .c-pad { padding: 14px 16px; }
     .c-head {
-      padding: 12px 16px; border-bottom: 1px solid var(--line);
+      padding: 10px 14px; border-bottom: 1px solid var(--line);
       display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
     }
     .c-head h2 { margin: 0; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
@@ -144,10 +151,20 @@
 
     .row-b { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
     .row-w { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-    .stack > * + * { margin-top: 15px; }
-    .g2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
-    .g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-    .g4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .filter-panel {
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
+      padding: 10px 13px; box-shadow: var(--sh); display: flex; flex-direction: column; gap: 8px;
+    }
+    .filter-row { display: flex; align-items: flex-start; gap: 8px; flex-wrap: nowrap; }
+    .filter-lbl {
+      font-size: 12px; font-weight: 700; color: var(--ink2); white-space: nowrap;
+      flex-shrink: 0; padding-top: 4px; min-width: 82px;
+    }
+    .filter-row .pills { flex: 1; min-width: 0; }
+    .stack > * + * { margin-top: 12px; }
+    .g2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .g4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
     .g5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
     .g6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
 
@@ -155,8 +172,9 @@
     .pills { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
     .pill {
       border: 1px solid var(--line); background: var(--surface); color: var(--ink2);
-      padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
       cursor: pointer; transition: all .12s; display: inline-flex; align-items: center; gap: 5px;
+      white-space: nowrap;
     }
     .pill:hover { border-color: var(--line-s); color: var(--ink); background: var(--subtle); }
     .pill.on { background: var(--ink); color: #fff; border-color: var(--ink); }
@@ -456,20 +474,21 @@
           <h1 id="pTitle">今日聚焦</h1>
           <span id="pSub" class="page-sub"></span>
         </div>
-        <div class="row-w" style="gap:7px">
-          <span id="syncBadge" class="tag tag-n" style="font-size:11.5px;padding:4px 9px" title="后台自动拉取领星数据，不阻塞页面操作">⏳ 准备同步...</span>
-          <select id="autoSyncSel" class="ctl" style="padding:4px 7px;font-size:11.5px;height:28px" title="设置后台自动拉取领星频率" onchange="setAutoSyncOption(this.value)">
+        <div class="topbar-r">
+          <span id="syncBadge" class="tag tag-n" style="font-size:11px;padding:3px 8px;white-space:nowrap" title="后台自动拉取领星数据，不阻塞页面操作">⏳ 准备同步...</span>
+          <select id="autoSyncSel" class="ctl" style="padding:3px 6px;font-size:11px;height:27px" title="设置后台自动拉取领星频率" onchange="setAutoSyncOption(this.value)">
             <option value="30">⏱ 自动每30分</option>
             <option value="15">⏱ 自动每15分</option>
             <option value="60">⏱ 自动每60分</option>
             <option value="0">⏸ 暂停自动</option>
           </select>
-          <button id="btnRefresh" class="btn btn-p btn-sm" onclick="triggerManualSync()">🔄 立即同步</button>
+          <button id="btnRefresh" class="btn btn-p btn-sm" style="white-space:nowrap;padding:4px 9px" onclick="triggerManualSync()">🔄 立即同步</button>
           <div class="gsearch-wrap">
-          <span class="gsearch-ic">🔍</span>
-          <input id="gSearch" class="gsearch" placeholder="输入编号 / MSKU / 季节 (按 /)" autocomplete="off" />
-          <div id="gSearchDD" class="gsearch-dd"></div>
-        </div></div>
+            <span class="gsearch-ic">🔍</span>
+            <input id="gSearch" class="gsearch" placeholder="搜编号/MSKU/季节 (/)" autocomplete="off" />
+            <div id="gSearchDD" class="gsearch-dd"></div>
+          </div>
+        </div>
       </header>
       <main class="canvas" id="app"></main>
     </div>
@@ -1373,7 +1392,7 @@
         }).join('') || '<div class="empty"><b>🎉 窗口期/四季在售产品暂无断档急事</b></div>') + '</div></div>';
 
       // 2. Profit Anomaly Card right on Today Focus (7 / 14 / 30d toggleable · 已扣真实FBM运费!)
-      const sProf = '<div class="card"><div class="c-head"><h2>⚠️ 利润异常预警 <span class="sub">(窗口期/四季 · 已扣真实FBM运费)</span></h2><div class="row-w"><div class="seg" style="width:144px">'
+      const sProf = '<div class="card"><div class="c-head"><h2>⚠️ 利润异常预警 <span class="sub">(窗口期/四季 · 已扣真实FBM运费)</span></h2><div class="row-w"><div class="seg">'
         + '<button class="seg-b ' + (tpw === 'd7' ? 'on' : '') + '" onclick="S.tProfWin=\'d7\';render()">7d(' + sig.profAbn.d7.length + ')</button>'
         + '<button class="seg-b ' + (tpw === 'd14' ? 'on' : '') + '" onclick="S.tProfWin=\'d14\';render()">14d(' + sig.profAbn.d14.length + ')</button>'
         + '<button class="seg-b ' + (tpw === 'd30' ? 'on' : '') + '" onclick="S.tProfWin=\'d30\';render()">30d(' + sig.profAbn.d30.length + ')</button>'
@@ -2101,30 +2120,30 @@
         if (!skuQ) return true;
         return (it.key + ' ' + it.mskus.join(' ') + ' ' + it.asins.join(' ') + ' ' + it.sName + ' ' + it.stores.join(' ')).toLowerCase().indexOf(skuQ) !== -1;
       });
-      const quickSkuChips = filteredSkuOpts.slice(0, 9);
-      const skuSelectHtml = '<div class="card" style="padding:10px 12px;border-color:' + (selSkuObj ? '#0D7A6F' : 'var(--line)') + ';background:' + (selSkuObj ? '#F3FBF9' : '#fff') + ';display:flex;flex-direction:column;gap:8px">'
+      const quickSkuChips = filteredSkuOpts.slice(0, 8);
+      const skuSelectHtml = '<div class="card" style="padding:9px 12px;border-color:' + (selSkuObj ? '#0D7A6F' : 'var(--line)') + ';background:' + (selSkuObj ? '#F3FBF9' : '#fff') + ';display:flex;flex-direction:column;gap:7px">'
         + '<div class="row-b" style="gap:8px;flex-wrap:wrap">'
-        + '<div class="row-w" style="gap:7px;flex-wrap:wrap;flex:1;min-width:260px">'
-        + '<span class="b" style="font-size:12.5px;color:#0D7A6F;white-space:nowrap">🎯 前置选 SKU 看广告</span>'
-        + '<input data-fk="ad_sku_q" class="ctl" style="width:148px;padding:4px 8px;font-size:12px" value="' + esc(S.adSkuQ) + '" oninput="onSearchInp(function(){S.adSkuQ=event.target.value})" oncompositionend="window._ime=false;S.adSkuQ=this.value;render()" placeholder="搜款号/ASIN/季节..." />'
-        + '<select class="ctl" style="min-width:250px;max-width:360px;padding:4px 8px;font-size:12px;font-weight:600" onchange="S.adSku=this.value;if(this.value){S.adOnlyAbn=false;}render()">'
-        + '<option value="">全部 SKU（' + adSkuList.length + ' 款 · 双店全盘视图）</option>'
+        + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex:1;min-width:340px">'
+        + '<span class="b" style="font-size:12px;color:#0D7A6F;white-space:nowrap">🎯 选SKU</span>'
+        + '<input data-fk="ad_sku_q" class="ctl" style="width:120px;padding:4px 7px;font-size:12px;flex-shrink:0" value="' + esc(S.adSkuQ) + '" oninput="onSearchInp(function(){S.adSkuQ=event.target.value})" oncompositionend="window._ime=false;S.adSkuQ=this.value;render()" placeholder="搜款号/ASIN..." />'
+        + '<select class="ctl" style="flex:1;min-width:165px;max-width:320px;padding:4px 7px;font-size:12px;font-weight:600" onchange="S.adSku=this.value;if(this.value){S.adOnlyAbn=false;}render()">'
+        + '<option value="">全部 SKU（' + adSkuList.length + ' 款 · 双店全盘）</option>'
         + filteredSkuOpts.map(function (it) {
           const stTxt = it.stores.length > 1 ? '双店' : (it.stores[0] || '');
           const optTxt = it.label + (it.sName ? (' · ' + it.sName) : '') + ' [' + stTxt + ' · ' + it.enabledCampCnt + '开 · ' + wLbl + fM0(it.spendW, d.sym) + ']';
           return '<option value="' + esc(it.key) + '"' + (selSkuKey === it.key ? ' selected' : '') + '>' + esc(optTxt) + '</option>';
         }).join('')
         + '</select>'
-        + (selSkuObj ? '<button class="btn btn-sm btn-dg" onclick="S.adSku=\'\';S.adSkuQ=\'\';render()">✕ 清除SKU筛选</button>' : '')
+        + (selSkuObj ? '<button class="btn btn-sm btn-dg" style="white-space:nowrap;flex-shrink:0" onclick="S.adSku=\'\';S.adSkuQ=\'\';render()">✕ 清除</button>' : '')
         + '</div>'
-        + '<div class="row-w" style="gap:8px">'
-        + (S.owner !== 'all' ? ('<span class="tag tag-ac" style="font-size:11.5px;padding:4px 8px">👤 ' + esc(S.owner) + '</span>') : '')
-        + '<div class="seg" style="width:168px" title="同步切换活动与搜索词的近7天 / 近14天 / 近30天实测数据">'
+        + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex-shrink:0">'
+        + (S.owner !== 'all' ? ('<span class="tag tag-ac" style="font-size:11px;padding:3px 7px;white-space:nowrap">👤 ' + esc(S.owner) + '</span>') : '')
+        + '<div class="seg" title="同步切换活动与搜索词的近7天 / 近14天 / 近30天实测数据">'
         + '<button class="seg-b ' + (w === 'd7' ? 'on' : '') + '" onclick="S.adWin=\'d7\';render()">近7天</button>'
         + '<button class="seg-b ' + (w === 'd14' ? 'on' : '') + '" onclick="S.adWin=\'d14\';render()">近14天</button>'
         + '<button class="seg-b ' + (w === 'd30' ? 'on' : '') + '" onclick="S.adWin=\'d30\';render()">近30天</button>'
         + '</div>'
-        + '<div class="seg" style="width:196px">'
+        + '<div class="seg">'
         + '<button class="seg-b ' + (S.adShop === 'all' ? 'on' : '') + '" onclick="S.adShop=\'all\';render()">双店</button>'
         + '<button class="seg-b ' + (S.adShop === 'Giga' ? 'on' : '') + '" onclick="S.adShop=\'Giga\';render()">Giga</button>'
         + '<button class="seg-b ' + (S.adShop === 'InGozen' ? 'on' : '') + '" onclick="S.adShop=\'InGozen\';render()">InGozen(' + igCampCnt + ')</button>'
@@ -2146,26 +2165,24 @@
             + '<span>ACoS <b class="' + (selSkuObj.acosW > 35 ? 'td' : 'tok') + '">' + fP(selSkuObj.acosW) + '</b></span>'
             + (selSkuObj.primaryAsin ? ('<button class="btn btn-sm btn-soft" onclick="openDrawer(\'' + (selSkuObj.primaryStore || 'Giga') + ':' + (selSkuObj.primarySite || 'US') + ':' + selSkuObj.primaryAsin + '\')">360°详情</button>') : '')
             + '</div></div>')
-          : (quickSkuChips.length ? ('<div class="row-w" style="gap:5px;flex-wrap:wrap"><span class="sub" style="font-size:11px">⚡ ' + wLbl + '活跃SKU快选：</span>'
+          : (quickSkuChips.length ? ('<div style="display:flex;align-items:center;gap:5px;overflow-x:auto;padding-bottom:2px"><span class="sub" style="font-size:11px;white-space:nowrap;flex-shrink:0">⚡ ' + wLbl + '活跃SKU：</span>'
             + quickSkuChips.map(function (it) {
-              return '<button class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11px;border:1px solid var(--line);border-radius:999px;background:#FAFAF8" title="' + esc(it.label + ' | ' + it.sName + ' | ' + it.enabledCampCnt + '个开启活动 | ' + wLbl + '花费 ' + fM(it.spendW, d.sym)) + '" onclick="S.adSku=\'' + jsq(it.key) + '\';S.adOnlyAbn=false;render()"><b>' + esc(it.key) + '</b> <span class="sub">' + fM0(it.spendW, d.sym) + '·' + it.ordW + '单</span></button>';
+              return '<button class="btn btn-sm btn-ghost" style="padding:2px 7px;font-size:11px;border:1px solid var(--line);border-radius:999px;background:#FAFAF8;white-space:nowrap;flex-shrink:0" title="' + esc(it.label + ' | ' + it.sName + ' | ' + it.enabledCampCnt + '个开启活动 | ' + wLbl + '花费 ' + fM(it.spendW, d.sym)) + '" onclick="S.adSku=\'' + jsq(it.key) + '\';S.adOnlyAbn=false;render()"><b>' + esc(it.key) + '</b> <span class="sub">' + fM0(it.spendW, d.sym) + '·' + it.ordW + '单</span></button>';
             }).join('') + '</div>') : ''))
         + '</div>';
 
-      const subBar = skuSelectHtml + '<div class="row-b" style="gap:10px;flex-wrap:wrap"><div class="pills">'
-        + '<button class="pill ' + (S.adView === 'desk' ? 'on-dg' : '') + '" onclick="S.adView=\'desk\';render()">⚡ 今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'exact_neg' ? 'on-dg' : '') + '" onclick="S.adView=\'exact_neg\';render()">🎯 精准否词 <span class="pcnt">' + enDataHitCnt + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" onclick="S.adView=\'structure\';render()">🏗️ 结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'cloud' ? 'on-ac' : '') + '" onclick="S.adView=\'cloud\';render()">☁️ 出单词云 <span class="pcnt">' + (wc.queries || []).length + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'product' ? 'on-ac' : '') + '" onclick="S.adView=\'product\';render()">🔍 按产品调优 <span class="pcnt">' + abnAsinCnt + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'asin' ? 'on' : '') + '" onclick="S.adView=\'asin\';render()">⚔️ 竞品ASIN攻防 <span class="pcnt">' + asinTerms.length + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'roots' ? 'on-dg' : '') + '" onclick="S.adView=\'roots\';render()">✂️ 词根否词 <span class="pcnt">' + (selSkuObj ? byAsinList.reduce(function (s, a) { return s + (a.negRoots || []).length; }, 0) : sig.wasteRoots.length) + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'expand' ? 'on' : '') + '" onclick="S.adView=\'expand\';render()">🚀 高转化拓词</button>'
-        + '<button class="pill ' + (S.adView === 'campaigns' ? 'on' : '') + '" onclick="S.adView=\'campaigns\';render()">📊 全部活动 <span class="pcnt">' + activeCamps.length + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'track' ? 'on-ac' : '') + '" onclick="S.adView=\'track\';render()">📈 7天追踪 <span class="pcnt">' + snaps.length + '</span></button>'
-        + '</div>'
-        + '<span class="sub" style="font-size:11.5px">⏱️ 活动 &amp; 搜索词均已同步至 <b>' + wLbl + '</b>（美西太平洋时间）</span>'
-        + '</div>';
+      const subBar = skuSelectHtml + '<div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills" style="gap:4px">'
+        + '<button class="pill ' + (S.adView === 'desk' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'desk\';render()">⚡ 今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'exact_neg' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'exact_neg\';render()">🎯 精准否词 <span class="pcnt">' + enDataHitCnt + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'structure\';render()">🏗️ 结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'cloud' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'cloud\';render()">☁️ 出单词云 <span class="pcnt">' + (wc.queries || []).length + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'product' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'product\';render()">🔍 按产品调优 <span class="pcnt">' + abnAsinCnt + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'asin' ? 'on' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'asin\';render()">⚔️ 竞品ASIN <span class="pcnt">' + asinTerms.length + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'roots' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'roots\';render()">✂️ 词根否词 <span class="pcnt">' + (selSkuObj ? byAsinList.reduce(function (s, a) { return s + (a.negRoots || []).length; }, 0) : sig.wasteRoots.length) + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'expand' ? 'on' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'expand\';render()">🚀 高转化拓词</button>'
+        + '<button class="pill ' + (S.adView === 'campaigns' ? 'on' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'campaigns\';render()">📊 全部活动 <span class="pcnt">' + activeCamps.length + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'track' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'track\';render()">📈 7天追踪 <span class="pcnt">' + snaps.length + '</span></button>'
+        + '</div></div>';
 
       // ==================== VIEW 0C: EXACT NEGATION MODULE (DATA-DRIVEN + SEASON/THEME PRESETS) ====================
       if (S.adView === 'exact_neg') {
@@ -3945,7 +3962,7 @@
         else supUnsetCnt++;
       });
       const supTotalCnt = Object.keys(supCnt).reduce(function (s, k) { return s + supCnt[k]; }, 0) + supUnsetCnt;
-      const supBar = '<div class="row-w" style="gap:6px"><span class="b" style="font-size:12px;color:var(--ink2);white-space:nowrap">🏭 工厂：</span><div class="pills">'
+      const supBar = '<div class="filter-row"><span class="filter-lbl">🏭 工厂：</span><div class="pills">'
         + '<button class="pill ' + (curSup === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logSup=\'all\';render()">全部工厂 (' + supTotalCnt + ')</button>'
         + allSupNames.map(function (sp) {
           const cnt = supCnt[sp] || 0;
@@ -3960,7 +3977,7 @@
       const sCnt = {};
       sourceRows.forEach(function (r) { if (matchSup(r)) sCnt[r.x.seasonId] = (sCnt[r.x.seasonId] || 0) + 1; });
       const seaSupTotal = sourceRows.filter(matchSup).length;
-      const seaBar = '<div class="row-w" style="gap:6px"><span class="b" style="font-size:12px;color:var(--ink2);white-space:nowrap">🌸 节日/季节：</span><div class="pills">'
+      const seaBar = '<div class="filter-row"><span class="filter-lbl">🌸 节日/季节：</span><div class="pills">'
         + '<button class="pill ' + (S.inv.logSea === 'all' ? 'on' : '') + '" onclick="S.inv.logSea=\'all\';render()">全部季节 (' + seaSupTotal + '单)</button>'
         + d.seasons.filter(function (s) { return sCnt[s.id]; }).map(function (s) {
           return '<button class="pill ' + (S.inv.logSea === s.id ? 'on-ac' : '') + '" onclick="S.inv.logSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
@@ -4009,23 +4026,26 @@
       });
 
       const kpiBar = '<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px">'
-        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">' + (isClosedView ? '🏁 已结单归档' : '📋 未到货采购单') + '</div><div class="v tnum" style="font-size:18px">' + fil.length + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">涉及 ' + skuSet.size + ' 款产品</div></div>'
-        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">' + (isClosedView ? '✅ 累计已到货件数' : '🏭 待到货总件数') + '</div><div class="v tnum ' + (isClosedView ? 'tok' : 'tw') + '" style="font-size:18px">' + (isClosedView ? tArrQty : tWaitQty).toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">已到 ' + tArrQty.toLocaleString('en-US') + ' / 采购 ' + tPurQty.toLocaleString('en-US') + '</div></div>'
-        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">⏱️ 下单超 15 天未到</div><div class="v tnum ' + (over15Cnt > 0 ? 'td' : 'tok') + '" style="font-size:18px">' + over15Cnt + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">优先催促工厂交期</div></div>'
-        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🚚 待发货 / 已发国内仓</div><div class="v tnum tt" style="font-size:18px">' + readyOrShippedCnt + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">即将入库可准备发FBA</div></div>'
-        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📅 预计到货排期</div><div class="v tnum" style="font-size:18px"><span class="tok">' + etaSetCnt + '</span><span class="sub"> 已设</span>' + (etaOverCnt > 0 ? (' / <span class="td">' + etaOverCnt + '超期</span>') : '') + '</div><div class="sub" style="margin-top:2px">未设ETA ' + (fil.length - etaSetCnt) + ' 单</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:10px 12px"><div class="l">' + (isClosedView ? '🏁 已结单归档' : '📋 未到货采购单') + '</div><div class="v tnum" style="font-size:18px">' + fil.length + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">涉及 ' + skuSet.size + ' 款产品</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:10px 12px"><div class="l">' + (isClosedView ? '✅ 累计已到货件数' : '🏭 待到货总件数') + '</div><div class="v tnum ' + (isClosedView ? 'tok' : 'tw') + '" style="font-size:18px">' + (isClosedView ? tArrQty : tWaitQty).toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">已到 ' + tArrQty.toLocaleString('en-US') + ' / 采购 ' + tPurQty.toLocaleString('en-US') + '</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:10px 12px"><div class="l">⏱️ 下单超 15 天未到</div><div class="v tnum ' + (over15Cnt > 0 ? 'td' : 'tok') + '" style="font-size:18px">' + over15Cnt + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">优先催促工厂交期</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:10px 12px"><div class="l">🚚 待发货 / 已发国内仓</div><div class="v tnum tt" style="font-size:18px">' + readyOrShippedCnt + '<span class="sub"> 单</span></div><div class="sub" style="margin-top:2px">即将入库可准备发FBA</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:10px 12px"><div class="l">📅 预计到货排期</div><div class="v tnum" style="font-size:18px"><span class="tok">' + etaSetCnt + '</span><span class="sub"> 已设</span>' + (etaOverCnt > 0 ? (' / <span class="td">' + etaOverCnt + '超期</span>') : '') + '</div><div class="sub" style="margin-top:2px">未设ETA ' + (fil.length - etaSetCnt) + ' 单</div></div>'
         + '</div>';
 
-      const stagePills = '<div class="row-b"><div class="row-w" style="gap:6px"><span class="b" style="font-size:12px;color:var(--ink2);white-space:nowrap">📋 状态：</span><div class="pills">'
+      const stageBar = '<div class="filter-row"><span class="filter-lbl">📋 状态：</span><div class="pills">'
         + '<button class="pill ' + (S.inv.logStage === 'all' ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'all\';render()">全部未到货 (' + seaPendingCnt + ')</button>'
         + PO_STAGES.filter(function (s) { return s[0] !== 'closed' && (s[0] !== 'arrived' || stCnt[s[0]] > 0); }).map(function (s) {
           return '<button class="pill ' + (S.inv.logStage === s[0] ? 'on-ac' : '') + '" onclick="S.inv.logStage=\'' + s[0] + '\';render()">' + s[1] + ' <span class="pcnt">' + (stCnt[s[0]] || 0) + '</span></button>';
         }).join('')
         + '<button class="pill ' + (S.inv.logStage === 'closed' ? 'on' : '') + '" style="' + (S.inv.logStage === 'closed' ? '' : 'border-style:dashed;color:var(--ink2)') + '" onclick="S.inv.logStage=(S.inv.logStage===\'closed\'?\'all\':\'closed\');if(S.inv.logStage===\'closed\')S.inv.logSort=\'arrived_desc\';else if(S.inv.logSort===\'arrived_desc\')S.inv.logSort=\'date_asc\';render()">🏁 已结单 <span class="pcnt">' + seaClosedCnt + '</span></button>'
         + '<button class="pill ' + (S.inv.logStage === 'need_eta' ? 'on-dg' : '') + '" onclick="S.inv.logStage=\'need_eta\';render()">⚠️ 未设ETA/超期 (' + needEtaCnt + ')</button>'
-        + '</div></div><div class="row-w">'
+        + '</div></div>';
+      const ctrlBar = '<div class="row-b" style="padding-top:6px;border-top:1px dashed var(--line);gap:8px">'
+        + '<div class="row-w" style="gap:10px">'
         + '<label style="font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none" title="默认隐藏下单超过 90 天的老单"><input type="checkbox" ' + (S.inv.logShowOver90 ? 'checked' : '') + ' onchange="S.inv.logShowOver90=this.checked;render()"/>含&gt;3月老单(' + over90Cnt + ')</label>'
         + '<label style="font-size:12px;color:var(--ink2);display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none" title="隐藏待到≤10件且已到≥90%的尾差单"><input type="checkbox" ' + (S.inv.logHideTail ? 'checked' : '') + ' onchange="S.inv.logHideTail=this.checked;render()"/>隐藏尾差单(' + tailCnt + ')</label>'
+        + '</div><div class="row-w" style="gap:6px">'
         + '<select class="ctl" style="padding:4px 8px" onchange="S.inv.logSort=this.value;render()">'
         + '<option value="date_asc"' + (S.inv.logSort === 'date_asc' ? ' selected' : '') + '>📅 下单时间从早到晚 (默认)</option>'
         + '<option value="arrived_desc"' + (S.inv.logSort === 'arrived_desc' ? ' selected' : '') + '>📦 实际入库时间最新</option>'
@@ -4034,9 +4054,10 @@
         + '<option value="wait_desc"' + (S.inv.logSort === 'wait_desc' ? ' selected' : '') + '>📦 待到数量最多</option>'
         + '<option value="num_asc"' + (S.inv.logSort === 'num_asc' ? ' selected' : '') + '>🔢 编号从小到大</option>'
         + '</select>'
-        + '<input data-fk="inv_log_q" class="ctl" style="width:190px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜工厂/下单日/单号/编号..." />'
+        + '<input data-fk="inv_log_q" class="ctl" style="width:185px;padding:4px 8px" value="' + esc(S.inv.logQ) + '" oninput="onSearchInp(function(){S.inv.logQ=event.target.value})" oncompositionend="window._ime=false;S.inv.logQ=this.value;render()" placeholder="搜工厂/下单日/单号/编号..." />'
         + '<button class="btn btn-sm btn-p" onclick="expLogisticsCsv()">⬇ 导出跟单CSV</button>'
         + '</div></div>';
+      const filterPanel = '<div class="filter-panel">' + supBar + seaBar + stageBar + ctrlBar + '</div>';
 
       const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>🚚 ' + (isClosedView ? '已结单 / 已到货归档' : '已下单未到货 · 采购物流跟进表') + '（共 ' + fil.length + ' 单 · 与独立采购看板双向实时同步）</h2><span class="sub">行内改工厂/状态/预计到货即自动回写采购看板</span></div>'
         + '<div id="gooseLogTblWrap" class="tw" style="max-height:68vh"><table class="ct"><thead><tr>'
@@ -4068,40 +4089,40 @@
             + '</select>';
 
           return '<tr style="' + rowBg + '">'
-            + '<td class="tnum" style="min-width:195px;white-space:nowrap">'
-            + '<div class="row-w" style="gap:5px"><span class="b" style="font-size:13.5px;color:var(--ink)">' + esc(o.orderDate || '-') + '</span>'
+            + '<td class="tnum" style="min-width:178px;white-space:nowrap">'
+            + '<div class="row-w" style="gap:4px"><span class="b" style="font-size:13px;color:var(--ink)">' + esc(o.orderDate || '-') + '</span>'
             + (r.isClosed ? '<span class="tag tag-ok" style="padding:0 5px;font-size:10.5px">已结单</span>' : (r.waitDays != null ? ('<span class="tag ' + waitCls + '" style="padding:0 5px;font-size:10.5px">已等' + r.waitDays + '天</span>') : ''))
             + supSelHtml
             + '</div>'
             + '<div class="sub" style="margin-top:3px;font-family:monospace;font-size:11px">' + esc(o.sn) + ' · ' + esc(o.wh) + (o.buyer ? (' · ' + esc(o.buyer)) : '') + '</div>'
             + updLine
             + '</td>'
-            + '<td style="min-width:245px"><div class="row-w" style="flex-wrap:nowrap;gap:9px">'
-            + skuImgT(x.asin, x.picUrl, 40, x.shortNum, x.code + ' · ' + (x.cnName || x.seasonName))
+            + '<td style="min-width:215px"><div class="row-w" style="flex-wrap:nowrap;gap:8px">'
+            + skuImgT(x.asin, x.picUrl, 38, x.shortNum, x.code + ' · ' + (x.cnName || x.seasonName))
             + '<div style="min-width:0;cursor:pointer" onclick="openPoDrawer(\'' + jsq(x.code) + '\')" title="点此查看该款全部历史采购单">'
             + '<div class="b" style="font-size:12.5px">' + esc(x.code) + ' <span class="sub" style="font-weight:500">' + esc(o.sku) + '</span></div>'
-            + '<div class="sub" style="font-size:11px;max-width:215px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName) + '</div>'
+            + '<div class="sub" style="font-size:11px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName) + '</div>'
             + '<div class="sub" style="font-size:10.5px">' + esc(x.seasonName) + (o.price > 0 ? (' · ¥' + Number(o.price).toFixed(2)) : '') + '</div>'
             + '</div></div></td>'
-            + '<td class="tnum" style="min-width:130px">'
-            + '<div class="row-w" style="gap:6px">'
-            + (r.isClosed && o.wait === 0 ? ('<span class="tok b" style="font-size:13.5px">已全到 ' + o.arrived.toLocaleString('en-US') + '</span>') : ('<span class="tw b" style="font-size:13.5px">待到 ' + o.wait.toLocaleString('en-US') + '</span>' + (r.isTail ? '<span class="tag tag-n" style="padding:0 4px;font-size:10px">尾差</span>' : '')))
+            + '<td class="tnum" style="min-width:118px">'
+            + '<div class="row-w" style="gap:5px">'
+            + (r.isClosed && o.wait === 0 ? ('<span class="tok b" style="font-size:13px">已全到 ' + o.arrived.toLocaleString('en-US') + '</span>') : ('<span class="tw b" style="font-size:13px">待到 ' + o.wait.toLocaleString('en-US') + '</span>' + (r.isTail ? '<span class="tag tag-n" style="padding:0 4px;font-size:10px">尾差</span>' : '')))
             + '</div>'
             + '<div class="sub" style="font-size:11px">已到 ' + o.arrived + ' / 采购 ' + o.qty + '</div>'
-            + '<div class="pbar" style="width:92px;margin-top:3px"><div class="pbar-f" style="width:' + pctArr + '%"></div></div>'
+            + '<div class="pbar" style="width:86px;margin-top:3px"><div class="pbar-f" style="width:' + pctArr + '%"></div></div>'
             + '</td>'
-            + '<td style="min-width:190px;white-space:nowrap"><div class="row-w" style="gap:5px;flex-wrap:nowrap">'
-            + '<select class="ctl" style="padding:4px 7px;font-size:12px;font-weight:600" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{stage:this.value})">'
+            + '<td style="min-width:170px;white-space:nowrap"><div class="row-w" style="gap:4px;flex-wrap:nowrap">'
+            + '<select class="ctl" style="padding:4px 6px;font-size:12px;font-weight:600" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{stage:this.value})">'
             + PO_STAGES.map(function (st) { return '<option value="' + st[0] + '"' + (tr.stage === st[0] ? ' selected' : '') + '>' + st[1] + '</option>'; }).join('')
             + '</select>'
-            + (canNext ? ('<button class="btn btn-sm btn-soft" style="padding:3px 7px;font-size:11px" title="推进到下一阶段" onclick="nextPoStage(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',\'' + jsq(tr.stage) + '\')">推进 →</button>') : '')
+            + (canNext ? ('<button class="btn btn-sm btn-soft" style="padding:3px 6px;font-size:11px" title="推进到下一阶段" onclick="nextPoStage(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',\'' + jsq(tr.stage) + '\')">推进 →</button>') : '')
             + '</div>' + (r.isClosed && tr.closeReason ? ('<div style="margin-top:3px"><span class="tag tag-ok" style="font-size:10px;padding:1px 5px">' + esc(tr.closeReason) + '</span></div>') : '') + '</td>'
-            + '<td style="min-width:225px;white-space:nowrap">'
+            + '<td style="min-width:205px;white-space:nowrap">'
             + (r.isClosed
               ? ('<div class="b tnum tok">' + (lxArrTime ? ('📦 ' + esc(lxArrTime)) : '—') + '</div>'
                 + (tr.arrivedAtSource ? ('<div class="sub" style="font-size:10.5px;margin-top:2px">' + esc(tr.arrivedAtSource) + '</div>') : '') + feishuShipHint)
               : ('<div class="row-w" style="gap:4px;flex-wrap:nowrap">'
-                + '<input type="date" class="ctl tnum" style="padding:3px 6px;font-size:12px" value="' + esc(tr.eta) + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{eta:this.value})" />'
+                + '<input type="date" class="ctl tnum" style="padding:3px 5px;font-size:11.5px" value="' + esc(tr.eta) + '" onchange="updPoTrack(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',{eta:this.value})" />'
                 + '<button class="btn btn-sm btn-ghost" style="padding:2px 5px;font-size:10.5px" onclick="setPoEtaOffset(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',7)">+7</button>'
                 + '<button class="btn btn-sm btn-ghost" style="padding:2px 5px;font-size:10.5px" onclick="setPoEtaOffset(\'' + jsq(o.sn) + '\',\'' + jsq(o.sku) + '\',15)">+15</button>'
                 + '</div><div style="margin-top:4px">' + etaTag + '</div>'
@@ -4109,7 +4130,7 @@
             + '</td></tr>';
         }).join('') || '<tr><td colspan="5" class="empty">当前筛选条件下暂无采购单</td></tr>') + '</tbody></table></div></div>';
 
-      return '<div class="stack">' + viewBar + buildProcurementLinkBar() + kpiBar + supBar + seaBar + stagePills + tbl + '</div>';
+      return '<div class="stack">' + viewBar + buildProcurementLinkBar() + kpiBar + filterPanel + tbl + '</div>';
     }
 
     function expInvCsv() {
@@ -4847,8 +4868,8 @@
             + '<td class="tnum"><div class="b ' + (adj.op < 0 ? 'td' : 'tw') + '" style="font-size:14.5px">' + fM(adj.op, p.sym) + '</div><div class="sub">' + w.vol + '件 · ' + fM0(w.amt, p.sym) + '</div>' + fbmSub + '</td>'
             + '<td class="tnum"><b class="' + (a.adj7.om < 15 ? 'td' : 'tok') + '">' + a.adj7.om + '%</b> → ' + a.adj14.om + '% → <span class="sub">' + a.adj30.om + '%</span>' + fbmOmSub + '</td>'
             + '<td class="tnum">TACoS <b class="' + (w.tacos >= 25 ? 'td' : '') + '">' + w.tacos + '%</b><div class="sub">CVR ' + w.cvr + '% · 库 ' + p.avail + '</div></td>'
-            + '<td style="max-width:240px" class="sub">' + esc(a.advice) + '</td>'
-            + '<td style="white-space:nowrap"><button class="btn btn-sm btn-soft" onclick="jumpAsin(\'' + p.site + ':' + p.asin + '\')">查广告</button>' + (adj.hasFbm ? (' <button class="btn btn-sm" onclick="S.anTab=\'fbm\';S.fbmAn.win=\'' + wk + '\';S.fbmAn.q=\'' + jsq(p.model || p.asin) + '\';render()">FBM拆解</button>') : '') + ' <button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'广告调优\',\'' + jsq(p.msku + ' ' + a.tag + '：' + a.advice) + '\')">+待办</button> <button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(p.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></td></tr>';
+            + '<td style="max-width:190px" class="sub">' + esc(a.advice) + '</td>'
+            + '<td><div class="row-w" style="gap:4px"><button class="btn btn-sm btn-soft" onclick="jumpAsin(\'' + p.site + ':' + p.asin + '\')">查广告</button>' + (adj.hasFbm ? ('<button class="btn btn-sm" onclick="S.anTab=\'fbm\';S.fbmAn.win=\'' + wk + '\';S.fbmAn.q=\'' + jsq(p.model || p.asin) + '\';render()">FBM拆解</button>') : '') + '<button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'广告调优\',\'' + jsq(p.msku + ' ' + a.tag + '：' + a.advice) + '\')">+待办</button><button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(p.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></div></td></tr>';
         }).join('') || '<tr><td colspan="7"><div class="empty"><b>🎉 近 ' + wk.slice(1) + ' 天当前范围没有利润异常产品！</b>切换 14天 / 30天 或「全部产品」查看</div></td></tr>')
         + '</tbody></table></div></div></div>';
     }
@@ -6414,14 +6435,17 @@
     async function loadGoalsSummary(year, silent) {
       const y = Number(year || S.goals.year || 2026);
       S.goals.year = y;
+      S.goals.error = '';
       if (!silent) { S.goals.loading = true; render(); }
       try {
         const res = await fetch('/api/goals/summary?year=' + y);
         const json = await res.json();
         if (!res.ok || !json.ok) throw new Error(json.error || ('HTTP ' + res.status));
         S.goals.data = json;
+        S.goals.error = '';
       } catch (err) {
-        if (!silent) toast('加载年度目标失败：' + (err.message || err));
+        S.goals.error = String((err && err.message) || err || '加载失败');
+        if (!silent) toast('加载年度目标失败：' + S.goals.error);
       } finally {
         S.goals.loading = false;
         if (!silent || S.tab === 'goals') render();
@@ -7122,6 +7146,9 @@
     function rGoals() {
       const gs = S.goals;
       if (!gs.data) {
+        if (gs.error) {
+          return '<div class="card c-pad empty"><div class="b td">⚠️ 加载年度目标失败：' + esc(gs.error) + '</div><div style="margin-top:10px"><button class="btn btn-p btn-sm" onclick="loadGoalsSummary(' + Number(gs.year || 2026) + ')">🔄 重新加载</button></div></div>';
+        }
         if (!gs.loading) setTimeout(function () { loadGoalsSummary(gs.year); }, 0);
         return '<div class="card c-pad empty"><b>⏳ 正在加载车翠婷年度目标进度...</b></div>';
       }
