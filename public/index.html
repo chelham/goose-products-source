@@ -623,6 +623,10 @@
     };
 
     function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+    function extractModelKey(str) {
+      const m = String(str || '').toUpperCase().match(/(?:^|[^A-Z0-9])((?:HM|IG)\d{4,6})(?:$|[^0-9])/);
+      return m ? m[1] : '';
+    }
     function jsq(s) { return esc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")); }
     function fM(v, sym) { const n = Number(v || 0); return (n < 0 ? '-' : '') + (sym || '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
     function fM0(v, sym) { const n = Number(v || 0); return (n < 0 ? '-' : '') + (sym || '$') + Math.round(Math.abs(n)).toLocaleString('en-US'); }
@@ -1903,10 +1907,6 @@
       const igCampCnt = (d.ads.campaigns || []).filter(function (c) { return c.store === 'InGozen'; }).length;
 
       // ==================== UPFRONT SKU CATALOG & MATCHER (ACROSS ALL 10 ADS VIEWS) ====================
-      const extractModelKey = function (str) {
-        const m = String(str || '').toUpperCase().match(/\b(?:HM|IG)\d{4,6}\b/);
-        return m ? m[0] : '';
-      };
       const skuMap = {};
       const ensureSkuItem = function (key) {
         if (!skuMap[key]) {
