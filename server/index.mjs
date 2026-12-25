@@ -593,13 +593,14 @@ const server = http.createServer(async (req, res) => {
     }
     const ext = path.extname(fullPath).toLowerCase();
     const mime = MIME_TYPES[ext] || 'application/octet-stream';
+    const noCache = { 'Content-Type': mime, 'Cache-Control': 'no-store, no-cache, must-revalidate' };
     const acceptEnc = String(req.headers['accept-encoding'] || '');
     if (/\.(html|js|mjs|css|json|svg)$/.test(ext) && /\bgzip\b/i.test(acceptEnc)) {
-      res.writeHead(200, { 'Content-Type': mime, 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' });
+      res.writeHead(200, { ...noCache, 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' });
       fs.createReadStream(fullPath).pipe(zlib.createGzip({ level: 6 })).pipe(res);
       return;
     }
-    res.writeHead(200, { 'Content-Type': mime });
+    res.writeHead(200, noCache);
     fs.createReadStream(fullPath).pipe(res);
   } catch (err) {
     console.error('[Server Error]', err);

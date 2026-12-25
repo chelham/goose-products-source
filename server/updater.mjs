@@ -55,7 +55,7 @@ async function run() {
   }
 
   console.log(`[INFO] Downloading latest ${REPO} (${BRANCH})...`);
-  const resp = await fetch(ZIP_URL, { redirect: 'follow' });
+  const resp = await fetch(`${ZIP_URL}?t=${Date.now()}`, { redirect: 'follow', cache: 'no-store' });
   if (!resp.ok) {
     throw new Error(`Download failed: HTTP ${resp.status} ${resp.statusText}`);
   }
