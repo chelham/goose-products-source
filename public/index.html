@@ -123,13 +123,15 @@
     .gsearch:focus { border-color: var(--ac); box-shadow: 0 0 0 3px rgba(13,122,111,.1); }
     .gsearch-ic { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--ink3); font-size: 12px; pointer-events: none; }
     .gsearch-dd {
-      position: absolute; top: calc(100% + 6px); right: 0; width: 370px; max-height: 360px; overflow-y: auto;
+      position: absolute; top: calc(100% + 6px); right: 0; width: min(540px, 92vw); max-height: 460px; overflow-y: auto;
       background: var(--surface); border: 1px solid var(--line-s); border-radius: 10px;
       box-shadow: var(--shm); z-index: 50; display: none;
     }
     .gsearch-dd.open { display: block; }
-    .gs-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--subtle); cursor: pointer; }
+    .gs-grp { padding: 5px 12px; font-size: 11px; font-weight: 700; color: var(--ink3); background: var(--subtle); border-bottom: 1px solid var(--line); }
+    .gs-item { display: flex; align-items: center; gap: 9px; padding: 8px 12px; border-bottom: 1px solid var(--subtle); cursor: pointer; }
     .gs-item:hover { background: var(--subtle); }
+    .gs-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
     .canvas { max-width: 100%; width: 100%; margin: 0; padding: 12px 16px 32px; }
 
@@ -250,13 +252,15 @@
     .q-act { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
     /* TABLE */
-    .tw { overflow-x: auto; }
-    table.ct { width: 100%; border-collapse: collapse; }
-    table.ct th {
+    div.tw { overflow-x: auto; overflow-y: auto; max-height: 70vh; color: var(--ink); }
+    table.ct { width: 100%; border-collapse: separate; border-spacing: 0; }
+    table.ct thead th {
+      position: sticky; top: 0; z-index: 4;
       text-align: left; font-size: 11.5px; font-weight: 600; color: var(--ink3);
-      padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--subtle); white-space: nowrap;
+      padding: 8px 9px; border-bottom: 1px solid var(--line); background: var(--subtle);
+      white-space: nowrap; box-shadow: inset 0 -1px 0 var(--line);
     }
-    table.ct td { padding: 11px 12px; border-bottom: 1px solid var(--subtle); vertical-align: middle; }
+    table.ct td { padding: 9px 9px; border-bottom: 1px solid var(--subtle); vertical-align: middle; }
     table.ct tbody tr:hover td { background: #FCFCFA; }
     table.ct tbody tr.done td { opacity: .45; }
 
@@ -277,9 +281,9 @@
     .cal-in { font-size: 10px; color: var(--in); font-weight: 700; }
 
     table.mx { border-collapse: separate; border-spacing: 0; width: max-content; }
-    table.mx th, table.mx td { border-bottom: 1px solid var(--line); border-right: 1px solid #F1EFE9; padding: 6px 7px; text-align: center; font-size: 11.5px; white-space: nowrap; }
+    table.mx th, table.mx td { border-bottom: 1px solid var(--line); border-right: 1px solid #F1EFE9; padding: 5px 6px; text-align: center; font-size: 11.5px; white-space: nowrap; }
     table.mx th { background: var(--subtle); color: var(--ink3); position: sticky; top: 0; z-index: 4; font-weight: 600; }
-    table.mx th.st-l, table.mx td.st-l { position: sticky; left: 0; z-index: 6; background: var(--surface); text-align: left; border-right: 1px solid var(--line-s); min-width: 240px; }
+    table.mx th.st-l, table.mx td.st-l { position: sticky; left: 0; z-index: 6; background: var(--surface); text-align: left; border-right: 1px solid var(--line-s); min-width: 220px; max-width: 245px; }
     table.mx th.st-l { background: var(--subtle); z-index: 8; }
     table.mx td.m-ok { color: var(--ink); }
     table.mx td.m-w { background: var(--wn-bg); color: var(--wn); font-weight: 700; }
@@ -485,7 +489,7 @@
           <button id="btnRefresh" class="btn btn-p btn-sm" style="white-space:nowrap;padding:4px 9px" onclick="triggerManualSync()">🔄 立即同步</button>
           <div class="gsearch-wrap">
             <span class="gsearch-ic">🔍</span>
-            <input id="gSearch" class="gsearch" placeholder="搜编号/MSKU/季节 (/)" autocomplete="off" />
+            <input id="gSearch" class="gsearch" placeholder="万能搜: 款号/中文/PO/FBA (/)" autocomplete="off" />
             <div id="gSearchDD" class="gsearch-dd"></div>
           </div>
         </div>
@@ -571,7 +575,7 @@
       // Pacing (Season tabs + Model # Asc + 50-day matrix + YT/NZ Freight Logistics Tracker!)
       pSea: 'all', pMode: 'matrix', // matrix | shipments | freight
       pFil: 'all', pShowClear: false, pShowZero: false, pSort: 'num', velMode: 'weighted', pQ: '', pExp: {},
-      frCarrier: 'all', frFil: 'all', frChan: 'all', frQ: '', frPasteOpen: false, frPasteText: '', frPasteCarrier: 'AUTO', frSyncing: false, frYtSyncing: false, frYtCfgOpen: false, frPodOpen: {}, frExpandAll: false, frEditId: '', frGuideOpen: false,
+      frCarrier: 'all', frShop: 'all', frSku: '', frSkuQ: '', frChOpen: false, frFil: 'all', frChan: 'all', frQ: '', frPasteOpen: false, frPasteText: '', frPasteCarrier: 'AUTO', frSyncing: false, frYtSyncing: false, frYtCfgOpen: false, frPodOpen: {}, frExpandAll: false, frEditId: '', frGuideOpen: false,
       // Listing (Giga + InGozen, No-image = Future New, Zero Halloween/Fall!)
       lShop: 'all', lScope: 'need_img', // need_img | no_img_all | future_all
       lSea: 'all', lShowReady: false, lQ: '',
@@ -3250,25 +3254,131 @@
           return '<button class="pill ' + (S.pSea === s.id ? 'on-ac' : '') + '" onclick="S.pSea=\'' + s.id + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + sCnt[s.id] + '</span></button>';
         }).join('') + '</div>';
 
+      const ctlRight = S.pMode === 'freight'
+        ? ''
+        : ('<div class="row-w">'
+          + '<button class="btn btn-sm ' + (S.pFil === 'urgent' ? 'btn-dg' : '') + '" onclick="S.pFil=(S.pFil===\'urgent\'?\'all\':\'urgent\');render()">' + (S.pFil === 'urgent' ? '🚨 仅看需控速 (已开)' : '只看需控速') + '</button>'
+          + '<button class="btn btn-sm" onclick="S.pSort=(S.pSort===\'num\'?\'urg\':\'num\');render()">' + (S.pSort === 'num' ? '🔢 编号从小到大' : '🔥 断货紧迫优先') + '</button>'
+          + '<select class="ctl" style="padding:4px 8px" onchange="S.velMode=this.value;render()"><option value="weighted"' + (S.velMode === 'weighted' ? ' selected' : '') + '>加权日销(50/30/20)</option><option value="d7"' + (S.velMode === 'd7' ? ' selected' : '') + '>7日均</option><option value="d14"' + (S.velMode === 'd14' ? ' selected' : '') + '>14日均</option><option value="d30"' + (S.velMode === 'd30' ? ' selected' : '') + '>30日均</option></select>'
+          + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.pShowClear ? 'checked' : '') + ' onchange="S.pShowClear=this.checked;render()"/> 含2月内清货尾款</label>'
+          + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.pShowZero ? 'checked' : '') + ' onchange="S.pShowZero=this.checked;render()"/> 含0销0在途</label>'
+          + '<input data-fk="p_q" class="ctl" style="width:145px;padding:4px 8px" value="' + esc(S.pQ) + '" oninput="onSearchInp(function(){S.pQ=event.target.value})" oncompositionend="window._ime=false;S.pQ=this.value;render()" placeholder="搜编号/MSKU..." /></div>');
+
       const ctl = '<div class="row-b" style="flex-wrap:wrap;gap:8px"><div class="pills">'
         + '<button class="pill ' + (S.pMode === 'matrix' ? 'on-ac' : '') + '" onclick="S.pMode=\'matrix\';render()">📅 50天每日库存数字表</button>'
         + '<button class="pill ' + (S.pMode === 'freight' ? 'on-ac' : '') + '" onclick="S.pMode=\'freight\';render()">🚛 物流信息跟进 YT/NZ <span class="pcnt">' + groupedShips.length + (todayArrCnt > 0 ? (' · 🔴' + todayArrCnt) : '') + '</span></button>'
         + '<button class="pill ' + (S.pMode === 'shipments' ? 'on' : '') + '" onclick="S.pMode=\'shipments\';render()">🚢 在途货件改天数 (' + d.shipments.length + ')</button>'
-        + '</div><div class="row-w">'
-        + '<button class="btn btn-sm ' + (S.pFil === 'urgent' ? 'btn-dg' : '') + '" onclick="S.pFil=(S.pFil===\'urgent\'?\'all\':\'urgent\');render()">' + (S.pFil === 'urgent' ? '🚨 仅看需控速 (已开)' : '只看需控速') + '</button>'
-        + '<button class="btn btn-sm" onclick="S.pSort=(S.pSort===\'num\'?\'urg\':\'num\');render()">' + (S.pSort === 'num' ? '🔢 编号从小到大' : '🔥 断货紧迫优先') + '</button>'
-        + '<select class="ctl" style="padding:4px 8px" onchange="S.velMode=this.value;render()"><option value="weighted"' + (S.velMode === 'weighted' ? ' selected' : '') + '>加权日销(50/30/20)</option><option value="d7"' + (S.velMode === 'd7' ? ' selected' : '') + '>7日均</option><option value="d14"' + (S.velMode === 'd14' ? ' selected' : '') + '>14日均</option><option value="d30"' + (S.velMode === 'd30' ? ' selected' : '') + '>30日均</option></select>'
-        + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.pShowClear ? 'checked' : '') + ' onchange="S.pShowClear=this.checked;render()"/> 含2月内清货尾款</label>'
-        + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.pShowZero ? 'checked' : '') + ' onchange="S.pShowZero=this.checked;render()"/> 含0销0在途</label>'
-        + '<input data-fk="p_q" class="ctl" style="width:145px;padding:4px 8px" value="' + esc(S.pQ) + '" oninput="onSearchInp(function(){S.pQ=event.target.value})" oncompositionend="window._ime=false;S.pQ=this.value;render()" placeholder="搜编号/MSKU..." /></div></div>';
+        + '</div>' + ctlRight + '</div>';
 
       // ==================== SUB-VIEW: YT / NZ FREIGHT LOGISTICS TRACKER ====================
       if (S.pMode === 'freight') {
-        const ytCnt = groupedShips.filter(function (s) { return s.carrier === 'YT'; }).length;
-        const nzCnt = groupedShips.filter(function (s) { return s.carrier === 'NZ'; }).length;
-        const trackedCnt = groupedShips.filter(function (s) { return s.hasFreightTrack; }).length;
-        const sailedCnt = groupedShips.filter(function (s) { return /开船|到港|清关|派送|转运|卸船|拆柜|提柜|火车|交仓|签收/.test(s.fStatus || '') || Boolean(s.sailDate); }).length;
-        const untrackedCnt = groupedShips.length - trackedCnt;
+        const normShopName = function (st) {
+          const s = String(st || '').trim();
+          if (/ingozen/i.test(s)) return 'InGozen';
+          if (/giga/i.test(s)) return 'Giga';
+          return s || 'Giga';
+        };
+        const frShopOk = function (sh) {
+          if (!S.frShop || S.frShop === 'all') return true;
+          return normShopName(sh.store) === S.frShop;
+        };
+        const gigaShipCnt = groupedShips.filter(function (s) { return normShopName(s.store) === 'Giga'; }).length;
+        const igShipCnt = groupedShips.filter(function (s) { return normShopName(s.store) === 'InGozen'; }).length;
+        const gigaHistCnt = histShips.filter(function (s) { return normShopName(s.store) === 'Giga'; }).length;
+        const igHistCnt = histShips.filter(function (s) { return normShopName(s.store) === 'InGozen'; }).length;
+
+        const shopActiveShips = groupedShips.filter(frShopOk);
+        const shopHistShips = histShips.filter(frShopOk);
+
+        // Build SKU catalog across shipments + products + inventoryLedger for instant SKU locator
+        const ledByCode = {};
+        ((DATA && DATA.inventoryLedger) || []).forEach(function (x) {
+          if (x && x.code) ledByCode[String(x.code).toUpperCase()] = x;
+        });
+        const frSkuMap = {};
+        const ensureFrSku = function (rawKey, modelHint) {
+          const key = String(rawKey || '').trim().toUpperCase();
+          if (!key) return null;
+          if (!frSkuMap[key]) {
+            const mCode = String(modelHint || extractModelKey(key) || key).toUpperCase();
+            const led = ledByCode[mCode] || null;
+            frSkuMap[key] = {
+              key: key, model: mCode, mskus: [], stores: [], activeShips: 0, activeQty: 0, histShips: 0,
+              nearestEta: '', nearestDEta: 999,
+              avail: 0, fcRes: 0, inb: 0, vel: 0, localTotal: led ? Number(led.localTotal || 0) : 0,
+              waitPo: led ? Number(led.waitQty || 0) : 0,
+              cnName: led ? (led.cnName || '') : '', img: led ? (led.picUrl || '') : '',
+              primaryAsin: '', primaryStore: '', primarySite: S.site === 'CA' ? 'CA' : 'US', sName: led ? (led.seasonName || '') : ''
+            };
+          }
+          return frSkuMap[key];
+        };
+        const registerShipSkus = function (list, isHist) {
+          list.forEach(function (sh) {
+            const stName = normShopName(sh.store);
+            const seenInSh = {};
+            (sh.skus || []).forEach(function (k) {
+              const mKey = String(k.model || extractModelKey(k.msku) || k.msku || '').toUpperCase();
+              const it = ensureFrSku(mKey, mKey);
+              if (!it) return;
+              if (k.msku && it.mskus.indexOf(k.msku) === -1) it.mskus.push(k.msku);
+              if (it.stores.indexOf(stName) === -1) it.stores.push(stName);
+              if (!seenInSh[mKey]) {
+                seenInSh[mKey] = 1;
+                if (isHist) it.histShips += 1;
+                else it.activeShips += 1;
+              }
+              if (!isHist) {
+                it.activeQty += Number(k.qty || 0);
+                if (sh.etaDate && Number(sh.dEta != null ? sh.dEta : 999) < it.nearestDEta) {
+                  it.nearestDEta = Number(sh.dEta != null ? sh.dEta : 999);
+                  it.nearestEta = sh.etaDate;
+                }
+              }
+            });
+          });
+        };
+        registerShipSkus(shopActiveShips, false);
+        registerShipSkus(shopHistShips, true);
+        (d.products || []).forEach(function (p) {
+          if (S.frShop !== 'all' && normShopName(p.store) !== S.frShop) return;
+          const mKey = String(p.model || extractModelKey(p.msku) || '').toUpperCase();
+          const it = frSkuMap[mKey];
+          if (!it) return;
+          it.avail += Number(p.avail || 0);
+          it.fcRes += Number(p.fcRes || 0);
+          it.inb += Number(p.inb || 0);
+          it.vel = Math.round((it.vel + Number(p.vel || 0)) * 10) / 10;
+          if (!it.primaryAsin && p.asin) { it.primaryAsin = p.asin; it.primaryStore = p.store; it.primarySite = p.site; }
+          if (!it.sName && p.seasonName) it.sName = p.seasonName;
+        });
+
+        const frSkuList = Object.keys(frSkuMap).map(function (k) { return frSkuMap[k]; }).sort(function (a, b) {
+          return (b.activeQty - a.activeQty) || (b.activeShips - a.activeShips) || a.key.localeCompare(b.key);
+        });
+        const selFrSkuKey = String(S.frSku || '').trim().toUpperCase();
+        const selFrSkuObj = selFrSkuKey ? (frSkuMap[selFrSkuKey] || {
+          key: selFrSkuKey, model: extractModelKey(selFrSkuKey) || selFrSkuKey, mskus: [selFrSkuKey], stores: [],
+          activeShips: 0, activeQty: 0, histShips: 0, nearestEta: '', nearestDEta: 999,
+          avail: 0, fcRes: 0, inb: 0, vel: 0, localTotal: 0, waitPo: 0, cnName: '', img: '', primaryAsin: '', primaryStore: 'Giga', primarySite: 'US', sName: ''
+        }) : null;
+        const frSkuMatchesShip = function (sh, skuKey) {
+          if (!skuKey) return true;
+          const up = skuKey.toUpperCase();
+          return (sh.skus || []).some(function (k) {
+            return String(k.model || '').toUpperCase() === up
+              || String(k.msku || '').toUpperCase().indexOf(up) !== -1
+              || up.indexOf(String(k.model || '').toUpperCase()) !== -1 && String(k.model || '').length >= 5;
+          });
+        };
+
+        const ytCnt = shopActiveShips.filter(function (s) { return s.carrier === 'YT'; }).length;
+        const nzCnt = shopActiveShips.filter(function (s) { return s.carrier === 'NZ'; }).length;
+        const shopArr3Cnt = shopActiveShips.filter(function (s) { return s.isArriving3; }).length;
+        const shopTodayArrCnt = shopActiveShips.filter(function (s) { return s.isTodayEta; }).length;
+        const trackedCnt = shopActiveShips.filter(function (s) { return s.hasFreightTrack; }).length;
+        const sailedCnt = shopActiveShips.filter(function (s) { return /开船|到港|清关|派送|转运|卸船|拆柜|提柜|火车|交仓|签收/.test(s.fStatus || '') || Boolean(s.sailDate); }).length;
+        const untrackedCnt = shopActiveShips.length - trackedCnt;
         const fq = (S.frQ || '').trim().toLowerCase();
         const fMeta = (DATA && DATA.freightMeta) || {};
         const ytCfg = fMeta.ytConfig || { configured: false, account: '', maskedSecret: '' };
@@ -3279,8 +3389,9 @@
         chList.forEach(function (c) { chAvgMap[c.channel] = c.avgDeliveryDays; });
         const lastSyncLbl = fMeta.lastSyncAt ? fmtBoardShortTime(fMeta.lastSyncAt) : '尚未同步';
 
-        const sourceShips = S.frFil === 'history' ? histShips : groupedShips;
+        const sourceShips = S.frFil === 'history' ? shopHistShips : shopActiveShips;
         const filShips = sourceShips.filter(function (sh) {
+          if (selFrSkuKey && !frSkuMatchesShip(sh, selFrSkuKey)) return false;
           if (S.frCarrier !== 'all' && sh.carrier !== S.frCarrier) return false;
           if (S.frChan !== 'all' && (sh.fService || '未分类渠道') !== S.frChan) return false;
           if (S.frFil === 'arriving3' && !sh.isArriving3) return false;
@@ -3288,25 +3399,73 @@
           if (S.frFil === 'untracked' && sh.hasFreightTrack) return false;
           if (fq) {
             const podText = (sh.pods || []).map(function (pd) { return (pd.status || '') + ' ' + (pd.remark || ''); }).join(' ');
-            const hay = (sh.id + ' ' + sh.name + ' ' + sh.waybillNo + ' ' + sh.cabinetNo + ' ' + sh.fService + ' ' + sh.destWh + ' ' + sh.fStatus + ' ' + sh.latestTrack + ' ' + podText + ' ' + (sh.skus || []).map(function (k) { return k.msku + ' ' + k.model; }).join(' ')).toLowerCase();
+            const hay = (sh.id + ' ' + sh.name + ' ' + sh.store + ' ' + sh.waybillNo + ' ' + sh.cabinetNo + ' ' + sh.fService + ' ' + sh.destWh + ' ' + sh.fStatus + ' ' + sh.latestTrack + ' ' + podText + ' ' + (sh.skus || []).map(function (k) { return k.msku + ' ' + k.model; }).join(' ')).toLowerCase();
             if (hay.indexOf(fq) === -1) return false;
           }
           return true;
         });
 
-        const ov = chStats.overall || {};
-        const frKpi = '<div class="g4">'
-          + '<div class="stat-box"><div class="l">🚛 在途 FBA 货件总数</div><div class="v tnum">' + groupedShips.length + ' <span class="sub">票</span></div><div class="sub">YT 云驼 <b>' + ytCnt + '</b> 票 · NZ 大货 <b>' + nzCnt + '</b> 票</div></div>'
-          + '<div class="stat-box" style="cursor:pointer;' + (todayArrCnt > 0 ? 'border-color:#FCA5A5;background:#FEF2F2' : '') + '" onclick="S.frFil=\'arriving3\';render()"><div class="l">🔴 近 3 天到货（今日标红）</div><div class="v tnum ' + (todayArrCnt > 0 ? 'td' : 'tw') + '">' + arr3Cnt + ' <span class="sub">票</span></div><div class="sub">' + (todayArrCnt > 0 ? ('<b class="td">今日到货 ' + todayArrCnt + ' 票！</b>点此筛选') : '仅统计确认预约交仓/临近到仓货件') + '</div></div>'
-          + '<div class="stat-box"><div class="l">⏱️ 云驼整体平均到仓时效</div><div class="v tnum tt">' + (ov.avgDeliveryDays != null ? (ov.avgDeliveryDays + ' <span class="sub">天</span>') : '待同步') + '</div><div class="sub">' + (ov.sampleCount ? ('基于 ' + ov.sampleCount + ' 票签收样本 · 区间 ' + ov.minDeliveryDays + '~' + ov.maxDeliveryDays + '天' + (ov.avgReceivingDays ? (' · 上架 ' + ov.avgReceivingDays + '天') : '')) : '点「一键同步云驼 YT API」自动拉取历史签收样本') + '</div></div>'
-          + '<div class="stat-box"><div class="l">📡 云驼 YT API 直连 &amp; 轨迹</div><div class="v tnum tok">' + trackedCnt + ' <span class="sub">/ ' + groupedShips.length + ' 票</span></div><div class="sub">' + (ytCfg.configured ? ('<b class="tok">✓ API已连 ' + esc(ytCfg.account) + '</b> · ' + esc(lastSyncLbl)) : ('最近同步：' + esc(lastSyncLbl))) + '</div></div>'
+        // SKU Locator + Store Switcher Bar (top of freight panel!)
+        const frSkuQ = (S.frSkuQ || '').trim().toLowerCase();
+        const filteredFrSkuOpts = frSkuList.filter(function (it) {
+          if (!frSkuQ) return true;
+          return (it.key + ' ' + it.mskus.join(' ') + ' ' + it.cnName + ' ' + it.sName + ' ' + it.stores.join(' ')).toLowerCase().indexOf(frSkuQ) !== -1;
+        });
+        const frSkuBar = '<div class="card" style="padding:9px 12px;border-color:' + (selFrSkuObj ? '#0D7A6F' : 'var(--line)') + ';background:' + (selFrSkuObj ? '#F3FBF9' : '#fff') + ';display:flex;flex-direction:column;gap:8px">'
+          + '<div class="row-b" style="gap:8px;flex-wrap:wrap">'
+          + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex:1;min-width:340px">'
+          + '<span class="b" style="font-size:12px;color:#0D7A6F;white-space:nowrap">🎯 定位 SKU 查库存物流</span>'
+          + '<input data-fk="fr_sku_q" class="ctl" style="width:125px;padding:4px 7px;font-size:12px;flex-shrink:0" value="' + esc(S.frSkuQ) + '" oninput="onSearchInp(function(){S.frSkuQ=event.target.value})" oncompositionend="window._ime=false;S.frSkuQ=this.value;render()" placeholder="搜款号/MSKU/品名..." />'
+          + '<select class="ctl" style="flex:1;min-width:170px;max-width:340px;padding:4px 7px;font-size:12px;font-weight:600" onchange="S.frSku=this.value;render()">'
+          + '<option value="">全部 SKU（' + frSkuList.length + ' 款 · ' + (S.frShop === 'all' ? '双店全部物流' : (S.frShop + ' 店铺物流')) + '）</option>'
+          + filteredFrSkuOpts.map(function (it) {
+            const stTag = it.stores.length > 1 ? '双店' : (it.stores[0] || '');
+            return '<option value="' + esc(it.key) + '"' + (selFrSkuKey === it.key ? ' selected' : '') + '>' + esc(it.key + (it.sName ? (' · ' + it.sName) : '') + ' [' + stTag + ' · 在途' + it.activeShips + '票/' + it.activeQty + '件 · 可售' + it.avail + ']') + '</option>';
+          }).join('')
+          + '</select>'
+          + (selFrSkuObj ? '<button class="btn btn-sm btn-dg" style="white-space:nowrap;flex-shrink:0" onclick="S.frSku=\'\';S.frSkuQ=\'\';render()">✕ 清除定位</button>' : '')
+          + '</div>'
+          + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex-shrink:0">'
+          + '<span class="sub b" style="font-size:11.5px;white-space:nowrap">🏪 店铺：</span>'
+          + '<div class="seg">'
+          + '<button class="seg-b ' + (S.frShop === 'all' ? 'on' : '') + '" onclick="S.frShop=\'all\';render()">双店(' + groupedShips.length + ')</button>'
+          + '<button class="seg-b ' + (S.frShop === 'Giga' ? 'on' : '') + '" onclick="S.frShop=\'Giga\';render()">🟦 Giga(' + gigaShipCnt + ')</button>'
+          + '<button class="seg-b ' + (S.frShop === 'InGozen' ? 'on' : '') + '" onclick="S.frShop=\'InGozen\';render()">🟧 InGozen(' + igShipCnt + ')</button>'
+          + '</div></div></div>'
+          + (selFrSkuObj
+            ? ('<div class="row-b" style="padding:8px 11px;border-radius:8px;background:#fff;border:1px solid #B2E2DA;gap:10px;flex-wrap:wrap">'
+              + '<div class="row-w" style="gap:9px">'
+              + (selFrSkuObj.primaryAsin ? skuImgT(selFrSkuObj.primaryAsin, selFrSkuObj.img, 38, selFrSkuObj.model, selFrSkuObj.mskus[0] || selFrSkuObj.key) : '')
+              + '<div><div class="b" style="font-size:13px">🔒 已定位 SKU：' + esc(selFrSkuObj.key)
+              + (selFrSkuObj.sName ? (' <span class="tag tag-ac" style="font-size:10.5px">' + esc(selFrSkuObj.sName) + '</span>') : '')
+              + (selFrSkuObj.stores.length ? (' <span class="tag tag-n" style="font-size:10.5px">' + esc(selFrSkuObj.stores.join(' + ')) + '</span>') : '')
+              + '</div><div class="sub" style="margin-top:2px">' + esc(selFrSkuObj.cnName || selFrSkuObj.mskus.join(' / ')) + '</div></div></div>'
+              + '<div class="row-w tnum" style="gap:10px;font-size:12px;flex-wrap:wrap">'
+              + '<span>FBA可售 <b class="' + (selFrSkuObj.avail < 30 ? 'td' : 'tok') + '">' + selFrSkuObj.avail + '</b>' + (selFrSkuObj.fcRes > 0 ? ('(调' + selFrSkuObj.fcRes + ')') : '') + '</span>'
+              + '<span>在途 <b class="tt">' + selFrSkuObj.activeQty + '件</b>(' + selFrSkuObj.activeShips + '票' + (selFrSkuObj.nearestEta ? ('·最近' + selFrSkuObj.nearestEta.slice(5)) : '') + ')</span>'
+              + '<span>国内仓 <b>' + selFrSkuObj.localTotal + '</b></span>'
+              + (selFrSkuObj.waitPo > 0 ? ('<span>工厂待到 <b class="tw">' + selFrSkuObj.waitPo + '</b></span>') : '')
+              + '<span>日销 <b>' + selFrSkuObj.vel + '/天</b></span>'
+              + (selFrSkuObj.primaryAsin ? ('<button class="btn btn-sm btn-soft" onclick="openDrawer(\'' + (selFrSkuObj.primaryStore || 'Giga') + ':' + (selFrSkuObj.primarySite || 'US') + ':' + selFrSkuObj.primaryAsin + '\')">360°详情</button>') : '')
+              + '<button class="btn btn-sm" onclick="openPoDrawer(\'' + jsq(selFrSkuObj.model) + '\')">📦 查采购单</button>'
+              + '<button class="btn btn-sm" onclick="S.pMode=\'matrix\';S.pQ=\'' + jsq(selFrSkuObj.model) + '\';render()">📅 50天表</button>'
+              + '</div></div>')
+            : '')
           + '</div>';
 
-        // Per-channel Yuntuo average arrival time board
-        const chBoard = chList.length ? (
+        const ov = chStats.overall || {};
+        const frKpi = '<div class="g4">'
+          + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line)"><div class="l">🚛 ' + (S.frShop === 'all' ? '双店在途 FBA 货件' : (S.frShop + ' 在途货件')) + '</div><div class="v tnum">' + shopActiveShips.length + ' <span class="sub">票</span></div><div class="sub">YT 云驼 <b>' + ytCnt + '</b> · NZ 大货 <b>' + nzCnt + '</b>' + (S.frShop === 'all' ? (' · Giga ' + gigaShipCnt + ' / IG ' + igShipCnt) : '') + '</div></div>'
+          + '<div class="stat-box" style="background:' + (shopTodayArrCnt > 0 ? '#FEF2F2' : 'var(--surface)') + ';border:1px solid ' + (shopTodayArrCnt > 0 ? '#FCA5A5' : 'var(--line)') + ';cursor:pointer" onclick="S.frFil=\'arriving3\';render()"><div class="l">🔴 近 3 天到货（今日标红）</div><div class="v tnum ' + (shopTodayArrCnt > 0 ? 'td' : 'tw') + '">' + shopArr3Cnt + ' <span class="sub">票</span></div><div class="sub">' + (shopTodayArrCnt > 0 ? ('<b class="td">今日到货 ' + shopTodayArrCnt + ' 票！</b>点此筛选') : '仅含确认预约交仓/临近到仓货件') + '</div></div>'
+          + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);cursor:pointer" onclick="S.frChOpen=!S.frChOpen;render()"><div class="l">⏱️ 云驼平均到仓时效 <span class="tt">' + (S.frChOpen ? '▲收起分渠道' : '▼展开分渠道(' + chList.length + ')') + '</span></div><div class="v tnum tt">' + (ov.avgDeliveryDays != null ? (ov.avgDeliveryDays + ' <span class="sub">天</span>') : '待同步') + '</div><div class="sub">' + (ov.sampleCount ? (ov.sampleCount + ' 票签收实测 · ' + ov.minDeliveryDays + '~' + ov.maxDeliveryDays + '天') : '点「一键同步云驼」拉取样本') + '</div></div>'
+          + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line)"><div class="l">📡 云驼 YT API 轨迹</div><div class="v tnum tok">' + trackedCnt + ' <span class="sub">/ ' + shopActiveShips.length + ' 票</span></div><div class="sub">' + (ytCfg.configured ? ('<b class="tok">✓ 已连 ' + esc(ytCfg.account) + '</b> · ' + esc(lastSyncLbl)) : ('最近同步：' + esc(lastSyncLbl))) + '</div></div>'
+          + '</div>';
+
+        // Per-channel Yuntuo average arrival time board (collapsible so main shipments table sits above fold!)
+        const chBoard = (chList.length && S.frChOpen) ? (
           '<div class="card" style="overflow:hidden"><div class="c-head">'
           + '<h2>📊 云驼分渠道平均到仓时效统计 <span class="sub">(共 ' + chList.length + ' 个渠道 · 累计 ' + (ov.totalYtTracks || 0) + ' 票轨迹 · ' + (ov.sampleCount || 0) + ' 票已签收实测 · 点击渠道一键筛选)</span></h2>'
-          + (S.frChan !== 'all' ? ('<button class="btn btn-sm btn-soft" onclick="S.frChan=\'all\';render()">✕ 清除渠道筛选（当前：' + esc(S.frChan) + '）</button>') : '<span class="sub">口径：云驼收货日 → 签收/交仓日 &amp; 亚马逊 RECEIVING 开始接收日</span>')
+          + '<div class="row-w">' + (S.frChan !== 'all' ? ('<button class="btn btn-sm btn-soft" onclick="S.frChan=\'all\';render()">✕ 清除渠道筛选（当前：' + esc(S.frChan) + '）</button>') : '') + '<button class="btn btn-sm btn-ghost" onclick="S.frChOpen=false;render()">▲ 收起</button></div>'
           + '</div><div class="tw"><table class="ct"><thead><tr>'
           + '<th>云驼渠道</th><th class="tnum">在途 / 历史总票</th><th class="tnum">平均到仓 (收货→签收)</th><th class="tnum">中位 / 最快~最慢</th><th class="tnum">亚马逊上架 (RECEIVING)</th><th class="tnum">海运段 / 尾程段均耗</th><th>常走目的仓</th>'
           + '</tr></thead><tbody>'
@@ -3328,24 +3487,24 @@
           + '</tbody></table></div></div>'
         ) : '';
 
-        const syncBar = '<div class="card c-pad" style="display:flex;flex-direction:column;gap:9px">'
-          + '<div class="row-b" style="flex-wrap:wrap;gap:8px">'
+        const syncBar = '<div class="card" style="padding:9px 12px;display:flex;flex-direction:column;gap:8px">'
+          + '<div class="row-b" style="flex-wrap:wrap;gap:6px">'
           + '<div class="pills">'
-          + '<button class="pill ' + (S.frCarrier === 'all' && S.frFil === 'all' && S.frChan === 'all' ? 'on' : '') + '" onclick="S.frCarrier=\'all\';S.frFil=\'all\';S.frChan=\'all\';render()">全部在途 <span class="pcnt">' + groupedShips.length + '</span></button>'
-          + '<button class="pill ' + (S.frCarrier === 'YT' ? 'on-ac' : '') + '" onclick="S.frCarrier=(S.frCarrier===\'YT\'?\'all\':\'YT\');if(S.frCarrier!==\'YT\')S.frChan=\'all\';render()">🟦 YT 云驼跨境 <span class="pcnt">' + ytCnt + '</span></button>'
-          + '<button class="pill ' + (S.frCarrier === 'NZ' ? 'on-ac' : '') + '" onclick="S.frCarrier=(S.frCarrier===\'NZ\'?\'all\':\'NZ\');S.frChan=\'all\';render()">🟧 NZ 大货运单 <span class="pcnt">' + nzCnt + '</span></button>'
-          + '<button class="pill ' + (S.frFil === 'arriving3' ? 'on-dg' : '') + '" onclick="S.frFil=(S.frFil===\'arriving3\'?\'all\':\'arriving3\');render()">🔴 近3天到货 <span class="pcnt">' + arr3Cnt + '</span></button>'
+          + '<button class="pill ' + (S.frCarrier === 'all' && S.frFil === 'all' && S.frChan === 'all' ? 'on' : '') + '" onclick="S.frCarrier=\'all\';S.frFil=\'all\';S.frChan=\'all\';render()">全部在途 <span class="pcnt">' + shopActiveShips.length + '</span></button>'
+          + '<button class="pill ' + (S.frCarrier === 'YT' ? 'on-ac' : '') + '" onclick="S.frCarrier=(S.frCarrier===\'YT\'?\'all\':\'YT\');if(S.frCarrier!==\'YT\')S.frChan=\'all\';render()">🟦 YT 云驼 <span class="pcnt">' + ytCnt + '</span></button>'
+          + '<button class="pill ' + (S.frCarrier === 'NZ' ? 'on-ac' : '') + '" onclick="S.frCarrier=(S.frCarrier===\'NZ\'?\'all\':\'NZ\');S.frChan=\'all\';render()">🟧 NZ 大货 <span class="pcnt">' + nzCnt + '</span></button>'
+          + '<button class="pill ' + (S.frFil === 'arriving3' ? 'on-dg' : '') + '" onclick="S.frFil=(S.frFil===\'arriving3\'?\'all\':\'arriving3\');render()">🔴 近3天到货 <span class="pcnt">' + shopArr3Cnt + '</span></button>'
           + '<button class="pill ' + (S.frFil === 'sailed' ? 'on-ac' : '') + '" onclick="S.frFil=(S.frFil===\'sailed\'?\'all\':\'sailed\');render()">🚢 已开船/到港 <span class="pcnt">' + sailedCnt + '</span></button>'
-          + '<button class="pill ' + (S.frFil === 'untracked' ? 'on' : '') + '" onclick="S.frFil=(S.frFil===\'untracked\'?\'all\':\'untracked\');render()">⏳ 未同步轨迹 <span class="pcnt">' + untrackedCnt + '</span></button>'
-          + '<button class="pill ' + (S.frFil === 'history' ? 'on-ac' : '') + '" onclick="S.frFil=(S.frFil===\'history\'?\'all\':\'history\');render()">📜 历史/接收中 <span class="pcnt">' + histShips.length + '</span></button>'
+          + '<button class="pill ' + (S.frFil === 'untracked' ? 'on' : '') + '" onclick="S.frFil=(S.frFil===\'untracked\'?\'all\':\'untracked\');render()">⏳ 未同步 <span class="pcnt">' + untrackedCnt + '</span></button>'
+          + '<button class="pill ' + (S.frFil === 'history' ? 'on-ac' : '') + '" onclick="S.frFil=(S.frFil===\'history\'?\'all\':\'history\');render()">📜 历史/接收中 <span class="pcnt">' + shopHistShips.length + '</span></button>'
           + '</div>'
-          + '<div class="row-w" style="gap:6px;flex-wrap:wrap">'
-          + '<input data-fk="fr_q" class="ctl" style="width:170px;padding:4px 8px" value="' + esc(S.frQ) + '" oninput="onSearchInp(function(){S.frQ=event.target.value})" oncompositionend="window._ime=false;S.frQ=this.value;render()" placeholder="搜FBA/渠道/运单/柜号..." />'
-          + '<button class="btn btn-sm ' + (S.frExpandAll ? 'btn-soft' : '') + '" onclick="S.frExpandAll=!S.frExpandAll;render()">' + (S.frExpandAll ? '▲ 收起全部历史轨迹' : '📜 展开全部历史轨迹') + '</button>'
-          + '<button class="btn btn-sm btn-p" ' + (S.frYtSyncing ? 'disabled' : '') + ' onclick="syncYuntuoApi()">' + (S.frYtSyncing ? '⏳ 正在拉取云驼 API...' : '⚡ 一键同步云驼 YT API') + '</button>'
-          + '<button class="btn btn-sm" onclick="S.frYtCfgOpen=!S.frYtCfgOpen;render()">🔑 云驼API' + (ytCfg.configured ? '(已连)' : '(配置)') + '</button>'
-          + '<button class="btn btn-sm btn-soft" onclick="S.frPasteOpen=!S.frPasteOpen;render()">📥 粘贴/导入 NZ·YT</button>'
-          + '<button class="btn btn-sm btn-ghost" onclick="S.frGuideOpen=!S.frGuideOpen;render()">🧩 NZ插件</button>'
+          + '<div class="row-w" style="gap:5px;flex-wrap:wrap">'
+          + '<input data-fk="fr_q" class="ctl" style="width:155px;padding:4px 7px;font-size:12px" value="' + esc(S.frQ) + '" oninput="onSearchInp(function(){S.frQ=event.target.value})" oncompositionend="window._ime=false;S.frQ=this.value;render()" placeholder="搜FBA/渠道/运单/柜号..." />'
+          + '<button class="btn btn-sm ' + (S.frExpandAll ? 'btn-soft' : '') + '" onclick="S.frExpandAll=!S.frExpandAll;render()">' + (S.frExpandAll ? '▲ 收起轨迹' : '📜 展开全部轨迹') + '</button>'
+          + '<button class="btn btn-sm btn-p" ' + (S.frYtSyncing ? 'disabled' : '') + ' onclick="syncYuntuoApi()">' + (S.frYtSyncing ? '⏳ 同步中...' : '⚡ 同步云驼API') + '</button>'
+          + '<button class="btn btn-sm" onclick="S.frYtCfgOpen=!S.frYtCfgOpen;render()">🔑 API' + (ytCfg.configured ? '(已连)' : '') + '</button>'
+          + '<button class="btn btn-sm btn-soft" onclick="S.frPasteOpen=!S.frPasteOpen;render()">📥 导入NZ·YT</button>'
+          + '<button class="btn btn-sm btn-ghost" onclick="S.frGuideOpen=!S.frGuideOpen;render()">🧩 插件</button>'
           + '</div></div>'
           + (S.frYtCfgOpen
             ? ('<div style="padding:10px 12px;border-radius:8px;background:#EFF6FF;border:1px solid #BFDBFE;display:flex;flex-direction:column;gap:8px;font-size:12px">'
@@ -3382,10 +3541,14 @@
           + '</div>';
 
         const frTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
-          + '<h2>' + (S.frFil === 'history' ? '📜 历史 / 亚马逊接收中 / 已关闭货件物流记录（含实测到仓天数 · 不影响在途控速）' : '🚛 在途 FBA 物流信息跟进明细（共 ' + filShips.length + ' 票' + (S.frChan !== 'all' ? (' · 渠道：' + esc(S.frChan)) : '') + ' · 仅当天/超预约标红）') + '</h2>'
-          + '<span class="sub">每票默认展示最近 3 条云驼历史节点 · 附带渠道平均到仓时效对照</span></div>'
+          + '<h2>' + (S.frFil === 'history' ? '📜 历史 / 接收中 / 已关闭货件' : '🚛 在途 FBA 物流信息跟进明细') + '（共 ' + filShips.length + ' 票'
+          + (S.frShop !== 'all' ? (' · 店铺：' + esc(S.frShop)) : '')
+          + (selFrSkuKey ? (' · 定位 SKU：' + esc(selFrSkuKey)) : '')
+          + (S.frChan !== 'all' ? (' · 渠道：' + esc(S.frChan)) : '')
+          + '）</h2>'
+          + '<span class="sub">点击货件内任意款号芯片可直接定位该 SKU 物流 · 表头已吸顶</span></div>'
           + '<div class="tw" style="max-height:68vh"><table class="ct"><thead><tr>'
-          + '<th>货代 / FBA货件号 / 名称</th><th>渠道 / 运单号 / 柜号 / 目的仓</th><th>包含款号 &amp; 总件数</th><th>云驼/货代状态 &amp; 全链路历史轨迹</th><th>时效 / 收货 / 开船 / 到港 / 交仓</th><th style="width:76px">操作</th>'
+          + '<th>店铺 / 货代 / FBA货件号</th><th>渠道 / 运单号 / 目的仓</th><th>包含款号 &amp; 总件数</th><th>云驼/货代状态 &amp; 全链路历史轨迹</th><th>时效 / 交仓节点</th><th style="width:62px">操作</th>'
           + '</tr></thead><tbody>'
           + (filShips.map(function (sh) {
             const isRed = Boolean(sh.isTodayEta);
@@ -3395,23 +3558,36 @@
               : (isOver ? 'background:#FFF1F2;border-left:4px solid #F43F5E;' : (sh.isArriving3 ? 'background:#FFFBEB;' : ''));
             const editing = S.frEditId === sh.id;
             const podOpen = Boolean(S.frExpandAll || (S.frPodOpen && S.frPodOpen[sh.id]));
-            const skuChips = (sh.skus || []).slice(0, 5).map(function (k) {
-              return '<span class="tag tag-n" style="font-size:10.5px;margin:1px 3px 1px 0">' + esc(k.model) + '×' + k.qty + '</span>';
-            }).join('') + ((sh.skus || []).length > 5 ? ('<span class="sub">+' + (sh.skus.length - 5) + '款</span>') : '');
+            const shShop = normShopName(sh.store);
+            const shopPill = shShop === 'InGozen'
+              ? '<span class="tag tag-wn" style="font-size:10px;padding:1px 5px">InGozen</span>'
+              : '<span class="tag tag-in" style="font-size:10px;padding:1px 5px">Giga</span>';
+            // Sort matched SKU first when selFrSkuKey is active!
+            const orderedSkus = (sh.skus || []).slice().sort(function (a, b) {
+              if (!selFrSkuKey) return 0;
+              const am = (String(a.model || '').toUpperCase() === selFrSkuKey || String(a.msku || '').toUpperCase().indexOf(selFrSkuKey) !== -1) ? 1 : 0;
+              const bm = (String(b.model || '').toUpperCase() === selFrSkuKey || String(b.msku || '').toUpperCase().indexOf(selFrSkuKey) !== -1) ? 1 : 0;
+              return bm - am;
+            });
+            const skuChips = orderedSkus.slice(0, 5).map(function (k) {
+              const mUp = String(k.model || extractModelKey(k.msku) || k.msku || '').toUpperCase();
+              const isHit = selFrSkuKey && (mUp === selFrSkuKey || String(k.msku || '').toUpperCase().indexOf(selFrSkuKey) !== -1);
+              return '<span class="tag ' + (isHit ? 'tag-ok' : 'tag-n') + '" style="font-size:10.5px;margin:1px 3px 1px 0;cursor:pointer;' + (isHit ? 'border:1px solid #059669;font-weight:800' : '') + '" title="点击定位 ' + esc(mUp) + ' 的库存与全部物流" onclick="S.frSku=(S.frSku===\'' + jsq(mUp) + '\'?\'\':\'' + jsq(mUp) + '\');render()">' + esc(k.model) + '×' + k.qty + '</span>';
+            }).join('') + (orderedSkus.length > 5 ? ('<span class="sub">+' + (orderedSkus.length - 5) + '款</span>') : '');
             const trStat = chByShip[sh.id] || null;
             const chanName = sh.fService || '';
             const chanAvg = chanName && chAvgMap[chanName] != null ? chAvgMap[chanName] : (trStat ? trStat.channelAvgDays : null);
 
             if (editing) {
               return '<tr style="background:#F0FDFA">'
-                + '<td><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier) + '<b style="font-family:monospace">' + esc(sh.id) + '</b></div><div class="sub">' + esc(sh.name) + '</div></td>'
-                + '<td><input id="fr_wb_' + esc(sh.id) + '" class="ctl" style="width:130px;padding:3px 6px;font-size:11.5px" value="' + esc(sh.waybillNo) + '" placeholder="运单号(NZ/999...)"/><div class="sub" style="margin-top:3px">仓：' + esc(sh.destWh || '—') + '</div></td>'
+                + '<td><div class="row-w" style="gap:4px">' + shopPill + carrierTag(sh.carrier) + '<b style="font-family:monospace">' + esc(sh.id) + '</b></div><div class="sub">' + esc(sh.name) + '</div></td>'
+                + '<td><input id="fr_wb_' + esc(sh.id) + '" class="ctl" style="width:125px;padding:3px 6px;font-size:11.5px" value="' + esc(sh.waybillNo) + '" placeholder="运单号(NZ/999...)"/><div class="sub" style="margin-top:3px">仓：' + esc(sh.destWh || '—') + '</div></td>'
                 + '<td class="tnum"><b class="tt">' + sh.totalQty + ' 件</b><div class="sub">' + (sh.skus || []).length + ' 款</div></td>'
                 + '<td><select id="fr_st_' + esc(sh.id) + '" class="ctl" style="padding:3px 6px;font-size:11.5px;margin-bottom:4px">'
                 + ['已收货', '已装柜/报关', '国内报关放行', '已出货', '已开船', '转运中', '已到港', '已卸船', '已清关', '已提柜', '已拆柜', '已转火车', '计划交仓时间', '派送中', '货物已签收'].map(function (st) {
                   return '<option value="' + st + '"' + ((sh.fStatus || '转运中') === st ? ' selected' : '') + '>' + st + '</option>';
                 }).join('') + '</select>'
-                + '<input id="fr_tr_' + esc(sh.id) + '" class="ctl" style="width:100%;min-width:190px;padding:3px 6px;font-size:11.5px" value="' + esc(sh.latestTrack) + '" placeholder="最新轨迹，如：已开船 预计12/29到港"/></td>'
+                + '<input id="fr_tr_' + esc(sh.id) + '" class="ctl" style="width:100%;min-width:170px;padding:3px 6px;font-size:11.5px" value="' + esc(sh.latestTrack) + '" placeholder="最新轨迹，如：已开船 预计12/29到港"/></td>'
                 + '<td><div style="display:flex;flex-direction:column;gap:3px;font-size:11px">'
                 + '<label>开船 <input id="fr_sail_' + esc(sh.id) + '" type="date" class="ctl" style="padding:2px 4px;font-size:11px" value="' + esc(sh.sailDate) + '"/></label>'
                 + '<label>到港 <input id="fr_port_' + esc(sh.id) + '" type="date" class="ctl" style="padding:2px 4px;font-size:11px" value="' + esc(sh.portEta) + '"/></label>'
@@ -3424,74 +3600,73 @@
             const pods = Array.isArray(sh.pods) ? sh.pods : [];
             const shownPods = podOpen ? pods : pods.slice(0, 3);
             const podsHtml = shownPods.length
-              ? ('<div style="margin-top:5px;padding:6px 8px;border-radius:6px;background:rgba(15,118,110,.04);border:1px solid #E2E8F0;font-size:11px;display:flex;flex-direction:column;gap:3px">'
+              ? ('<div style="margin-top:4px;padding:5px 7px;border-radius:6px;background:rgba(15,118,110,.04);border:1px solid #E2E8F0;font-size:11px;display:flex;flex-direction:column;gap:2px">'
                 + shownPods.map(function (pd, idx) {
-                  return '<div style="line-height:1.45;' + (idx === 0 ? 'color:var(--ink);font-weight:600' : 'color:var(--muted)') + '">'
+                  return '<div style="line-height:1.4;' + (idx === 0 ? 'color:var(--ink);font-weight:600' : 'color:var(--muted)') + '">'
                     + '<span class="tnum" style="color:#64748B;margin-right:4px">' + esc(pd.time || '') + '</span>'
                     + '<b style="' + (idx === 0 ? 'color:#0F766E' : 'color:#334155') + '">[' + esc(pd.status || '') + ']</b> '
                     + esc(pd.remark || '') + '</div>';
                 }).join('')
                 + (!podOpen && pods.length > 3
-                  ? ('<div style="margin-top:2px"><button class="btn btn-sm btn-ghost" style="padding:1px 6px;font-size:10.5px;color:#0F766E" onclick="S.frPodOpen[\'' + jsq(sh.id) + '\']=true;render()">📜 展开其余 ' + (pods.length - 3) + ' 条历史轨迹（共 ' + pods.length + ' 条）▼</button></div>')
+                  ? ('<div style="margin-top:2px"><button class="btn btn-sm btn-ghost" style="padding:1px 6px;font-size:10.5px;color:#0F766E" onclick="S.frPodOpen[\'' + jsq(sh.id) + '\']=true;render()">📜 展开其余 ' + (pods.length - 3) + ' 条（共 ' + pods.length + ' 条）▼</button></div>')
                   : (podOpen && pods.length > 3 && !S.frExpandAll
-                    ? ('<div style="margin-top:2px"><button class="btn btn-sm btn-ghost" style="padding:1px 6px;font-size:10.5px" onclick="S.frPodOpen[\'' + jsq(sh.id) + '\']=false;render()">▲ 收起历史轨迹</button></div>')
+                    ? ('<div style="margin-top:2px"><button class="btn btn-sm btn-ghost" style="padding:1px 6px;font-size:10.5px" onclick="S.frPodOpen[\'' + jsq(sh.id) + '\']=false;render()">▲ 收起轨迹</button></div>')
                     : ''))
                 + '</div>')
               : '';
 
-            // Channel badge + transit duration summary
             const chanBadge = chanName
-              ? ('<div style="margin-bottom:3px"><span class="tag tag-ac" style="font-size:11px;font-weight:700;cursor:pointer" onclick="S.frCarrier=\'YT\';S.frChan=\'' + jsq(chanName) + '\';render()" title="点击筛选该渠道">🚢 ' + esc(chanName) + (chanAvg != null ? (' · 均' + chanAvg + '天') : '') + '</span></div>')
+              ? ('<div style="margin-bottom:3px"><span class="tag tag-ac" style="font-size:10.5px;font-weight:700;cursor:pointer" onclick="S.frCarrier=\'YT\';S.frChan=\'' + jsq(chanName) + '\';render()" title="点击筛选该渠道">🚢 ' + esc(chanName) + (chanAvg != null ? (' · 均' + chanAvg + '天') : '') + '</span></div>')
               : ('<div class="sub" style="margin-bottom:2px">' + esc(sh.mode || '海运') + '</div>');
 
             let transitHtml = '';
             if (trStat && trStat.actualTransitDays != null) {
-              transitHtml = '<div style="margin-top:3px"><span class="tag tag-ok tnum" style="font-size:10.5px;font-weight:700">✅ 实测 ' + trStat.actualTransitDays + ' 天到仓</span>'
+              transitHtml = '<div style="margin-top:3px"><span class="tag tag-ok tnum" style="font-size:10.5px;font-weight:700">✅ 实测 ' + trStat.actualTransitDays + ' 天</span>'
                 + (trStat.actualRecvDays != null ? (' <span class="sub">上架' + trStat.actualRecvDays + '天</span>') : '') + '</div>';
             } else if (trStat && trStat.actualRecvDays != null) {
-              transitHtml = '<div style="margin-top:3px"><span class="tag tag-ok tnum" style="font-size:10.5px">📦 亚马逊 ' + trStat.actualRecvDays + ' 天接收</span></div>';
+              transitHtml = '<div style="margin-top:3px"><span class="tag tag-ok tnum" style="font-size:10.5px">📦 ' + trStat.actualRecvDays + '天接收</span></div>';
             } else if (trStat && trStat.elapsedDays != null && !sh.isDeliveredByCarrier && !sh.isHistory) {
               const remEst = chanAvg != null ? Math.max(0, Math.round(chanAvg - trStat.elapsedDays)) : null;
-              transitHtml = '<div class="sub tnum" style="margin-top:3px">已走 <b style="color:var(--ink)">' + trStat.elapsedDays + '天</b>' + (remEst !== null ? (' · 渠道均' + chanAvg + '天(估剩' + remEst + '天)') : '') + '</div>';
+              transitHtml = '<div class="sub tnum" style="margin-top:3px">已走 <b style="color:var(--ink)">' + trStat.elapsedDays + '天</b>' + (remEst !== null ? (' · 估剩' + remEst + '天') : '') + '</div>';
             }
 
             return '<tr style="' + rowStyle + '">'
-              + '<td style="min-width:205px"><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier)
-              + '<b style="font-family:monospace;' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b>'
-              + '<span class="tag tag-n" style="font-size:10px">' + esc(sh.site) + '</span></div>'
-              + '<div class="sub" style="margin-top:2px">' + esc(sh.name) + '</div>'
-              + '<div class="sub">' + esc(sh.store + ' · 建单 ' + sh.cr + ' · ' + sh.st) + '</div></td>'
-              + '<td style="min-width:165px">' + chanBadge
-              + '<div class="b" style="font-family:monospace;font-size:12px">' + esc(sh.waybillNo || '未同步运单号') + '</div>'
-              + (sh.cabinetNo ? ('<div class="sub">柜号：<b style="font-family:monospace">' + esc(sh.cabinetNo) + '</b></div>') : '')
-              + '<div class="sub">目的仓：<b>' + esc(sh.destWh || '—') + '</b>' + (sh.destCity ? (' (' + esc(sh.destCity) + ')') : '') + '</div></td>'
-              + '<td style="max-width:215px;white-space:normal"><div class="b tnum tt" style="margin-bottom:3px">' + sh.totalQty + ' 件' + (sh.isHistory && sh.totalRecv !== undefined ? (' <span class="sub">(已收 ' + sh.totalRecv + ')</span>') : '') + ' <span class="sub">(' + (sh.skus || []).length + ' 款)</span></div><div>' + skuChips + '</div></td>'
-              + '<td style="min-width:300px;max-width:420px;white-space:normal">'
+              + '<td style="min-width:175px;max-width:210px"><div class="row-w" style="gap:4px">' + shopPill + carrierTag(sh.carrier)
+              + '<b style="font-family:monospace;font-size:12px;' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b>'
+              + '<span class="tag tag-n" style="font-size:10px;padding:1px 4px">' + esc(sh.site) + '</span></div>'
+              + '<div class="sub" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(sh.name) + '">' + esc(sh.name) + '</div>'
+              + '<div class="sub">' + esc('建单 ' + sh.cr + ' · ' + sh.st) + '</div></td>'
+              + '<td style="min-width:140px;max-width:170px">' + chanBadge
+              + '<div class="b" style="font-family:monospace;font-size:11.5px;word-break:break-all">' + esc(sh.waybillNo || '未同步运单号') + '</div>'
+              + (sh.cabinetNo ? ('<div class="sub">柜：<b style="font-family:monospace">' + esc(sh.cabinetNo) + '</b></div>') : '')
+              + '<div class="sub">仓：<b>' + esc(sh.destWh || '—') + '</b>' + (sh.destCity ? (' (' + esc(sh.destCity) + ')') : '') + '</div></td>'
+              + '<td style="min-width:145px;max-width:190px;white-space:normal"><div class="b tnum tt" style="margin-bottom:3px">' + sh.totalQty + ' 件' + (sh.isHistory && sh.totalRecv !== undefined ? (' <span class="sub">(已收' + sh.totalRecv + ')</span>') : '') + ' <span class="sub">(' + (sh.skus || []).length + '款)</span></div><div>' + skuChips + '</div></td>'
+              + '<td style="min-width:230px;max-width:340px;white-space:normal">'
               + (sh.hasFreightTrack
                 ? ('<div class="row-w" style="gap:5px;flex-wrap:wrap"><span class="tag ' + (sh.isDeliveredByCarrier ? 'tag-ok' : 'tag-ac') + '" style="font-size:10.5px">' + esc(sh.fStatus || '转运中') + '</span>'
                   + (sh.latestTrackTime ? ('<span class="sub tnum">' + esc(sh.latestTrackTime) + '</span>') : '')
-                  + (pods.length > 0 ? ('<span class="sub">· 共 ' + pods.length + ' 条历史节点</span>') : '')
+                  + (pods.length > 0 ? ('<span class="sub">· ' + pods.length + '条</span>') : '')
                   + '</div>'
                   + (!pods.length ? ('<div style="font-size:12px;margin-top:3px;color:var(--ink)">' + esc(sh.latestTrack || '—') + '</div>') : '')
-                  + (sh.appointmentTime ? ('<div class="sub tok" style="margin-top:2px"><b>📅 预约/计划交仓：' + esc(sh.appointmentTime) + '</b></div>') : '')
+                  + (sh.appointmentTime ? ('<div class="sub tok" style="margin-top:2px"><b>📅 交仓：' + esc(sh.appointmentTime) + '</b></div>') : '')
                   + podsHtml)
-                : '<span class="sub">' + (sh.carrier === 'YT' ? '点上方「⚡ 一键同步云驼 YT API」自动拉取完整历史轨迹与渠道' : '尚未同步轨迹（可用插件或点上方粘贴同步）') + '</span>')
+                : '<span class="sub">' + (sh.carrier === 'YT' ? '点上方「⚡ 同步云驼API」拉取轨迹' : '尚未同步轨迹（可用插件/导入）') + '</span>')
               + '</td>'
-              + '<td class="tnum" style="min-width:175px">'
+              + '<td class="tnum" style="min-width:145px">'
               + '<div>' + etaAlertTag(sh.dEta, sh) + '</div>'
               + transitHtml
-              + (sh.etaDate ? ('<div style="margin-top:3px"><b>' + (sh.etaSource === 'freight_edd' ? '交仓 ' : '预计 ') + esc(sh.etaDate) + '</b>' + etaSourceLbl(sh.etaSource) + '</div>') : '')
+              + (sh.etaDate ? ('<div style="margin-top:3px;font-size:12px"><b>' + (sh.etaSource === 'freight_edd' ? '交仓 ' : '预计 ') + esc(sh.etaDate) + '</b>' + etaSourceLbl(sh.etaSource) + '</div>') : '')
               + (sh.orderDate ? ('<div class="sub">收货：' + esc(sh.orderDate) + '</div>') : '')
               + (sh.sailDate ? ('<div class="sub">开船：' + esc(sh.sailDate) + '</div>') : '')
               + (sh.portEta ? ('<div class="sub">到港：' + esc(sh.portEta) + '</div>') : '')
-              + (sh.railEta ? ('<div class="sub">到站/海外仓：' + esc(sh.railEta) + '</div>') : '')
+              + (sh.railEta ? ('<div class="sub">海外仓：' + esc(sh.railEta) + '</div>') : '')
               + '</td>'
-              + '<td><button class="btn btn-sm btn-ghost" onclick="S.frEditId=\'' + jsq(sh.id) + '\';render()">✏️ 编辑</button></td>'
+              + '<td><button class="btn btn-sm btn-ghost" style="padding:3px 6px" onclick="S.frEditId=\'' + jsq(sh.id) + '\';render()">✏️ 改</button></td>'
               + '</tr>';
-          }).join('') || '<tr><td colspan="6" class="empty">当前筛选下暂无 FBA 货件</td></tr>')
+          }).join('') || '<tr><td colspan="6" class="empty">当前筛选下暂无 FBA 货件' + (selFrSkuKey ? ('（' + esc(selFrSkuKey) + ' 可点上方「📜 历史/接收中」查看历史货件）') : '') + '</td></tr>')
           + '</tbody></table></div></div>';
 
-        return '<div class="stack">' + ctl + frKpi + chBoard + syncBar + frTable + '</div>';
+        return '<div class="stack">' + ctl + frSkuBar + frKpi + chBoard + syncBar + frTable + '</div>';
       }
 
       if (S.pMode === 'shipments') {
@@ -4309,15 +4484,15 @@
         + '<button class="btn btn-sm btn-p" onclick="expInvCsv()">⬇ 导出全盘CSV</button>'
         + '</div></div>';
 
-      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📦 全盘采购 &amp; 库存台账（共 ' + fil.length + ' 款 · 点击产品或「跟单」可查看每笔下单时间并手动设状态/预计到货）</h2><div class="row-w sub" style="font-size:11px;gap:10px"><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#10B981;margin-right:3px"></i>已销售</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#0D7A6F;margin-right:3px"></i>FBA在库</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#3B82F6;margin-right:3px"></i>FBA在途</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#8B5CF6;margin-right:3px"></i>国内仓</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#F59E0B;margin-right:3px"></i>待到货</span></div></div>'
+      const tbl = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>📦 全盘采购 &amp; 库存台账（共 ' + fil.length + ' 款 · 点击产品或「跟单」查采购单）</h2><div class="row-w sub" style="font-size:11px;gap:8px"><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#10B981;margin-right:3px"></i>已销</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#0D7A6F;margin-right:3px"></i>FBA库</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#3B82F6;margin-right:3px"></i>在途</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#8B5CF6;margin-right:3px"></i>国内</span><span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#F59E0B;margin-right:3px"></i>待到</span></div></div>'
         + '<div class="tw" style="max-height:70vh"><table class="ct"><thead><tr>'
-        + '<th>产品 / 编号 / 季节 (点图放大)</th><th>累计采购</th><th>已到货 / 待到货 / 采购跟单</th><th>国内仓现货</th><th>FBA 在途</th><th>FBA 在库</th><th>已销售 (累计/30d/7d)</th><th>全盘结构 &amp; 可售天数</th><th>状态</th>'
+        + '<th>产品 / 编号 / 季节</th><th>采购</th><th>已到 / 待到 / 跟单</th><th>国内仓</th><th>在途</th><th>FBA库</th><th>已销(累/30d)</th><th>全盘 &amp; 可售天</th><th>状态</th>'
         + '</tr></thead><tbody>'
         + (fil.map(function (r) {
           const x = r.x;
           const barTot = Math.max(1, r.soldTotal + r.fbaTotal + r.inb + x.localTotal + x.waitQty);
           const pct = function (n) { return (n / barTot * 100).toFixed(1); };
-          const bar = '<div style="display:flex;height:7px;border-radius:4px;overflow:hidden;background:#EFECE4;width:130px;margin-top:4px">'
+          const bar = '<div style="display:flex;height:6px;border-radius:4px;overflow:hidden;background:#EFECE4;width:96px;margin-top:4px">'
             + (r.soldTotal > 0 ? '<div style="width:' + pct(r.soldTotal) + '%;background:#10B981" title="已销售 ' + r.soldTotal + '"></div>' : '')
             + (r.fbaTotal > 0 ? '<div style="width:' + pct(r.fbaTotal) + '%;background:#0D7A6F" title="FBA在库 ' + r.fbaTotal + '"></div>' : '')
             + (r.inb > 0 ? '<div style="width:' + pct(r.inb) + '%;background:#3B82F6" title="FBA在途 ' + r.inb + '"></div>' : '')
@@ -4325,28 +4500,28 @@
             + (x.waitQty > 0 ? '<div style="width:' + pct(x.waitQty) + '%;background:#F59E0B" title="工厂待到货 ' + x.waitQty + '"></div>' : '')
             + '</div>';
           const poCnt = (x.orders || []).length;
-          const etaShort = r.nearestEta ? ('预计 ' + r.nearestEta.slice(5) + '到') : '';
+          const etaShort = r.nearestEta ? ('预计' + r.nearestEta.slice(5)) : '';
           const poLine = poCnt > 0
-            ? ('<div style="margin-top:3px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">'
-              + (r.latestPoDate ? ('<span class="sub" style="font-size:10.5px">' + r.latestPoDate.slice(5) + '下单</span>') : '')
-              + (r.hasManualPo && r.latestPoStage ? ('<span class="tag ' + r.latestPoStage[2] + '" style="padding:0 5px;font-size:10px">' + r.latestPoStage[1] + '</span>') : '')
-              + (etaShort ? ('<span class="tag tag-ac" style="padding:0 5px;font-size:10px">' + etaShort + '</span>') : '')
-              + '<button class="btn btn-sm ' + (r.pendCnt > 0 ? 'btn-soft' : 'btn-ghost') + '" style="padding:1px 6px;font-size:10.5px" onclick="openPoDrawer(\'' + jsq(x.code) + '\')">📋 ' + (r.pendCnt > 0 ? (r.pendCnt + '单待到') : (poCnt + '单')) + '</button>'
+            ? ('<div style="margin-top:3px;display:flex;align-items:center;gap:3px;flex-wrap:wrap">'
+              + (r.latestPoDate ? ('<span class="sub" style="font-size:10px">' + r.latestPoDate.slice(5) + '</span>') : '')
+              + (r.hasManualPo && r.latestPoStage ? ('<span class="tag ' + r.latestPoStage[2] + '" style="padding:0 4px;font-size:10px">' + r.latestPoStage[1] + '</span>') : '')
+              + (etaShort ? ('<span class="tag tag-ac" style="padding:0 4px;font-size:10px">' + etaShort + '</span>') : '')
+              + '<button class="btn btn-sm ' + (r.pendCnt > 0 ? 'btn-soft' : 'btn-ghost') + '" style="padding:1px 5px;font-size:10px" onclick="openPoDrawer(\'' + jsq(x.code) + '\')">📋' + (r.pendCnt > 0 ? (r.pendCnt + '待') : (poCnt + '单')) + '</button>'
               + '</div>')
             : '';
           return '<tr>'
-            + '<td style="min-width:240px"><div class="row-w" style="flex-wrap:nowrap;gap:9px">'
-            + skuImgT(x.asin, x.picUrl, 40, x.shortNum, x.code + ' · ' + (x.cnName || x.seasonName))
-            + '<div style="min-width:0;cursor:pointer" onclick="openPoDrawer(\'' + jsq(x.code) + '\')" title="点击查看全部采购单下单时间与跟单进度"><div class="b" style="font-size:12.5px">' + esc(x.code) + ' <span class="sub" style="font-weight:500">' + esc(x.msku !== x.pickSku ? x.msku : x.pickSku) + '</span></div>'
-            + '<div class="sub" style="font-size:11px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName) + '</div>'
-            + '<div class="sub" style="font-size:10.5px">' + esc(x.principal + ' · ' + x.seasonName) + '</div></div></div></td>'
-            + '<td class="tnum"><div class="b">' + x.purQty.toLocaleString('en-US') + '</div><div class="sub">' + (x.purAmtRmb > 0 ? fWan(x.purAmtRmb) : '-') + '</div></td>'
-            + '<td class="tnum" style="min-width:165px"><div class="row-w" style="gap:8px"><span class="tok b">已到 ' + x.recvQty.toLocaleString('en-US') + '</span>' + (x.waitQty > 0 ? ('<span class="tw b">待到 ' + x.waitQty.toLocaleString('en-US') + '</span>') : '<span class="sub">待到 0</span>') + '</div>' + poLine + '</td>'
-            + '<td class="tnum"><div class="b ' + (x.localTotal > 0 ? 'tt' : 'sub') + '">' + x.localAvail.toLocaleString('en-US') + '</div>' + (x.localLock > 0 ? ('<div class="sub">锁 +' + x.localLock + '</div>') : '<div class="sub">' + (x.localCostRmb > 0 ? fWan(x.localCostRmb) : '-') + '</div>') + '</td>'
-            + '<td class="tnum"><div class="b" style="color:' + (r.inb > 0 ? '#2563EB' : 'var(--ink-3)') + '">' + r.inb.toLocaleString('en-US') + '</div>' + (S.site === 'ALL' && (r.u.inb > 0 || r.ca.inb > 0) ? ('<div class="sub">美' + r.u.inb + '/加' + r.ca.inb + '</div>') : '') + '</td>'
-            + '<td class="tnum"><div class="b ' + (r.avail > 0 ? 'tok' : 'sub') + '">' + r.avail.toLocaleString('en-US') + '</div>' + (r.fcRes > 0 ? ('<div class="sub">调拨 +' + r.fcRes + '</div>') : (S.site === 'ALL' && (r.u.avail > 0 || r.ca.avail > 0) ? ('<div class="sub">美' + r.u.avail + '/加' + r.ca.avail + '</div>') : '')) + '</td>'
-            + '<td class="tnum"><div class="b">' + r.soldTotal.toLocaleString('en-US') + ' <span class="sub" style="font-weight:500">(' + r.sellThrough + '%)</span></div><div class="sub">30d <b style="color:var(--ink)">' + r.sold30 + '</b> · 7d ' + r.sold7 + ' · 日销 ' + r.vel + (S.site === 'ALL' && (r.u.soldTotal > 0 || r.ca.soldTotal > 0) ? (' · 美' + r.u.soldTotal + '/加' + r.ca.soldTotal) : '') + '</div></td>'
-            + '<td class="tnum"><div class="b">盘子 ' + r.totalPipe.toLocaleString('en-US') + ' 件</div><div class="sub">FBA ' + (r.dosFba >= 999 ? '∞' : (r.dosFba + '天')) + ' · 全盘 ' + (r.dosAll >= 999 ? '∞' : (r.dosAll + '天')) + '</div>' + bar + '</td>'
+            + '<td style="min-width:190px;max-width:215px"><div class="row-w" style="flex-wrap:nowrap;gap:7px">'
+            + skuImgT(x.asin, x.picUrl, 36, x.shortNum, x.code + ' · ' + (x.cnName || x.seasonName))
+            + '<div style="min-width:0;cursor:pointer" onclick="openPoDrawer(\'' + jsq(x.code) + '\')" title="点击查看全部采购单下单时间与跟单进度"><div class="b" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.code) + ' <span class="sub" style="font-weight:500">' + esc(x.msku !== x.pickSku ? x.msku : x.pickSku) + '</span></div>'
+            + '<div class="sub" style="font-size:10.5px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName) + '</div>'
+            + '<div class="sub" style="font-size:10px">' + esc(x.principal + ' · ' + x.seasonName) + '</div></div></div></td>'
+            + '<td class="tnum"><div class="b">' + x.purQty.toLocaleString('en-US') + '</div><div class="sub" style="font-size:10.5px">' + (x.purAmtRmb > 0 ? fWan(x.purAmtRmb) : '-') + '</div></td>'
+            + '<td class="tnum" style="min-width:130px"><div class="row-w" style="gap:5px"><span class="tok b">到' + x.recvQty.toLocaleString('en-US') + '</span>' + (x.waitQty > 0 ? ('<span class="tw b">待' + x.waitQty.toLocaleString('en-US') + '</span>') : '<span class="sub">待0</span>') + '</div>' + poLine + '</td>'
+            + '<td class="tnum"><div class="b ' + (x.localTotal > 0 ? 'tt' : 'sub') + '">' + x.localAvail.toLocaleString('en-US') + '</div>' + (x.localLock > 0 ? ('<div class="sub" style="font-size:10.5px">锁+' + x.localLock + '</div>') : '<div class="sub" style="font-size:10.5px">' + (x.localCostRmb > 0 ? fWan(x.localCostRmb) : '-') + '</div>') + '</td>'
+            + '<td class="tnum"><div class="b" style="color:' + (r.inb > 0 ? '#2563EB' : 'var(--ink-3)') + ';cursor:' + (r.inb > 0 ? 'pointer' : 'default') + '" ' + (r.inb > 0 ? ('title="点击直达物流面板定位该SKU" onclick="jumpFreightSku(\'' + jsq(x.code) + '\')"') : '') + '>' + r.inb.toLocaleString('en-US') + '</div>' + (S.site === 'ALL' && (r.u.inb > 0 || r.ca.inb > 0) ? ('<div class="sub" style="font-size:10.5px">美' + r.u.inb + '/加' + r.ca.inb + '</div>') : '') + '</td>'
+            + '<td class="tnum"><div class="b ' + (r.avail > 0 ? 'tok' : 'sub') + '">' + r.avail.toLocaleString('en-US') + '</div>' + (r.fcRes > 0 ? ('<div class="sub" style="font-size:10.5px">调+' + r.fcRes + '</div>') : (S.site === 'ALL' && (r.u.avail > 0 || r.ca.avail > 0) ? ('<div class="sub" style="font-size:10.5px">美' + r.u.avail + '/加' + r.ca.avail + '</div>') : '')) + '</td>'
+            + '<td class="tnum"><div class="b">' + r.soldTotal.toLocaleString('en-US') + ' <span class="sub" style="font-weight:500">(' + r.sellThrough + '%)</span></div><div class="sub" style="font-size:10.5px">30d <b>' + r.sold30 + '</b> · 日' + r.vel + '</div></td>'
+            + '<td class="tnum"><div class="b">盘' + r.totalPipe.toLocaleString('en-US') + '</div><div class="sub" style="font-size:10.5px">FBA' + (r.dosFba >= 999 ? '∞' : (r.dosFba + 'd')) + '·全' + (r.dosAll >= 999 ? '∞' : (r.dosAll + 'd')) + '</div>' + bar + '</td>'
             + '<td style="white-space:nowrap">' + r.statusTag + '</td></tr>';
         }).join('') || '<tr><td colspan="9" class="empty">当前筛选条件下暂无产品</td></tr>') + '</tbody></table></div></div>';
 
@@ -4826,13 +5001,20 @@
 
       const wk = S.anWin;
       const list = byW[wk] || [];
-      const cLoss = list.filter(function (a) { return a.type === 'loss'; }).length;
-      const cDrop = list.filter(function (a) { return a.type === 'drop'; }).length;
-      const cLow = list.filter(function (a) { return a.type === 'low_margin'; }).length;
-      const cTacos = list.filter(function (a) { return a.type === 'high_tacos'; }).length;
+      const isLossA = function (a) { return a.type === 'loss' || a.adj.om < 0; };
+      const isLowA = function (a) { return a.type === 'low_margin' || (a.adj.om >= 0 && a.adj.om < 15); };
+      const isDropA = function (a) { return a.type === 'drop' || (a.adj30.om - a.adj7.om >= 10); };
+      const isTacosA = function (a) { return a.type === 'high_tacos' || (a.w && a.w.tacos >= 28); };
+      const cLoss = list.filter(isLossA).length;
+      const cDrop = list.filter(isDropA).length;
+      const cLow = list.filter(isLowA).length;
+      const cTacos = list.filter(isTacosA).length;
       const q = S.anQ.trim().toLowerCase();
       const fil = list.filter(function (a) {
-        if (S.anType !== 'all' && a.type !== S.anType) return false;
+        if (S.anType === 'loss' && !isLossA(a)) return false;
+        if (S.anType === 'low_margin' && !isLowA(a)) return false;
+        if (S.anType === 'drop' && !isDropA(a)) return false;
+        if (S.anType === 'high_tacos' && !isTacosA(a)) return false;
         return !q || (a.p.msku + ' ' + a.p.model + ' ' + a.p.seasonName + ' ' + a.p.store).toLowerCase().indexOf(q) !== -1;
       });
 
@@ -6209,44 +6391,55 @@
       }
 
       const q = (S.prc.q || '').trim().toLowerCase();
+      const prcSortKey = function (it) {
+        const c = String(it.code || '').toUpperCase();
+        const m = c.match(/^([A-Z]+)(\d+)$/);
+        if (!m) return [9, 99999999, c];
+        const grp = m[1] === 'HM' ? 0 : m[1] === 'IG' ? 1 : 2;
+        const tailStr = m[2].replace(/^[12]0+/, '') || m[2];
+        const series = m[2].charAt(0) === '2' ? 1 : 0;
+        return [grp * 10 + series, Number(tailStr) || Number(m[2]), c];
+      };
       const fil = cat.filter(function (it) {
         if (S.prc.scope === 'new' && !it.isNew) return false;
         if (S.prc.scope === 'multi' && it.variantCount <= 1) return false;
         if (S.prc.scope === 'unlisted' && (S.site === 'CA' ? it.ca : it.us)) return false;
         return !q || (it.code + ' ' + it.shortNum + ' ' + it.pickSku + ' ' + it.cnName + ' ' + it.seasonName + ' ' + (it.variants || []).map(function (v) { return v.sku; }).join(' ')).toLowerCase().indexOf(q) !== -1;
       }).sort(function (a, b) {
-        return S.prc.sort === 'num_desc' ? (b.sortNum - a.sortNum) : (a.sortNum - b.sortNum);
+        const ka = prcSortKey(a), kb = prcSortKey(b);
+        const cmp = (ka[0] - kb[0]) || (ka[1] - kb[1]) || ka[2].localeCompare(kb[2]);
+        return S.prc.sort === 'num_desc' ? -cmp : cmp;
       });
 
-      const sel = cat.find(function (x) { return x.code === S.prc.code; }) || fil[0] || cat[0];
+      const sel = fil.find(function (x) { return x.code === S.prc.code; }) || fil[0] || cat[0];
       const sInfo = S.site === 'CA' ? sel.ca : sel.us;
       const multiCnt = cat.filter(function (x) { return x.variantCount > 1; }).length;
       const newCnt = cat.filter(function (x) { return x.isNew; }).length;
       const isFbm = S.prc.fulfill === 'fbm';
 
       // Top Control & Global Rate Bar (FX USD=6.7, CAD=4.8 + FBA & FBM global rates!)
-      const topBar = '<div class="card c-pad stack">'
+      const topBar = '<div class="card" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px">'
         + '<div class="row-b"><div class="pills">'
         + '<button class="pill ' + (S.prc.scope === 'all' ? 'on' : '') + '" onclick="S.prc.scope=\'all\';render()">全部编号 (' + cat.length + ')</button>'
         + '<button class="pill ' + (S.prc.scope === 'new' ? 'on-ac' : '') + '" onclick="S.prc.scope=\'new\';render()">🆕 新品/高编号(≥110 &amp; IG · ' + newCnt + ')</button>'
         + '<button class="pill ' + (S.prc.scope === 'multi' ? 'on-ac' : '') + '" onclick="S.prc.scope=\'multi\';render()">📦 多后缀取最高/_ZUHE (' + multiCnt + ')</button>'
         + '<button class="pill ' + (S.prc.scope === 'unlisted' ? 'on' : '') + '" onclick="S.prc.scope=\'unlisted\';render()">🌱 未上架/筹备款</button>'
         + '</div><div class="row-w">'
-        + '<button class="btn btn-sm" onclick="S.prc.sort=(S.prc.sort===\'num_asc\'?\'num_desc\':\'num_asc\');render()">' + (S.prc.sort === 'num_asc' ? '🔢 编号从小到大 (001→148)' : '🆕 最新编号在前 (148→001)') + '</button>'
-        + '<input data-fk="prc_q" class="ctl" style="width:190px;padding:4px 8px" value="' + esc(S.prc.q) + '" oninput="onSearchInp(function(){S.prc.q=event.target.value})" oncompositionend="window._ime=false;S.prc.q=this.value;render()" placeholder="搜编号/中文名，如 116 / 青蛙..." />'
-        + '<button class="btn btn-sm btn-p" onclick="expPricingCsv()">⬇ 导出FBA+FBM测算CSV</button>'
+        + '<button class="btn btn-sm" onclick="S.prc.sort=(S.prc.sort===\'num_asc\'?\'num_desc\':\'num_asc\');render()">' + (S.prc.sort === 'num_asc' ? ('🔢 编号升序 (' + cat.length + '款)') : ('🆕 最新编号在前 (' + cat.length + '款)')) + '</button>'
+        + '<input data-fk="prc_q" class="ctl" style="width:175px;padding:4px 8px" value="' + esc(S.prc.q) + '" oninput="onSearchInp(function(){S.prc.q=event.target.value})" oncompositionend="window._ime=false;S.prc.q=this.value;render()" placeholder="搜编号/中文名，如 116 / 青蛙..." />'
+        + '<button class="btn btn-sm btn-p" onclick="expPricingCsv()">⬇ 导出测算CSV</button>'
         + '</div></div>'
-        + '<div class="row-w" style="gap:9px;padding-top:8px;border-top:1px solid var(--line);font-size:12px">'
-        + '<span class="b">全局参数(' + curLabel + ')：</span>'
-        + '<label class="sub row-w" style="gap:4px">汇率<input data-fk="prc_fx" class="ctl tnum" style="width:52px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('fxRmb')) + '" oninput="setPrcNum(\'fxRmb\',this.value)" onblur="blurPrcNum(\'fxRmb\')" /></label>'
-        + '<label class="sub row-w" style="gap:4px">海运¥/kg<input data-fk="prc_sea" class="ctl tnum" style="width:48px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('seaPerKg')) + '" oninput="setPrcNum(\'seaPerKg\',this.value)" onblur="blurPrcNum(\'seaPerKg\')" /></label>'
-        + '<label class="sub row-w" style="gap:4px">空运¥/kg<input data-fk="prc_air" class="ctl tnum" style="width:48px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('airPerKg')) + '" oninput="setPrcNum(\'airPerKg\',this.value)" onblur="blurPrcNum(\'airPerKg\')" /></label>'
-        + '<label class="sub row-w" style="gap:4px">FBM¥/kg<input data-fk="prc_fbm_kg" class="ctl tnum" style="width:48px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('fbmPerKg')) + '" oninput="setPrcNum(\'fbmPerKg\',this.value)" onblur="blurPrcNum(\'fbmPerKg\')" /></label>'
-        + '<label class="sub row-w" style="gap:4px">FBM挂号¥<input data-fk="prc_fbm_reg" class="ctl tnum" style="width:46px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('fbmRegRmb')) + '" oninput="setPrcNum(\'fbmRegRmb\',this.value)" onblur="blurPrcNum(\'fbmRegRmb\')" /></label>'
-        + '<label class="sub row-w" style="gap:4px">佣金%<input data-fk="prc_comm" class="ctl tnum" style="width:46px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('commPct')) + '" oninput="setPrcNum(\'commPct\',this.value)" onblur="blurPrcNum(\'commPct\')" /></label>'
-        + '<label class="sub row-w" style="gap:4px">TACoS%<input data-fk="prc_tacos" class="ctl tnum" style="width:46px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('tacosPct')) + '" oninput="setPrcNum(\'tacosPct\',this.value)" onblur="blurPrcNum(\'tacosPct\')" /></label>'
-        + '<label class="sub row-w" style="gap:4px">退货%<input data-fk="prc_ret" class="ctl tnum" style="width:44px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('retPct')) + '" oninput="setPrcNum(\'retPct\',this.value)" onblur="blurPrcNum(\'retPct\')" /></label>'
-        + '<label class="sub row-w" style="gap:4px">Coupon%<input data-fk="prc_coup" class="ctl tnum" style="width:44px;padding:3px 6px" type="text" inputmode="decimal" value="' + esc(prcDisp('couponPct')) + '" oninput="setPrcNum(\'couponPct\',this.value)" onblur="blurPrcNum(\'couponPct\')" /></label>'
+        + '<div class="row-w" style="gap:7px;padding-top:7px;border-top:1px solid var(--line);font-size:11.5px">'
+        + '<span class="b" style="white-space:nowrap">参数(' + curLabel + ')：</span>'
+        + '<label class="sub row-w" style="gap:3px">汇率<input data-fk="prc_fx" class="ctl tnum" style="width:44px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('fxRmb')) + '" oninput="setPrcNum(\'fxRmb\',this.value)" onblur="blurPrcNum(\'fxRmb\')" /></label>'
+        + '<label class="sub row-w" style="gap:3px">海运¥/kg<input data-fk="prc_sea" class="ctl tnum" style="width:40px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('seaPerKg')) + '" oninput="setPrcNum(\'seaPerKg\',this.value)" onblur="blurPrcNum(\'seaPerKg\')" /></label>'
+        + '<label class="sub row-w" style="gap:3px">空运¥/kg<input data-fk="prc_air" class="ctl tnum" style="width:40px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('airPerKg')) + '" oninput="setPrcNum(\'airPerKg\',this.value)" onblur="blurPrcNum(\'airPerKg\')" /></label>'
+        + '<label class="sub row-w" style="gap:3px">FBM¥/kg<input data-fk="prc_fbm_kg" class="ctl tnum" style="width:40px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('fbmPerKg')) + '" oninput="setPrcNum(\'fbmPerKg\',this.value)" onblur="blurPrcNum(\'fbmPerKg\')" /></label>'
+        + '<label class="sub row-w" style="gap:3px">挂号¥<input data-fk="prc_fbm_reg" class="ctl tnum" style="width:38px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('fbmRegRmb')) + '" oninput="setPrcNum(\'fbmRegRmb\',this.value)" onblur="blurPrcNum(\'fbmRegRmb\')" /></label>'
+        + '<label class="sub row-w" style="gap:3px">佣金%<input data-fk="prc_comm" class="ctl tnum" style="width:38px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('commPct')) + '" oninput="setPrcNum(\'commPct\',this.value)" onblur="blurPrcNum(\'commPct\')" /></label>'
+        + '<label class="sub row-w" style="gap:3px">TACoS%<input data-fk="prc_tacos" class="ctl tnum" style="width:38px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('tacosPct')) + '" oninput="setPrcNum(\'tacosPct\',this.value)" onblur="blurPrcNum(\'tacosPct\')" /></label>'
+        + '<label class="sub row-w" style="gap:3px">退货%<input data-fk="prc_ret" class="ctl tnum" style="width:36px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('retPct')) + '" oninput="setPrcNum(\'retPct\',this.value)" onblur="blurPrcNum(\'retPct\')" /></label>'
+        + '<label class="sub row-w" style="gap:3px">Coupon%<input data-fk="prc_coup" class="ctl tnum" style="width:36px;padding:2px 5px;font-size:11.5px" type="text" inputmode="decimal" value="' + esc(prcDisp('couponPct')) + '" oninput="setPrcNum(\'couponPct\',this.value)" onblur="blurPrcNum(\'couponPct\')" /></label>'
         + '</div></div>';
 
       // Left Column: Numeric-Sorted Product List
@@ -6439,8 +6632,12 @@
       if (!silent) { S.goals.loading = true; render(); }
       try {
         const res = await fetch('/api/goals/summary?year=' + y);
-        const json = await res.json();
-        if (!res.ok || !json.ok) throw new Error(json.error || ('HTTP ' + res.status));
+        const raw = await res.text();
+        let json = null;
+        try { json = raw ? JSON.parse(raw) : null; } catch (e) { json = null; }
+        if (!res.ok || !json || !json.ok) {
+          throw new Error((json && json.error) || ('服务返回异常 (HTTP ' + res.status + ')'));
+        }
         S.goals.data = json;
         S.goals.error = '';
       } catch (err) {
@@ -7901,9 +8098,23 @@
       body.innerHTML = '<div class="stack">'
         + '<div class="row-w" style="align-items:flex-start;gap:14px"><div style="cursor:zoom-in;text-align:center" onclick="openLb(\'' + p.asin + '\')">' + imgT(p.asin, 110, !p.hasMainImg) + '<div class="sub tt b" style="margin-top:4px">' + (p.hasMainImg ? '放大主图' : '暂缺主图') + '</div></div>'
         + '<div style="flex:1;min-width:0"><div class="b" style="font-size:15.5px">' + esc(p.msku) + ' <span class="tag tag-ac">' + esc(p.store) + '</span></div><div class="sub" style="margin-top:4px">' + esc(p.title) + '</div><div class="sub" style="margin-top:5px">ASIN: <b>' + esc(p.asin) + '</b> · ' + esc(p.principal + ' · ' + p.seasonName + ' · ' + p.fw.tag) + '</div>'
-        + '<div class="row-w" style="margin-top:9px"><button class="btn btn-sm btn-p" onclick="closeDrawer();jumpAsin(\'' + p.site + ':' + p.asin + '\')">🎯 看广告</button><button class="btn btn-sm" onclick="closeDrawer();S.tab=\'pricing\';selectPricingModel(\'' + jsq(p.model) + '\')">🧮 定价测算</button><button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'常规复盘\',\'' + jsq(p.msku + ' 专项跟进') + '\')">+记入复盘</button><a class="btn btn-sm" href="' + esc(p.amazonUrl) + '" target="_blank">Amazon ↗</a></div></div></div>'
+        + '<div class="row-w" style="margin-top:9px;gap:5px">'
+        + '<button class="btn btn-sm btn-p" onclick="closeDrawer();jumpAsin(\'' + p.site + ':' + p.asin + '\',\'' + jsq(p.model || p.msku) + '\')">🎯 看广告</button>'
+        + '<button class="btn btn-sm btn-soft" onclick="closeDrawer();jumpFreightSku(\'' + jsq(p.model || p.msku) + '\',\'' + jsq(p.store) + '\')">🚛 查物流</button>'
+        + '<button class="btn btn-sm" onclick="closeDrawer();openPoDrawer(\'' + jsq(p.model || p.msku) + '\')">📦 查采购单</button>'
+        + '<button class="btn btn-sm" onclick="closeDrawer();jumpPacingSku(\'' + jsq(p.model || p.msku) + '\')">📅 50天控速</button>'
+        + '<button class="btn btn-sm" onclick="closeDrawer();S.tab=\'pricing\';selectPricingModel(\'' + jsq(p.model) + '\')">🧮 定价</button>'
+        + '<button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'常规复盘\',\'' + jsq(p.msku + ' 专项跟进') + '\')">+复盘</button>'
+        + '<a class="btn btn-sm" href="' + esc(p.amazonUrl) + '" target="_blank">Amazon ↗</a></div></div></div>'
         + gradeCard
-        + '<div class="card c-pad"><div class="b" style="margin-bottom:8px">💰 7 / 14 / 30 天领星订单利润</div><div class="g3 tnum">' + [['d7', '近7天'], ['d14', '近14天'], ['d30', '近30天']].map(function (x) { const w = p.w[x[0]]; return '<div class="stat-box"><div class="l">' + x[1] + ' · ' + w.vol + '件</div><div class="v ' + (w.om >= 22 ? 'tok' : 'tw') + '">' + w.om + '% <span class="sub">(' + fM0(w.op, p.sym) + ')</span></div></div>'; }).join('') + '</div></div>'
+        + '<div class="card c-pad"><div class="row-b" style="margin-bottom:8px"><div class="b">💰 7 / 14 / 30 天订单利润（已扣真实 FBM 运费）</div>'
+        + ((getAdjOrderProfit(p, 'd14').hasFbm || getAdjOrderProfit(p, 'd30').hasFbm) ? ('<button class="btn btn-sm btn-soft" onclick="closeDrawer();S.tab=\'anomaly\';S.anTab=\'fbm\';S.fbmAn.q=\'' + jsq(p.model || p.asin) + '\';render()">✈️ FBM拆解 →</button>') : '')
+        + '</div><div class="g3 tnum">' + [['d7', '近7天'], ['d14', '近14天'], ['d30', '近30天']].map(function (x) {
+          const w = p.w[x[0]];
+          const adj = getAdjOrderProfit(p, x[0]);
+          const cls = adj.om >= 22 ? 'tok' : adj.om < 0 ? 'td' : 'tw';
+          return '<div class="stat-box"><div class="l">' + x[1] + ' · ' + w.vol + '件' + (adj.hasFbm ? (' <span style="color:#B45309">(含FBM ' + adj.mfnV + ')</span>') : '') + '</div><div class="v ' + cls + '">' + adj.om + '% <span class="sub">(' + fM0(adj.op, p.sym) + ')</span></div>' + (adj.hasFbm ? ('<div class="sub" style="font-size:10.5px;color:#B45309">扣运 -' + fM(adj.fbmShipDeduct, p.sym) + '</div>') : '') + '</div>';
+        }).join('') + '</div></div>'
         + '<div class="card c-pad"><div class="row-b"><div class="b">🚢 未来 50 天控速</div><span class="tag ' + (pc.gap ? 'tag-dg' : 'tag-ac') + '">' + esc(pc.plbl) + '</span></div><div class="sub" style="margin-top:5px">可售 <b>' + p.avail + '</b> · 在途 <b>' + p.inb + '</b>' + (pc.etaMD ? (' (' + pc.etaMD + ' 到 +' + pc.etaQ + ')') : '') + ' · 日销 <b>' + pc.vel + '/天</b>' + (pc.gap ? (' · <b class="td">控速≤' + pc.safeV + '/天</b>') : '') + '</div></div>'
         + '<div class="card c-pad"><div class="b" style="margin-bottom:8px">🧮 海运 vs 空运净利测算</div><div class="g3" style="margin-bottom:8px"><label class="sub">采购(' + p.sym + ')<input data-fk="dr_cost" class="ctl" style="width:100%;margin-top:3px" type="text" inputmode="decimal" value="' + esc(S.sCost) + '" oninput="S.sCost=this.value;rDrawer()" /></label><label class="sub">海运(' + p.sym + ')<input data-fk="dr_sea" class="ctl" style="width:100%;margin-top:3px" type="text" inputmode="decimal" value="' + esc(S.sSea) + '" oninput="S.sSea=this.value;rDrawer()" /></label><label class="sub">空运(' + p.sym + ')<input data-fk="dr_air" class="ctl" style="width:100%;margin-top:3px" type="text" inputmode="decimal" value="' + esc(S.sAir) + '" oninput="S.sAir=this.value;rDrawer()" /></label></div><div class="g2"><div class="stat-box"><div class="l">🚢 海运净利</div><div class="v tnum ' + (seaG >= 20 ? 'tok' : 'tw') + '">' + seaG.toFixed(1) + '% (' + fM(seaN, p.sym) + ')</div></div><div class="stat-box"><div class="l">✈️ 空运净利</div><div class="v tnum ' + (airG >= 15 ? 'tt' : 'td') + '">' + airG.toFixed(1) + '% (' + fM(airN, p.sym) + ')</div></div></div></div></div>';
       if (fk && body.querySelector) {
@@ -7918,10 +8129,34 @@
       if (id === 'goals' && !S.goals.data && !S.goals.loading) loadGoalsSummary(S.goals.year);
       render();
     }
-    function jumpAsin(key) {
+    function jumpAsin(key, modelHint) {
       const sp = key.split(':');
       if (S.site !== 'ALL' && S.site !== sp[0]) S.site = sp[0];
-      S.tab = 'ads'; S.adView = 'product'; S.adOnlyAbn = false; S.adSea = 'all'; S.selAsin = key; render();
+      let mKey = String(modelHint || '').trim().toUpperCase();
+      if (!mKey && DATA) {
+        const d = getData();
+        const hit = (d.products || []).find(function (p) { return p.asin === sp[1] && (!sp[0] || p.site === sp[0]); });
+        if (hit) mKey = String(hit.model || hit.msku || '').toUpperCase();
+      }
+      S.tab = 'ads'; S.adView = 'desk'; S.adOnlyAbn = false; S.adSea = 'all'; S.selAsin = key;
+      if (mKey) S.adSku = mKey;
+      render();
+    }
+    function jumpFreightSku(model, store) {
+      S.tab = 'pacing'; S.pMode = 'freight'; S.frFil = 'all'; S.frCarrier = 'all'; S.frChan = 'all'; S.frQ = '';
+      S.frSku = String(model || '').trim().toUpperCase();
+      S.frSkuQ = '';
+      if (store && (/ingozen/i.test(store) || /giga/i.test(store))) {
+        S.frShop = /ingozen/i.test(store) ? 'InGozen' : 'Giga';
+      } else {
+        S.frShop = 'all';
+      }
+      render();
+    }
+    function jumpPacingSku(model) {
+      S.tab = 'pacing'; S.pMode = 'matrix'; S.pSea = 'all'; S.pFil = 'all'; S.pShowZero = true;
+      S.pQ = String(model || '').trim();
+      render();
     }
     function quickLog(store, site, asin, cat, title) {
       const p = findP(store + ':' + site + ':' + asin);
@@ -8000,11 +8235,76 @@
       const q = (val || '').trim().toLowerCase();
       if (!q || !DATA) { dd.classList.remove('open'); return; }
       const d = getData();
-      const hits = d.products.filter(function (p) { return (p.msku + ' ' + p.model + ' ' + p.asin + ' ' + p.seasonName + ' ' + p.title).toLowerCase().indexOf(q) !== -1; }).sort(function (a, b) { return a.mNum - b.mNum; }).slice(0, 10);
-      dd.innerHTML = hits.length ? hits.map(function (p) {
-        return '<div class="gs-item" onclick="document.getElementById(\'gSearchDD\').classList.remove(\'open\');openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 34, !p.hasMainImg)
-          + '<div style="flex:1;min-width:0"><div class="b" style="font-size:12.5px">' + esc(p.msku) + ' <span class="sub">(' + esc(p.store) + ')</span></div><div class="sub">' + esc(p.site + ' · ' + p.principal + ' · ' + p.seasonName) + '</div></div></div>';
-      }).join('') : '<div class="c-pad sub">未找到匹配 SKU</div>';
+      const led = (DATA && DATA.inventoryLedger) || [];
+      const cnByCode = {};
+      led.forEach(function (x) { if (x && x.code && x.cnName) cnByCode[String(x.code).toUpperCase()] = x.cnName; });
+
+      // 1. Live Amazon Products (with Chinese name + red/green status + one-click jumps)
+      const pHits = (d.products || []).filter(function (p) {
+        const cn = cnByCode[String(p.model || '').toUpperCase()] || '';
+        return (p.msku + ' ' + p.model + ' ' + p.asin + ' ' + p.seasonName + ' ' + p.title + ' ' + cn + ' ' + p.store).toLowerCase().indexOf(q) !== -1;
+      }).sort(function (a, b) { return a.mNum - b.mNum; }).slice(0, 7);
+
+      // 2. FBA Shipments / Waybills
+      const shipSeen = {};
+      const shHits = (d.shipments || []).concat(d.historyShipments || []).filter(function (sh) {
+        if (!sh || !sh.id || shipSeen[sh.id]) return false;
+        const hit = (sh.id + ' ' + (sh.name || '') + ' ' + (sh.waybillNo || '') + ' ' + (sh.destWh || '') + ' ' + (sh.store || '')).toLowerCase().indexOf(q) !== -1;
+        if (hit) shipSeen[sh.id] = 1;
+        return hit;
+      }).slice(0, 4);
+
+      // 3. Procurement Ledger / Unlisted New Models / PO Numbers
+      const pModelSet = {};
+      pHits.forEach(function (p) { if (p.model) pModelSet[String(p.model).toUpperCase()] = 1; });
+      const poHits = [];
+      led.forEach(function (x) {
+        if (poHits.length >= 4) return;
+        const orders = x.orders || [];
+        const matchedPo = orders.find(function (o) { return String(o.sn || '').toLowerCase().indexOf(q) !== -1; });
+        const selfMatch = (String(x.code || '') + ' ' + String(x.cnName || '') + ' ' + String(x.pickSku || '')).toLowerCase().indexOf(q) !== -1;
+        if (matchedPo || (selfMatch && !pModelSet[String(x.code || '').toUpperCase()])) {
+          poHits.push({ x: x, po: matchedPo || null });
+        }
+      });
+
+      const closeDD = "document.getElementById('gSearchDD').classList.remove('open');";
+      let out = '';
+      if (pHits.length) {
+        out += '<div class="gs-grp">🛍️ 在售产品 (' + pHits.length + ') · 点行开360° / 右侧直达板块</div>' + pHits.map(function (p) {
+          const adj = getAdjOrderProfit(p, 'd14');
+          const shopTag = p.store === 'InGozen' ? '<span class="tag tag-wn" style="font-size:10px;padding:0 4px">IG</span>' : '<span class="tag tag-in" style="font-size:10px;padding:0 4px">Giga</span>';
+          const stockTag = p.avail <= 0 ? '<span class="tag tag-dg" style="font-size:10px;padding:0 4px">断货</span>' : ('<span class="sub tnum">库' + p.avail + (p.inb > 0 ? ('+' + p.inb + '途') : '') + '</span>');
+          const profTag = p.w.d14.vol > 0 ? ('<span class="tnum ' + (adj.om < 0 ? 'td b' : adj.om < 15 ? 'tw b' : 'tok') + '" style="font-size:11px">14d ' + adj.om + '%</span>') : '';
+          return '<div class="gs-item" onclick="' + closeDD + 'openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">'
+            + imgT(p.asin, 34, !p.hasMainImg)
+            + '<div style="flex:1;min-width:0"><div class="row-w" style="gap:4px">' + shopTag + '<span class="b" style="font-size:12px">' + esc(p.msku) + '</span>' + stockTag + profTag + '</div>'
+            + '<div class="sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(p.site + ' · ' + p.seasonName + (cnByCode[String(p.model || '').toUpperCase()] ? (' · ' + cnByCode[String(p.model || '').toUpperCase()]) : '')) + '</div></div>'
+            + '<div class="gs-acts" onclick="event.stopPropagation()">'
+            + '<button class="btn btn-sm btn-soft" style="padding:2px 6px;font-size:11px" onclick="' + closeDD + 'jumpAsin(\'' + p.site + ':' + p.asin + '\',\'' + jsq(p.model || p.msku) + '\')">广告</button>'
+            + '<button class="btn btn-sm" style="padding:2px 6px;font-size:11px" onclick="' + closeDD + 'jumpFreightSku(\'' + jsq(p.model || p.msku) + '\',\'' + jsq(p.store) + '\')">物流</button>'
+            + '<button class="btn btn-sm" style="padding:2px 6px;font-size:11px" onclick="' + closeDD + 'openPoDrawer(\'' + jsq(p.model || p.msku) + '\')">采购</button>'
+            + '</div></div>';
+        }).join('');
+      }
+      if (shHits.length) {
+        out += '<div class="gs-grp">🚛 FBA 货件 / 运单 (' + shHits.length + ')</div>' + shHits.map(function (sh) {
+          return '<div class="gs-item" onclick="' + closeDD + 'S.tab=\'pacing\';S.pMode=\'freight\';S.frShop=\'all\';S.frSku=\'\';S.frFil=\'' + (sh.st === 'CLOSED' || sh.st === 'RECEIVING' ? 'history' : 'all') + '\';S.frQ=\'' + jsq(sh.id) + '\';render()">'
+            + '<div style="flex:1;min-width:0"><div class="b" style="font-size:12px;font-family:monospace">' + esc(sh.id) + ' <span class="tag tag-n" style="font-size:10px">' + esc(sh.store || '') + '</span> <span class="sub">' + esc(sh.st || '') + '</span></div>'
+            + '<div class="sub">' + esc((sh.name || '') + (sh.destWh ? (' · ' + sh.destWh) : '')) + '</div></div>'
+            + '<span class="btn btn-sm btn-soft" style="padding:2px 6px;font-size:11px">看物流 →</span></div>';
+        }).join('');
+      }
+      if (poHits.length) {
+        out += '<div class="gs-grp">📦 采购单 / 未上架新品 (' + poHits.length + ')</div>' + poHits.map(function (it) {
+          const x = it.x, po = it.po;
+          return '<div class="gs-item" onclick="' + closeDD + (po ? ('S.tab=\'inventory\';S.inv.view=\'logistics\';S.inv.logQ=\'' + jsq(po.sn) + '\';render()') : ('openPoDrawer(\'' + jsq(x.code) + '\')')) + '">'
+            + '<div style="flex:1;min-width:0"><div class="b" style="font-size:12px">' + esc(x.code) + (po ? (' · <span style="font-family:monospace">' + esc(po.sn) + '</span>') : '') + ' <span class="sub">待到' + (x.waitQty || 0) + ' / 国内仓' + (x.localTotal || 0) + '</span></div>'
+            + '<div class="sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.cnName || x.seasonName || '') + '</div></div>'
+            + '<span class="btn btn-sm" style="padding:2px 6px;font-size:11px">' + (po ? '看采购物流 →' : '查采购单 →') + '</span></div>';
+        }).join('');
+      }
+      dd.innerHTML = out || '<div class="c-pad sub">未找到匹配的 SKU / 中文名 / PO单号 / FBA货件</div>';
       dd.classList.add('open');
     }
 

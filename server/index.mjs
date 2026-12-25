@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { loadEnv, ROOT_DIR } from './env.mjs';
 import { GooseDataService } from './dataService.mjs';
 import { loadConfig, saveConfig, DEFAULT_CONFIG } from './configStore.mjs';
@@ -54,11 +55,22 @@ const MIME_TYPES = {
 
 function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
-  res.writeHead(status, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     ...extraHeaders,
-  });
+  };
+  const acceptEnc = String(res.req?.headers?.['accept-encoding'] || '');
+  if (body.length > 4096 && /\bgzip\b/i.test(acceptEnc)) {
+    const gz = zlib.gzipSync(body, { level: 6 });
+    headers['Content-Encoding'] = 'gzip';
+    headers['Vary'] = 'Accept-Encoding';
+    headers['Content-Length'] = gz.length;
+    res.writeHead(status, headers);
+    res.end(gz);
+    return;
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -580,7 +592,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const ext = path.extname(fullPath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    const mime = MIME_TYPES[ext] || 'application/octet-stream';
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    if (/\.(html|js|mjs|css|json|svg)$/.test(ext) && /\bgzip\b/i.test(acceptEnc)) {
+      res.writeHead(200, { 'Content-Type': mime, 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' });
+      fs.createReadStream(fullPath).pipe(zlib.createGzip({ level: 6 })).pipe(res);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': mime });
     fs.createReadStream(fullPath).pipe(res);
   } catch (err) {
     console.error('[Server Error]', err);
