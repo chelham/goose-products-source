@@ -97,3 +97,46 @@ test('reported zero is not replaced by an older positive margin', () => {
   assert.equal(result.effPreM,0);
   assert.equal(result.sugAddQty,0);
 });
+
+test('allocation uses site deficits and conserves quantity', () => {
+  const app = page();
+  for (const [us,ca,expected] of [[100,200,400],[600,0,0],[0,0,300]]) {
+    const split = app.splitByNeed(400, 600, .75, us, ca);
+    assert.equal(split.us, expected);
+    assert.equal(split.us+split.ca,400);
+  }
+});
+
+test('no new Canadian order when CA stock already covers its share', () => {
+  const app = page();
+  app.DATA.us.products.push(product(30,8));
+  app.DATA.ca.products.push({...product(0,8),avail:250});
+  const e = app.buildNewProductReactionModel().rows[0].ev;
+  assert.ok(e.sugAddQty>0);
+  assert.equal(e.addCa,0);
+  assert.equal(e.addUs,e.sugAddQty);
+});
+
+test('a known three-day campaign cannot trigger either reorder path', () => {
+  const app = page();
+  app.DATA.us.products.push({...product(30,8), observedDays:3});
+  assert.equal(app.buildForecastModel().rows[0].actType,'prep');
+  assert.equal(app.buildNewProductReactionModel().rows[0].ev.shipCode,'wait');
+});
+test('day 9 defaults to rolling seven days and holds a forced fourteen day forecast', () => {
+  const app = page();
+  app.DATA.us.products.push({...product(30,8), launchStage:'d14', observedDays:9});
+  assert.equal(app.buildNewProductReactionModel().rows[0].ev.winDays,7);
+  app.S.fc.earlyWin = 'd14';
+  assert.equal(app.buildNewProductReactionModel().rows[0].ev.shipCode,'wait');
+});
+test('FBM uses the net window once, retaining raw profit for other views', () => {
+  const app = page(), p = product(30,8);
+  Object.assign(p.w.d7,{hasOp:true,netPreM:-2,op:90,netOp:45});
+  app.DATA.us.products.push(p);
+  const e = app.buildNewProductReactionModel().rows[0].ev;
+  assert.equal(e.effPreM,-2);
+  assert.equal(e.sugAddQty,0);
+  assert.equal(app.buildForecastModel().rows[0].realized30Usd,45);
+  assert.equal(p.w.d30.op,90);
+});
