@@ -508,20 +508,64 @@ const server = http.createServer(async (req, res) => {
         fetchProcurementBoardSnapshot({ force: refresh }),
       ]);
       const fStore = loadFreightTracks();
-      const channelStats = computeFreightChannelStats(fStore.tracks || {}, dataService.cache?.shipmentsCache?.list || []);
-      return sendJson(res, 200, {
-        ...bundle,
-        opsV4: loadOpsV4(),
-        procurementBoard,
-        freightMeta: {
-          trackedCount: Object.keys(fStore.tracks || {}).length,
-          lastSyncAt: fStore.lastSyncAt,
-          lastSyncSource: fStore.lastSyncSource,
-          ytConfig: getPublicYtConfig(),
-          channelStats,
-          history: (fStore.history || []).slice(0, 8),
-        },
+      const opsV4 = loadOpsV4();
+      const etagSeed = [
+        bundle.generatedAt || '',
+        bundle.syncMeta?.version || 0,
+        fStore.lastSyncAt || '',
+        Object.keys(fStore.tracks || {}).length,
+        procurementBoard?.fetchedAt || '',
+        Object.keys(procurementBoard?.byKey || {}).length,
+        JSON.stringify(opsV4).length,
+      ].join('|');
+      const etag = `W/"wb-${crypto.createHash('md5').update(etagSeed).digest('hex').slice(0, 16)}"`;
+      if (!refresh && req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+        res.end();
+        return;
+      }
+
+      if (!server._wbGzipCache || server._wbGzipCache.etag !== etag) {
+        const channelStats = computeFreightChannelStats(fStore.tracks || {}, dataService.cache?.shipmentsCache?.list || []);
+        // Strip duplicate top-level d30 ad arrays (frontend re-hydrates from termsByWin.d30, saving ~1.7MB raw JSON)
+        const slimSite = (s) => {
+          if (!s || !s.ads || !s.ads.termsByWin || !s.ads.termsByWin.d30) return s;
+          const { actionTerms, asinTerms, convTerms, exactNegPool, wordCloud, ...restAds } = s.ads;
+          return { ...s, ads: { ...restAds, _dedupD30: true } };
+        };
+        const payload = {
+          ...bundle,
+          us: slimSite(bundle.us),
+          ca: slimSite(bundle.ca),
+          opsV4,
+          procurementBoard,
+          freightMeta: {
+            trackedCount: Object.keys(fStore.tracks || {}).length,
+            lastSyncAt: fStore.lastSyncAt,
+            lastSyncSource: fStore.lastSyncSource,
+            ytConfig: getPublicYtConfig(),
+            channelStats,
+            history: (fStore.history || []).slice(0, 8),
+          },
+        };
+        const rawBuf = Buffer.from(JSON.stringify(payload), 'utf-8');
+        const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
+        server._wbGzipCache = { etag, rawBuf, gzBuf };
+      }
+
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      const useGz = /\bgzip\b/i.test(acceptEnc);
+      const outBuf = useGz ? server._wbGzipCache.gzBuf : server._wbGzipCache.rawBuf;
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        ETag: etag,
+        Vary: 'Accept-Encoding',
+        ...(useGz ? { 'Content-Encoding': 'gzip' } : {}),
+        'Content-Length': outBuf.length,
       });
+      res.end(outBuf);
+      return;
     }
 
     if (pathname === '/api/procurement-board/sync' && req.method === 'GET') {
@@ -768,14 +812,28 @@ const server = http.createServer(async (req, res) => {
     }
     const ext = path.extname(fullPath).toLowerCase();
     const mime = MIME_TYPES[ext] || 'application/octet-stream';
-    const noCache = { 'Content-Type': mime, 'Cache-Control': 'no-store, no-cache, must-revalidate' };
-    const acceptEnc = String(req.headers['accept-encoding'] || '');
-    if (/\.(html|js|mjs|css|json|svg)$/.test(ext) && /\bgzip\b/i.test(acceptEnc)) {
-      res.writeHead(200, { ...noCache, 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' });
-      fs.createReadStream(fullPath).pipe(zlib.createGzip({ level: 6 })).pipe(res);
+    const stat = fs.statSync(fullPath);
+    const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+    const baseHeaders = { 'Content-Type': mime, 'Cache-Control': 'no-cache', ETag: etag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, baseHeaders);
+      res.end();
       return;
     }
-    res.writeHead(200, noCache);
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    if (/\.(html|js|mjs|css|json|svg)$/.test(ext) && /\bgzip\b/i.test(acceptEnc)) {
+      if (!server._staticGzCache) server._staticGzCache = new Map();
+      let cached = server._staticGzCache.get(fullPath);
+      if (!cached || cached.etag !== etag) {
+        const gzBuf = zlib.gzipSync(fs.readFileSync(fullPath), { level: 6 });
+        cached = { etag, gzBuf };
+        server._staticGzCache.set(fullPath, cached);
+      }
+      res.writeHead(200, { ...baseHeaders, 'Content-Encoding': 'gzip', 'Content-Length': cached.gzBuf.length });
+      res.end(cached.gzBuf);
+      return;
+    }
+    res.writeHead(200, { ...baseHeaders, 'Content-Length': stat.size });
     fs.createReadStream(fullPath).pipe(res);
   } catch (err) {
     console.error('[Server Error]', err);

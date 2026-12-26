@@ -702,14 +702,14 @@
     function imgT(a, sz, noAmzImg) {
       const u = imgSrc(a); sz = sz || 42;
       if (noAmzImg) return '<div class="thp" style="width:' + sz + 'px;height:' + sz + 'px">无主图</div>';
-      return u ? '<img src="' + u + '" class="th" style="width:' + sz + 'px;height:' + sz + 'px" alt=""/>'
+      return u ? '<img src="' + u + '" class="th" style="width:' + sz + 'px;height:' + sz + 'px" loading="lazy" decoding="async" alt=""/>'
         : '<div class="thp" style="width:' + sz + 'px;height:' + sz + 'px">无图</div>';
     }
     function skuImgT(asin, picUrl, sz, fallbackTxt, cap) {
       const u = skuImgSrc(asin, picUrl); sz = sz || 40;
       if (!u) return '<div class="thp" style="width:' + sz + 'px;height:' + sz + 'px">' + esc(fallbackTxt || '无图') + '</div>';
       const clickAttr = cap ? (' onclick="event.stopPropagation();openLbUrl(\'' + jsq(u) + '\',\'' + jsq(cap) + '\')" style="width:' + sz + 'px;height:' + sz + 'px;cursor:zoom-in"') : (' style="width:' + sz + 'px;height:' + sz + 'px"');
-      return '<img src="' + esc(u) + '" class="th"' + clickAttr + ' loading="lazy" alt=""/>';
+      return '<img src="' + esc(u) + '" class="th"' + clickAttr + ' loading="lazy" decoding="async" alt=""/>';
     }
     function saveOps() { sSet('goose_v4_ops', S.ops); fetch('/api/ops-v4', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S.ops) }).catch(function(){}); }
     function isDone(k) { return Boolean(S.ops.done && S.ops.done[k]); }
@@ -8483,7 +8483,56 @@
       }
     }
 
+    function hydrateDedupAds(json) {
+      if (!json) return;
+      [json.us, json.ca].forEach(function (s) {
+        if (!s || !s.ads || !s.ads.termsByWin || !s.ads.termsByWin.d30) return;
+        const d30 = s.ads.termsByWin.d30;
+        if (!s.ads.actionTerms) s.ads.actionTerms = d30.actionTerms || [];
+        if (!s.ads.asinTerms) s.ads.asinTerms = d30.asinTerms || [];
+        if (!s.ads.convTerms) s.ads.convTerms = d30.convTerms || [];
+        if (!s.ads.exactNegPool) s.ads.exactNegPool = d30.exactNegPool || [];
+        if (!s.ads.wordCloud) s.ads.wordCloud = d30.wordCloud || { queries: [], roots: [] };
+      });
+    }
+
+    function openBundleIdb() {
+      return new Promise(function (resolve) {
+        try {
+          if (!window.indexedDB) return resolve(null);
+          const req = indexedDB.open('gooseops_cache_v1', 1);
+          req.onupgradeneeded = function () {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+          };
+          req.onsuccess = function () { resolve(req.result); };
+          req.onerror = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    }
+    async function idbGetBundle() {
+      const db = await openBundleIdb();
+      if (!db) return null;
+      return new Promise(function (resolve) {
+        try {
+          const tx = db.transaction('kv', 'readonly');
+          const req = tx.objectStore('kv').get('v4_bundle');
+          req.onsuccess = function () { resolve(req.result || null); };
+          req.onerror = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    }
+    async function idbSetBundle(json) {
+      const db = await openBundleIdb();
+      if (!db) return;
+      try {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put(json, 'v4_bundle');
+      } catch (e) {}
+    }
+
     function applyBundlePayload(json, isAutoSwap) {
+      hydrateDedupAds(json);
       DATA = json;
       [json.us, json.ca].forEach(function (s) {
         if (!s) return;
@@ -8607,26 +8656,42 @@
     async function loadLive(forceRefresh) {
       const btn = document.getElementById('btnRefresh');
       const badge = document.getElementById('syncBadge');
-      if (btn) { btn.disabled = true; btn.textContent = forceRefresh ? '⏳ 正在拉取4店铺...' : '⏳ 加载中...'; }
+      if (btn) { btn.disabled = true; btn.textContent = forceRefresh ? '⏳ 正在拉取4店铺...' : '⏳ 更新中...'; }
+      if (!DATA && !forceRefresh) {
+        const cached = await idbGetBundle();
+        if (cached && cached.us) {
+          applyBundlePayload(cached, false);
+          render();
+          if (badge) badge.textContent = '⚡ 秒开缓存 · 校对中...';
+        }
+      }
       if (!DATA) {
-        document.getElementById('app').innerHTML = '<div class="card c-pad empty"><b>⏳ 正在连接本地领星 MCP 服务...</b>首次启动会依次拉取 Giga + InGozen 4 个店铺的 7/14/30 天数据（约 25~40 秒），之后秒开并每 30 分钟后台自动更新。</div>';
+        document.getElementById('app').innerHTML = '<div class="card c-pad empty"><b>⏳ 正在连接领星工作台数据...</b>首次加载完成后会自动缓存到本机浏览器，下次手机打开秒开。</div>';
       }
       try {
         const res = await fetch('/api/workbench-v4' + (forceRefresh ? '?refresh=1' : ''));
         const json = await res.json();
         if (!res.ok || json.error) throw new Error(json.error || ('HTTP ' + res.status));
+        const prevGen = DATA && DATA.generatedAt;
         applyBundlePayload(json, false);
+        idbSetBundle(json);
         if (!json.syncMeta && badge) {
           const ts = json.generatedAt ? fmtSyncClock(json.generatedAt) : '';
           badge.textContent = (json.fromCache ? '本地缓存 · ' : '实时同步 · ') + ts;
         }
-        render();
+        if (!prevGen || prevGen !== json.generatedAt || forceRefresh) {
+          render();
+        }
         if (forceRefresh) toast('✅ 已实时刷新领星 4 店铺最新数据');
         scheduleSyncPoll(json.syncMeta && json.syncMeta.syncing ? 2500 : 12000);
       } catch (err) {
         const msg = err && err.message ? err.message : String(err);
         if (badge) { badge.className = 'tag tag-dg'; badge.textContent = '同步失败'; }
-        document.getElementById('app').innerHTML = '<div class="card c-pad" style="max-width:620px;margin:24px auto"><div class="b" style="font-size:16px">🔑 首次连接领星 OpenMCP（直接在这里填，无需记事本）</div><div class="sub" style="margin-top:6px">' + esc(msg) + '</div><div class="row-w" style="margin-top:14px"><input id="keyInp" type="password" class="ctl" style="flex:1;min-width:260px" placeholder="粘贴你的 LINGXING_MCP_KEY ..." /><button class="btn btn-p" onclick="saveKeyAndLoad()">保存并立刻拉取数据</button></div><div class="sub" style="margin-top:8px">Key 仅保存在你本机目录的 .env 文件中，下次启动自动读取并每 30 分钟后台自动更新。</div></div>';
+        if (!DATA) {
+          document.getElementById('app').innerHTML = '<div class="card c-pad" style="max-width:620px;margin:24px auto"><div class="b" style="font-size:16px">🔑 首次连接领星 OpenMCP（直接在这里填，无需记事本）</div><div class="sub" style="margin-top:6px">' + esc(msg) + '</div><div class="row-w" style="margin-top:14px"><input id="keyInp" type="password" class="ctl" style="flex:1;min-width:260px" placeholder="粘贴你的 LINGXING_MCP_KEY ..." /><button class="btn btn-p" onclick="saveKeyAndLoad()">保存并立刻拉取数据</button></div><div class="sub" style="margin-top:8px">Key 仅保存在你本机目录的 .env 文件中，下次启动自动读取并每 30 分钟后台自动更新。</div></div>';
+        } else {
+          toast('⚠️ 拉取最新数据失败，当前展示本地缓存：' + msg);
+        }
       } finally {
         if (btn && !(window._syncMeta && window._syncMeta.syncing)) {
           btn.disabled = false;
