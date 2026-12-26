@@ -97,7 +97,27 @@ function findCloudflared() {
   return '';
 }
 
-async function downloadCloudflared() {
+function detectSystemProxy() {
+  let sysProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || '';
+  if (!sysProxy && process.platform === 'win32') {
+    try {
+      const reg = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'], { encoding: 'utf-8' });
+      const out = reg.stdout || '';
+      if (/ProxyEnable\s+REG_DWORD\s+0x1/i.test(out)) {
+        const pm = out.match(/ProxyServer\s+REG_SZ\s+(\S+)/i);
+        if (pm && pm[1]) {
+          let p = pm[1].trim();
+          if (p.includes('https=')) p = p.split(';').find((x) => x.startsWith('https='))?.slice(6) || p;
+          else if (p.includes('http=')) p = p.split(';').find((x) => x.startsWith('http='))?.slice(5) || p;
+          sysProxy = /^https?:\/\//i.test(p) ? p : `http://${p}`;
+        }
+      }
+    } catch {}
+  }
+  return sysProxy;
+}
+
+async function downloadCloudflared(sysProxy) {
   ensureDir(BIN_DIR);
   const isWin = process.platform === 'win32';
   const dst = path.join(BIN_DIR, isWin ? 'cloudflared.exe' : 'cloudflared');
@@ -112,25 +132,6 @@ async function downloadCloudflared() {
     { name: '加速镜像 #2 (gh-proxy)', url: `https://gh-proxy.com/${officialUrl}` },
     { name: '加速镜像 #3 (ghproxy.net)', url: `https://ghproxy.net/${officialUrl}` },
   ];
-
-  // Auto-detect Windows system proxy (e.g. Clash/v2ray) so curl/fetch can use it
-  let sysProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || '';
-  if (!sysProxy && isWin) {
-    try {
-      const reg = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'], { encoding: 'utf-8' });
-      const out = reg.stdout || '';
-      if (/ProxyEnable\s+REG_DWORD\s+0x1/i.test(out)) {
-        const pm = out.match(/ProxyServer\s+REG_SZ\s+(\S+)/i);
-        if (pm && pm[1]) {
-          let p = pm[1].trim();
-          if (p.includes('https=')) p = p.split(';').find((x) => x.startsWith('https='))?.slice(6) || p;
-          else if (p.includes('http=')) p = p.split(';').find((x) => x.startsWith('http='))?.slice(5) || p;
-          sysProxy = /^https?:\/\//i.test(p) ? p : `http://${p}`;
-          console.log(`[INFO] 已自动识别系统代理：${sysProxy}`);
-        }
-      }
-    } catch {}
-  }
 
   console.log('[INFO] 首次使用，正在下载免安装版 Cloudflare 加密隧道组件（约 35MB，仅需下载一次）...');
   const curlBin = isWin ? 'curl.exe' : 'curl';
@@ -184,10 +185,15 @@ async function main() {
   const { pass, changed } = await ensurePasscode();
   await restartOrStartGooseOps(changed);
 
+  const sysProxy = detectSystemProxy();
+  if (sysProxy) {
+    console.log(`[INFO] 已自动识别系统代理：${sysProxy}`);
+  }
+
   let cfBin = findCloudflared();
   if (!cfBin) {
     try {
-      cfBin = await downloadCloudflared();
+      cfBin = await downloadCloudflared(sysProxy);
     } catch (err) {
       console.error('\n[ERROR] 自动下载 cloudflared 失败：', err.message || err);
       console.log('替代方案：可在电脑和手机安装 Tailscale (https://tailscale.com) 组永久私密内网，无需公网隧道。');
@@ -196,21 +202,44 @@ async function main() {
   }
 
   console.log('\n[INFO] 正在建立 Cloudflare HTTPS 加密隧道（HTTP/2 兼容模式），请稍等 3~10 秒...');
+  const cfEnv = { ...process.env };
+  if (sysProxy) {
+    cfEnv.HTTPS_PROXY = sysProxy;
+    cfEnv.HTTP_PROXY = sysProxy;
+    cfEnv.https_proxy = sysProxy;
+    cfEnv.http_proxy = sysProxy;
+    cfEnv.NO_PROXY = '127.0.0.1,localhost';
+    cfEnv.no_proxy = '127.0.0.1,localhost';
+  }
   const child = spawn(cfBin, ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--protocol', 'http2', '--no-autoupdate'], {
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: cfEnv,
   });
 
   let announced = false;
-  const errLines = [];
+  const recentLines = [];
+  const slowTimer = setTimeout(() => {
+    if (!announced) {
+      console.log('\n[INFO] 正在连接 Cloudflare 节点，最近状态日志：');
+      recentLines.slice(-5).forEach((l) => console.log('  ' + l));
+    }
+  }, 12000);
+
   const handleOut = (chunk) => {
     const s = chunk.toString('utf-8');
-    if (/ERR|failed|error/i.test(s)) {
-      errLines.push(s.trim());
-      if (errLines.length > 6) errLines.shift();
-    }
+    s.split(/\r?\n/).forEach((line) => {
+      const t = line.trim();
+      if (!t) return;
+      recentLines.push(t);
+      if (recentLines.length > 10) recentLines.shift();
+      if (!announced && /ERR|failed|error|Registered tunnel/i.test(t)) {
+        console.log('  [隧道] ' + t);
+      }
+    });
     const m = s.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
     if (m && !announced) {
       announced = true;
+      clearTimeout(slowTimer);
       const url = m[0];
       ensureDir(DATA_DIR);
       fs.writeFileSync(TUNNEL_FILE, `${url}\n${new Date().toLocaleString('zh-CN')}\n`, 'utf-8');
@@ -233,6 +262,7 @@ async function main() {
   child.stderr.on('data', handleOut);
 
   const cleanup = () => {
+    clearTimeout(slowTimer);
     try { if (fs.existsSync(TUNNEL_FILE)) fs.unlinkSync(TUNNEL_FILE); } catch {}
     try { child.kill(); } catch {}
   };
@@ -240,6 +270,10 @@ async function main() {
   process.on('SIGTERM', () => { cleanup(); process.exit(0); });
   child.on('exit', (code) => {
     cleanup();
+    if (!announced && recentLines.length) {
+      console.log('\n[ERROR] 隧道未能成功建立，日志如下：');
+      recentLines.slice(-6).forEach((l) => console.log('  ' + l));
+    }
     console.log(`\n[INFO] 外网隧道已关闭 (code=${code ?? 0})。`);
     process.exit(code || 0);
   });
