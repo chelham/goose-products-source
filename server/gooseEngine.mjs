@@ -718,7 +718,7 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
   const exactTargetedQueries = new Set();
   const aggByTermKey = new Map();
   for (const r of rawRows) {
-    if (!r || !r.query || String(r.query).trim() === '' || r.spends_percent === '100%') continue;
+    if (!r || !r.query || String(r.query).trim() === '' || (r.spends_percent === '100%' && !r.campaign_id)) continue;
     if (r.target_match_type === 'exact' && r.target_state === 'enabled') {
       exactTargetedQueries.add(String(r.query).toLowerCase().trim());
     }
@@ -1185,7 +1185,7 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
 
   // Also link SB / unmatched ad groups from adGroupRows if campaign name contains HM\d+
   for (const g of adGroupRows) {
-    if (!g || !g.ad_group_id || g.spends_percent === '100%') continue;
+    if (!g || !g.ad_group_id || String(g.ad_group_id) === '0') continue;
     const spType = String(g.sponsored_type || '').toUpperCase();
     if (spType !== 'SB') continue; // SP/SD already covered precisely by adProductRows
     const campName = String(g.campaign_name || g.name || '');
