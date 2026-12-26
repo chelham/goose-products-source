@@ -1,6 +1,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { loadEnv, ROOT_DIR } from './env.mjs';
 import { GooseDataService } from './dataService.mjs';
@@ -96,10 +98,183 @@ function toCsv(headers, rows) {
   return bom + lines.join('\r\n');
 }
 
+const TUNNEL_URL_PATH = path.join(ROOT_DIR, 'data', 'tunnel-url.txt');
+
+function getMobilePasscode() {
+  return String(process.env.MOBILE_PASSCODE || '').trim();
+}
+
+function makeAuthToken(pass) {
+  return crypto.createHmac('sha256', pass).update('gooseops-mobile-v1').digest('hex');
+}
+
+function isLocalDirectRequest(req) {
+  if (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.headers['x-real-ip']) {
+    return false;
+  }
+  const ip = String(req.socket?.remoteAddress || '');
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+function isMobileAuthorized(req) {
+  const pass = getMobilePasscode();
+  if (!pass) return true;
+  if (isLocalDirectRequest(req)) return true;
+  const cookie = String(req.headers.cookie || '');
+  const m = cookie.match(/(?:^|;\s*)goose_auth=([a-f0-9]+)/i);
+  if (!m) return false;
+  const expected = Buffer.from(makeAuthToken(pass), 'utf8');
+  const actual = Buffer.from(m[1], 'utf8');
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(expected, actual);
+}
+
+function getMobileNetworkInfo() {
+  const lanUrls = [];
+  const tailscaleUrls = [];
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const [name, list] of Object.entries(ifaces || {})) {
+      for (const info of list || []) {
+        if (!info || info.family !== 'IPv4' || info.internal) continue;
+        const addr = info.address;
+        const parts = addr.split('.').map(Number);
+        // Tailscale CGNAT range 100.64.0.0/10
+        if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) {
+          tailscaleUrls.push(`http://${addr}:${PORT}`);
+        } else if (!/vEthernet|WSL|Docker|VMware|VirtualBox/i.test(name)) {
+          lanUrls.push(`http://${addr}:${PORT}`);
+        }
+      }
+    }
+  } catch {}
+  let tunnelUrl = '';
+  let tunnelUpdatedAt = '';
+  try {
+    if (fs.existsSync(TUNNEL_URL_PATH)) {
+      const txt = fs.readFileSync(TUNNEL_URL_PATH, 'utf-8').trim();
+      const lines = txt.split(/\r?\n/);
+      if (lines[0] && /^https?:\/\//i.test(lines[0].trim())) {
+        tunnelUrl = lines[0].trim();
+        tunnelUpdatedAt = (lines[1] || '').trim();
+      }
+    }
+  } catch {}
+  return {
+    ok: true,
+    port: PORT,
+    lanUrls,
+    tailscaleUrls,
+    tunnelUrl,
+    tunnelUpdatedAt,
+    passcodeEnabled: Boolean(getMobilePasscode()),
+  };
+}
+
+function renderMobileLoginHtml() {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>GooseOps 手机端登录</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; background: #F5F4F0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color: #16191D; }
+    .box { width: 100%; max-width: 360px; background: #fff; border: 1px solid #E6E4DD; border-radius: 16px; padding: 26px 22px; box-shadow: 0 10px 28px rgba(16,24,40,.08); }
+    .logo { width: 42px; height: 42px; border-radius: 12px; background: #0D7A6F; color: #fff; font-weight: 800; font-size: 20px; display: flex; align-items: center; justify-content: center; margin-bottom: 12px; }
+    h1 { margin: 0; font-size: 19px; font-weight: 800; }
+    p { margin: 6px 0 18px; font-size: 13px; color: #6B7280; line-height: 1.5; }
+    input { width: 100%; padding: 12px 14px; border: 1px solid #D4D1C7; border-radius: 10px; font-size: 16px; outline: none; }
+    input:focus { border-color: #0D7A6F; box-shadow: 0 0 0 3px rgba(13,122,111,.12); }
+    button { width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 10px; background: #0D7A6F; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; }
+    button:active { background: #0A635A; }
+    .err { margin-top: 10px; font-size: 13px; color: #D92D20; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <form class="box" id="f">
+    <div class="logo">G</div>
+    <h1>GooseOps 5.9 手机端</h1>
+    <p>外网访问已开启口令保护，验证后 30 天内免重复登录。</p>
+    <input id="p" type="password" inputmode="text" autocomplete="current-password" placeholder="请输入访问口令" autofocus required />
+    <button type="submit" id="btn">🔓 解锁进入工作台</button>
+    <div class="err" id="err"></div>
+  </form>
+  <script>
+    document.getElementById('f').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var btn = document.getElementById('btn');
+      var err = document.getElementById('err');
+      err.textContent = '';
+      btn.disabled = true; btn.textContent = '验证中...';
+      try {
+        var r = await fetch('/api/mobile/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ passcode: document.getElementById('p').value })
+        });
+        var j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.error || '口令错误');
+        location.reload();
+      } catch (ex) {
+        err.textContent = ex.message || '验证失败';
+        btn.disabled = false; btn.textContent = '🔓 解锁进入工作台';
+      }
+    });
+  </script>
+</body>
+</html>`;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://localhost:${PORT}`);
     const pathname = urlObj.pathname;
+
+    // Mobile remote passcode login / logout (always reachable)
+    if (pathname === '/api/mobile/login' && req.method === 'POST') {
+      const pass = getMobilePasscode();
+      const body = await readJsonBody(req);
+      const input = String(body.passcode || '').trim();
+      if (pass && input !== pass) {
+        return sendJson(res, 401, { ok: false, error: '口令不正确，请重试' });
+      }
+      const token = pass ? makeAuthToken(pass) : 'open';
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Set-Cookie': `goose_auth=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`,
+      });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (pathname === '/api/mobile/logout' && req.method === 'POST') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Set-Cookie': 'goose_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+      });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    // Remote auth guard: local direct access is always password-free; remote access requires MOBILE_PASSCODE if set
+    if (!isMobileAuthorized(req)) {
+      if (pathname.startsWith('/api/')) {
+        return sendJson(res, 401, { ok: false, needAuth: true, error: '外网访问请先登录验证口令' });
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(renderMobileLoginHtml());
+      return;
+    }
+
+    if (pathname === '/api/mobile-info' && req.method === 'GET') {
+      return sendJson(res, 200, getMobileNetworkInfo());
+    }
 
     const OPS_V4_PATH = path.join(ROOT_DIR, 'data', 'ops-v4.json');
     const loadOpsV4 = () => {

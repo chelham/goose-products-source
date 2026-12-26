@@ -2,7 +2,10 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#0D7A6F" />
   <title>GooseOps 5.9 · 美加鹅服提效工作台（广告行动台·出单词云·SP Bulk导出·双店全量）</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230D7A6F'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='19' font-weight='800' fill='%23fff' font-family='sans-serif'%3EG%3C/text%3E%3C/svg%3E" />
   <meta name="description" content="美加双站门廊鹅服运营工作台：今日聚焦、每日复盘前置、广告SVG可视化与先选品定位异常活动、50天每日库存数字矩阵、Giga+InGozen双店铺新品图片进度与7/14/30天订单利润定级。" />
@@ -383,20 +386,49 @@
     .empty { text-align: center; padding: 36px 20px; color: var(--ink3); font-size: 13px; }
     .empty b { display: block; color: var(--ink); font-size: 14px; margin-bottom: 4px; }
 
+    .mob-menu-btn {
+      display: none; align-items: center; justify-content: center; flex-shrink: 0;
+      width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line-s);
+      background: var(--surface); color: var(--ink); font-size: 17px; cursor: pointer;
+    }
+    .side-mask {
+      display: none; position: fixed; inset: 0; background: rgba(15,23,42,.42); z-index: 75;
+    }
+    .side-mask.open { display: block; }
+    .mob-close-btn { display: none; margin-left: auto; border: 0; background: transparent; font-size: 17px; color: var(--ink2); cursor: pointer; padding: 4px 6px; }
     @media (max-width: 1080px) {
       .viz-grid { grid-template-columns: 1fr; }
       .cal50 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     }
     @media (max-width: 960px) {
-      .shell { flex-direction: column; }
-      .side { width: 100%; height: auto; position: static; border-right: 0; border-bottom: 1px solid var(--line); }
-      .nav { flex-direction: row; flex-wrap: wrap; }
-      .nav-grp { display: none; }
-      .nav-i { width: auto; }
-      .g2, .g3, .g4, .g5, .g6, .md { grid-template-columns: 1fr; }
-      .alist { position: static; max-height: 280px; }
-      .canvas { padding: 14px; }
-      .topbar { padding: 10px 14px; }
+      .mob-menu-btn { display: inline-flex; }
+      .mob-close-btn { display: inline-flex; }
+      .side {
+        position: fixed; left: 0; top: 0; bottom: 0; width: 256px; height: 100dvh; z-index: 80;
+        transform: translateX(-108%); transition: transform .2s ease;
+        box-shadow: 12px 0 32px rgba(15,23,42,.22); padding: 14px 12px; gap: 10px;
+      }
+      .side.open { transform: translateX(0); }
+      .topbar { padding: 8px 10px; gap: 7px; }
+      .page-h h1 { font-size: 14.5px; }
+      .page-sub, #syncBadge, #autoSyncSel { display: none !important; }
+      .gsearch-wrap { width: 150px; }
+      .gsearch { font-size: 14px; padding: 5px 8px 5px 26px; }
+      #btnRefresh { padding: 5px 8px; font-size: 12px; }
+      .canvas { padding: 10px 10px 28px; }
+      .g2, .g3, .md { grid-template-columns: 1fr; }
+      .g4, .g5, .g6 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .filter-row { flex-direction: column; gap: 4px; }
+      .filter-lbl { padding-top: 0; min-width: 0; }
+      .q-item { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+      .q-metric { text-align: left; min-width: 0; }
+      .brief { padding: 12px 14px; gap: 10px; }
+      .brief-stats { gap: 14px; }
+      .bstat-v { font-size: 18px; }
+      .alist { position: static; max-height: 240px; }
+      .dp { width: 100vw; }
+      div.tw { -webkit-overflow-scrolling: touch; max-height: 62vh; }
+      table.ct td, table.ct thead th { padding: 7px 7px; font-size: 12px; }
     }
     /* v5.3 AD ACTION DESK · WORD CLOUD · HALO · BULK BAR */
     .tag-halo { background: #F4F3FF; color: #6941C6; border: 1px solid #D9D6FE; }
@@ -441,14 +473,16 @@
   </style>
 </head>
 <body>
+  <div id="sideMask" class="side-mask" onclick="closeMobNav()"></div>
   <div class="shell">
-    <aside class="side">
+    <aside id="sideBar" class="side">
       <div class="brand">
         <div class="logo">G</div>
         <div>
           <div class="brand-t">GooseOps 5.9</div>
           <div class="brand-s">Giga + InGozen 双店</div>
         </div>
+        <button class="mob-close-btn" onclick="closeMobNav()" aria-label="关闭菜单">✕</button>
       </div>
 
       <div class="scope-box">
@@ -468,13 +502,17 @@
 
       <div class="side-foot">
         <div id="snapMeta">领星只读快照 · 订单利润</div>
-        <div style="margin-top:4px">按 <kbd style="background:#EAE8E1;padding:1px 5px;border-radius:4px;color:#16191D">/</kbd> 秒搜任意 SKU</div>
+        <div class="row-b" style="margin-top:5px;gap:4px">
+          <span>按 <kbd style="background:#EAE8E1;padding:1px 4px;border-radius:4px;color:#16191D">/</kbd> 秒搜</span>
+          <button class="btn btn-sm btn-soft" style="padding:2px 7px;font-size:11px" onclick="openMobileModal()">📱 手机外网看</button>
+        </div>
       </div>
     </aside>
 
     <div class="main">
       <header class="topbar">
         <div class="page-h">
+          <button class="mob-menu-btn" onclick="openMobNav()" aria-label="打开菜单">☰</button>
           <h1 id="pTitle">今日聚焦</h1>
           <span id="pSub" class="page-sub"></span>
         </div>
@@ -495,6 +533,16 @@
         </div>
       </header>
       <main class="canvas" id="app"></main>
+    </div>
+  </div>
+
+  <div id="mobModal" class="db" onclick="if(event.target===this) closeMobileModal()">
+    <div class="dp" style="width:min(460px,100vw)">
+      <div class="dh">
+        <div><div class="sub">出门 4G / 5G 随时随地看 GooseOps</div><div class="b" style="font-size:15px">📱 手机外网访问与安全口令</div></div>
+        <button class="btn btn-sm" onclick="closeMobileModal()">✕ 关闭</button>
+      </div>
+      <div id="mobBody" class="c-pad"></div>
     </div>
   </div>
 
@@ -8124,7 +8172,66 @@
     }
 
     // ACTIONS
+    function openMobNav() {
+      const sb = document.getElementById('sideBar'), mk = document.getElementById('sideMask');
+      if (sb) sb.classList.add('open');
+      if (mk) mk.classList.add('open');
+    }
+    function closeMobNav() {
+      const sb = document.getElementById('sideBar'), mk = document.getElementById('sideMask');
+      if (sb) sb.classList.remove('open');
+      if (mk) mk.classList.remove('open');
+    }
+    function closeMobileModal() {
+      const m = document.getElementById('mobModal');
+      if (m) m.classList.remove('open');
+    }
+    async function openMobileModal() {
+      closeMobNav();
+      const m = document.getElementById('mobModal');
+      const body = document.getElementById('mobBody');
+      if (m) m.classList.add('open');
+      if (!body) return;
+      body.innerHTML = '<div class="sub">⏳ 正在检测本机外网隧道 / Tailscale / 局域网地址...</div>';
+      try {
+        const res = await fetch('/api/mobile-info');
+        const info = await res.json();
+        const urlRow = function (url, tag, tone) {
+          return '<div class="row-b" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--subtle);gap:8px;margin-top:6px">'
+            + '<div style="min-width:0;flex:1"><span class="tag ' + tone + '" style="font-size:10.5px">' + tag + '</span>'
+            + '<div class="b" style="font-family:monospace;font-size:12px;word-break:break-all;margin-top:3px">' + esc(url) + '</div></div>'
+            + '<button class="btn btn-sm btn-p" onclick="copyTxt(\'' + jsq(url) + '\',\'访问链接\')">📋 复制</button></div>';
+        };
+        const passCard = info.passcodeEnabled
+          ? '<div class="tag tag-ok" style="padding:5px 10px;font-size:12px">🔒 已开启外网访问口令保护（电脑本机免密，手机登录一次 30 天免输）</div>'
+          : '<div class="tag tag-wn" style="padding:5px 10px;font-size:12px">⚠️ 尚未设置外网口令 · 双击「开启手机外网访问.bat」时会自动引导设置</div>';
+        const tunnelHtml = info.tunnelUrl
+          ? ('<div class="card c-pad"><div class="b">🌐 出门 4G / 5G 公网加密链接（当前已开启）</div>'
+            + urlRow(info.tunnelUrl, 'HTTPS 加密公网', 'tag-ok')
+            + (info.tunnelUpdatedAt ? ('<div class="sub" style="margin-top:6px">隧道启动于：' + esc(info.tunnelUpdatedAt) + ' · 发微信到手机直接点开即可</div>') : '')
+            + '</div>')
+          : ('<div class="card c-pad"><div class="b">🌐 出门 4G / 5G 外网访问（推荐）</div>'
+            + '<div class="sub" style="margin-top:6px;line-height:1.7">在电脑文件夹里双击 <b><code>开启手机外网访问.bat</code></b>：<br/>1) 自动检查并引导设置手机访问口令（防泄露）；<br/>2) 自动生成 <b>HTTPS 加密外网链接 + 二维码</b>，手机微信/浏览器直接打开，出门 4G/5G 随时看！</div></div>');
+        const tsHtml = (info.tailscaleUrls && info.tailscaleUrls.length)
+          ? ('<div class="card c-pad"><div class="b">🛡️ Tailscale 永久固定私网地址（已检测到）</div>'
+            + info.tailscaleUrls.map(function (u) { return urlRow(u, '永久固定 IP', 'tag-ac'); }).join('')
+            + '<div class="sub" style="margin-top:6px">手机装好 Tailscale 后此地址永久不变，无需每次开隧道。</div></div>')
+          : '';
+        const lanHtml = (info.lanUrls && info.lanUrls.length)
+          ? ('<div class="card c-pad"><div class="b">📶 同公司 Wi-Fi 局域网直连</div>'
+            + info.lanUrls.map(function (u) { return urlRow(u, '局域网', 'tag-n'); }).join('') + '</div>')
+          : '';
+        const tipHtml = '<div class="card c-pad"><div class="b">💡 手机端使用小技巧</div>'
+          + '<div class="sub" style="margin-top:5px;line-height:1.7">• <b>添加到主屏幕</b>：Safari 点底部「分享 → 添加到主屏幕」，Chrome 点右上角「添加到主屏幕」，就能像原生 App 一样全屏打开。<br/>'
+          + '• <b>单手操作</b>：点左上角 <b>☰</b> 展开/收起菜单；顶部搜索框直接搜款号/中文/PO/FBA。</div></div>';
+        body.innerHTML = '<div class="stack">' + passCard + tunnelHtml + tsHtml + lanHtml + tipHtml + '</div>';
+      } catch (e) {
+        body.innerHTML = '<div class="td">读取本机访问地址失败：' + esc(e.message || e) + '</div>';
+      }
+    }
+
     function goTab(id) {
+      closeMobNav();
       S.tab = id;
       if (id === 'goals' && !S.goals.data && !S.goals.loading) loadGoalsSummary(S.goals.year);
       render();
