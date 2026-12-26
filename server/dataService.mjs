@@ -65,6 +65,33 @@ function getDateRange(days = 30) {
   };
 }
 
+function pageRows(res, name) {
+  const rows = [res, res?.list, res?.data, res?.data?.list].find(Array.isArray);
+  if (!rows) throw new Error(name + ' 返回格式异常，本次同步已中止');
+  return rows;
+}
+
+// Only publish complete reports. Some endpoints silently ignore pagination.
+async function collectPages(client, tool, params, cursor = 'offset', length = 200) {
+  const rows = [], seen = new Set();
+  for (let n = 0; n < 100; n++) {
+    const pos = cursor === 'page' ? n + 1 : n * length;
+    const res = await client.action(tool, {
+      ...params, [cursor]: typeof params[cursor] === 'string' ? String(pos) : pos,
+      length: typeof params.length === 'string' ? String(length) : length,
+    });
+    const batch = pageRows(res, tool);
+    if (batch.length) {
+      const key = JSON.stringify(batch);
+      if (seen.has(key)) throw new Error(tool + ' 重复返回相同分页，已停止同步');
+      seen.add(key);
+      rows.push(...batch);
+    }
+    if (batch.length < length) return rows;
+  }
+  throw new Error(tool + ' 分页超过上限，未覆盖已有数据');
+}
+
 export class GooseDataService {
   constructor() {
     this.client = new LingxingMcpClient();
@@ -333,6 +360,7 @@ export class GooseDataService {
       }))
       .sort((a, b) => (a.country === 'US' ? -1 : b.country === 'US' ? 1 : 0));
 
+    if (!shops.length) throw new Error('领星未返回授权店铺，保留上次数据');
     this.cache.shops = shops;
     this.cache.shopsFetchedAtMs = Date.now();
     writeCacheFile(this.cache);
@@ -340,7 +368,7 @@ export class GooseDataService {
   }
 
   async fetchOpenShipments(forceRefresh = false, sidsList = null) {
-    const shops = sidsList ? null : await this.getShops(false).catch(() => []);
+    const shops = sidsList ? null : await this.getShops(false);
     const sidsStr = sidsList
       ? sidsList.join(',')
       : (shops?.length ? shops.map((s) => s.sid).join(',') : '5845,5846,7204,7205');
@@ -349,46 +377,32 @@ export class GooseDataService {
       return existing.list || [];
     }
     const { startDate, endDate } = getDateRange(180);
-    const all = [];
-    let offset = 0;
-    const length = 200;
-    for (let page = 0; page < 3; page++) {
-      try {
-        const res = await this.client.action('get_fba_shipment_list', {
-          search_field_time: 'create_date',
-          start_date: startDate,
-          end_date: endDate,
-          sids: sidsStr,
-          mids: '',
-          is_sta: '',
-          is_closed: '',
-          application_diff: '',
-          received_diff: '',
-          application_received_diff: '',
-          is_relate_packing_task_sn: '',
-          has_shipto_address: '',
-          is_shipto_diff: '',
-          is_add_tracking: '',
-          is_update_shipment_tracking_no: '',
-          search_field: '',
-          'shipment_status[]': '',
-          is_relate_shipment: '',
-          is_uploaded_box: '',
-          'seniorSearchList[]': '',
-          offset: String(offset),
-          length: String(length),
-          sort_field: 'create_date',
-          sort_type: 'desc',
-        });
-        const list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : []);
-        all.push(...list);
-        if (list.length < length) break;
-        offset += length;
-      } catch (err) {
-        console.warn(`[fetchOpenShipments] page ${page} failed:`, err.message);
-        break;
-      }
-    }
+    const all = await collectPages(this.client, 'get_fba_shipment_list', {
+      search_field_time: 'create_date',
+      start_date: startDate,
+      end_date: endDate,
+      sids: sidsStr,
+      mids: '',
+      is_sta: '',
+      is_closed: '',
+      application_diff: '',
+      received_diff: '',
+      application_received_diff: '',
+      is_relate_packing_task_sn: '',
+      has_shipto_address: '',
+      is_shipto_diff: '',
+      is_add_tracking: '',
+      is_update_shipment_tracking_no: '',
+      search_field: '',
+      'shipment_status[]': '',
+      is_relate_shipment: '',
+      is_uploaded_box: '',
+      'seniorSearchList[]': '',
+      offset: '0',
+      length: '200',
+      sort_field: 'create_date',
+      sort_type: 'desc',
+    });
     this.cache.shipmentsCache = { fetchedAtMs: Date.now(), sidsKey: sidsStr, list: all };
     writeCacheFile(this.cache);
     return all;
@@ -402,24 +416,8 @@ export class GooseDataService {
     }
     const all = [];
     for (const sid of sids) {
-      let offset = 0;
-      for (let page = 0; page < 6; page++) {
-        try {
-          const res = await this.client.action('erp_listing', {
-            sids: String(sid),
-            offset,
-            length: 200,
-            pvi_ids: '',
-          });
-          const list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
-          for (const r of list) all.push({ ...r, _sid: String(sid) });
-          if (list.length < 200) break;
-          offset += 200;
-        } catch (err) {
-          console.warn(`[fetchAllListings] sid=${sid} page=${page} failed:`, err.message);
-          break;
-        }
-      }
+      const rows = await collectPages(this.client, 'erp_listing', { sids: String(sid), pvi_ids: '' });
+      for (const r of rows) all.push({ ...r, _sid: String(sid) });
     }
     this.cache.listingsCache = { fetchedAtMs: Date.now(), sidsKey, list: all };
     writeCacheFile(this.cache);
@@ -434,7 +432,8 @@ export class GooseDataService {
     const bySku = new Map();
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     for (const prefix of ['HM', 'IG100']) {
-      for (let offset = 0; offset < 1200; offset += 200) {
+      const seen = new Set();
+      for (let offset = 0; offset < 20000; offset += 200) {
         let list = null;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -447,28 +446,29 @@ export class GooseDataService {
               search_field: 'sku',
               search_value: prefix,
             });
-            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            list = pageRows(res, 'products_list');
             break;
           } catch (err) {
             console.warn(`[fetchLocalProducts] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
-            if (attempt === 1) list = [];
+            if (attempt === 1) throw err;
           }
         }
         if (!list || !list.length) break;
+        const key = JSON.stringify(list);
+        if (seen.has(key)) throw new Error('采购或库存接口重复返回相同分页');
+        seen.add(key);
         for (const x of list) {
           if (!x?.sku) continue;
           bySku.set(String(x.sku).trim().toUpperCase(), x);
         }
         if (list.length < 200) break;
+        if (offset >= 19800) throw new Error('采购或库存数据超过分页上限');
       }
     }
     const all = [...bySku.values()];
-    if (all.length > 0) {
-      this.cache.localProductsCache = { fetchedAtMs: Date.now(), list: all };
-      writeCacheFile(this.cache);
-      return all;
-    }
-    return Array.isArray(existing?.list) ? existing.list : [];
+    this.cache.localProductsCache = { fetchedAtMs: Date.now(), list: all };
+    writeCacheFile(this.cache);
+    return all;
   }
 
   async fetchPurchaseReport(forceRefresh = false) {
@@ -480,7 +480,8 @@ export class GooseDataService {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const all = [];
     for (const prefix of ['HM', 'IG100']) {
-      for (let offset = 0; offset < 1000; offset += 200) {
+      const seen = new Set();
+      for (let offset = 0; offset < 20000; offset += 200) {
         let list = null;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -494,24 +495,25 @@ export class GooseDataService {
               search_field: 'sku',
               search_value: prefix,
             });
-            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            list = pageRows(res, 'analytics_show_product_list');
             break;
           } catch (err) {
             console.warn(`[fetchPurchaseReport] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
-            if (attempt === 1) list = [];
+            if (attempt === 1) throw err;
           }
         }
         if (!list || !list.length) break;
+        const key = JSON.stringify(list);
+        if (seen.has(key)) throw new Error('采购或库存接口重复返回相同分页');
+        seen.add(key);
         for (const r of list) all.push(r);
         if (list.length < 200) break;
+        if (offset >= 19800) throw new Error('采购或库存数据超过分页上限');
       }
     }
-    if (all.length > 0) {
-      this.cache.purchaseReportCache = { fetchedAtMs: Date.now(), list: all };
-      writeCacheFile(this.cache);
-      return all;
-    }
-    return Array.isArray(existing?.list) ? existing.list : [];
+    this.cache.purchaseReportCache = { fetchedAtMs: Date.now(), list: all };
+    writeCacheFile(this.cache);
+    return all;
   }
 
   async fetchLocalWarehouseStock(forceRefresh = false) {
@@ -522,7 +524,8 @@ export class GooseDataService {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const all = [];
     for (const prefix of ['HM', 'IG100']) {
-      for (let offset = 0; offset < 1000; offset += 200) {
+      const seen = new Set();
+      for (let offset = 0; offset < 20000; offset += 200) {
         let list = null;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -533,24 +536,25 @@ export class GooseDataService {
               search_field: 'sku',
               search_value: prefix,
             });
-            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            list = pageRows(res, 'inventory_detail_list');
             break;
           } catch (err) {
             console.warn(`[fetchLocalWarehouseStock] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
-            if (attempt === 1) list = [];
+            if (attempt === 1) throw err;
           }
         }
         if (!list || !list.length) break;
+        const key = JSON.stringify(list);
+        if (seen.has(key)) throw new Error('采购或库存接口重复返回相同分页');
+        seen.add(key);
         for (const r of list) all.push(r);
         if (list.length < 200) break;
+        if (offset >= 19800) throw new Error('采购或库存数据超过分页上限');
       }
     }
-    if (all.length > 0) {
-      this.cache.localStockCache = { fetchedAtMs: Date.now(), list: all };
-      writeCacheFile(this.cache);
-      return all;
-    }
-    return Array.isArray(existing?.list) ? existing.list : [];
+    this.cache.localStockCache = { fetchedAtMs: Date.now(), list: all };
+    writeCacheFile(this.cache);
+    return all;
   }
 
   async fetchPurchaseOrders(forceRefresh = false) {
@@ -561,7 +565,8 @@ export class GooseDataService {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const bySn = new Map();
     for (const prefix of ['HM', 'IG100']) {
-      for (let offset = 0; offset < 1200; offset += 200) {
+      const seen = new Set();
+      for (let offset = 0; offset < 20000; offset += 200) {
         let list = null;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -575,28 +580,29 @@ export class GooseDataService {
               sort_field: 'create_time',
               sort_type: 'desc',
             });
-            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            list = pageRows(res, 'purchase_order_page_list');
             break;
           } catch (err) {
             console.warn(`[fetchPurchaseOrders] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
-            if (attempt === 1) list = [];
+            if (attempt === 1) throw err;
           }
         }
         if (!list || !list.length) break;
+        const key = JSON.stringify(list);
+        if (seen.has(key)) throw new Error('采购或库存接口重复返回相同分页');
+        seen.add(key);
         for (const po of list) {
           if (!po || !po.order_sn || Number(po.status) === -1) continue;
           if (!bySn.has(po.order_sn)) bySn.set(po.order_sn, po);
         }
         if (list.length < 200) break;
+        if (offset >= 19800) throw new Error('采购或库存数据超过分页上限');
       }
     }
     const all = [...bySn.values()];
-    if (all.length > 0) {
-      this.cache.purchaseOrdersCache = { fetchedAtMs: Date.now(), list: all };
-      writeCacheFile(this.cache);
-      return all;
-    }
-    return Array.isArray(existing?.list) ? existing.list : [];
+    this.cache.purchaseOrdersCache = { fetchedAtMs: Date.now(), list: all };
+    writeCacheFile(this.cache);
+    return all;
   }
 
   async fetchCumulativeSales(shops = [], forceRefresh = false) {
@@ -790,7 +796,7 @@ export class GooseDataService {
     };
   }
 
-  async fetchRawSnapshot({ sid, profileId, currency = 'USD', days = 30, forceRefresh = false }) {
+  async fetchRawSnapshot({ sid, profileId, currency = 'USD', days = 30, forceRefresh = false, shipments = null }) {
     const cacheKey = `${sid}_${days}_v4`;
     const existing = this.cache.snapshots?.[cacheKey];
     if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000)) {
@@ -834,7 +840,7 @@ export class GooseDataService {
         () => this.fetchAllProductPerformance({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
         () => this.fetchOrderProfitList({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
         () => this.fetchAllFbaValid(),
-        () => this.fetchOpenShipments(forceRefresh),
+        () => shipments ?? this.fetchOpenShipments(forceRefresh),
         () => this.fetchCampaignReport({ profileId, reportDate: dr30.reportDate }),
         () => this.fetchAdProductReport({ profileId, reportDate: drSel.reportDate }),
         () => this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
@@ -845,7 +851,6 @@ export class GooseDataService {
         () => this.fetchSearchTerms({ profileId, reportDate: dr7.reportDate, compact: true }),
       ], 2);
 
-      const prevRaw = existing?.raw || {};
       const snapshot = {
         sid: String(sid),
         profileId: String(profileId),
@@ -856,22 +861,22 @@ export class GooseDataService {
         fetchedAt: new Date().toISOString(),
         fetchedAtMs: Date.now(),
         raw: {
-          perfList: perf30.length ? perf30 : (prevRaw.perfList || []),
-          perf14: perf14.length ? perf14 : (prevRaw.perf14 || []),
-          perf7: perf7.length ? perf7 : (prevRaw.perf7 || []),
-          orderProfitList: op30.length ? op30 : (prevRaw.orderProfitList || []),
-          op14: op14.length ? op14 : (prevRaw.op14 || []),
-          op7: op7.length ? op7 : (prevRaw.op7 || []),
-          fbaList: fbaList.length ? fbaList : (prevRaw.fbaList || []),
-          rawShipments: rawShipments.length ? rawShipments : (prevRaw.rawShipments || []),
-          camp30: camp30.length ? camp30 : (prevRaw.camp30 || []),
-          camp14: camp14.length ? camp14 : (prevRaw.camp14 || []),
-          camp7: camp7.length ? camp7 : (prevRaw.camp7 || []),
-          adProductRows: adProductRows.length ? adProductRows : (prevRaw.adProductRows || []),
-          adGroupRows: adGroupRows.length ? adGroupRows : (prevRaw.adGroupRows || []),
-          searchTermRows: searchTermRows.length ? searchTermRows : (prevRaw.searchTermRows || []),
-          searchTermRows14: searchTermRows14.length ? searchTermRows14 : (prevRaw.searchTermRows14 || []),
-          searchTermRows7: searchTermRows7.length ? searchTermRows7 : (prevRaw.searchTermRows7 || []),
+          perfList: perf30,
+          perf14: perf14,
+          perf7: perf7,
+          orderProfitList: op30,
+          op14: op14,
+          op7: op7,
+          fbaList: fbaList,
+          rawShipments: rawShipments,
+          camp30: camp30,
+          camp14: camp14,
+          camp7: camp7,
+          adProductRows: adProductRows,
+          adGroupRows: adGroupRows,
+          searchTermRows: searchTermRows,
+          searchTermRows14: searchTermRows14,
+          searchTermRows7: searchTermRows7,
         },
       };
 
@@ -890,168 +895,46 @@ export class GooseDataService {
   }
 
   async fetchOrderProfitList({ sid, startDate, endDate, currency = 'USD' }) {
-    const queryPages = async (sDate, eDate) => {
-      const rows = [];
-      let offset = 0;
-      const length = 200;
-      for (let page = 0; page < 3; page++) {
-        const res = await this.client.action('query_order_profit_list', {
-          start_date: sDate,
-          end_date: eDate,
-          currency_type: currency || 'USD',
-          summary_field: 'asin',
-          turn_on_summary: '0',
-          sort_type: 'desc',
-          length: String(length),
-          offset: String(offset),
-          source_service: 'mcp',
-          external_service_mark: 1,
-          search_type: 0,
-          service_type: 1,
-        });
-        const list = Array.isArray(res?.list) ? res.list : [];
-        rows.push(...list);
-        if (list.length < length) break;
-        offset += length;
-      }
-      return rows;
-    };
-
-    let all = [];
-    try {
-      all = await queryPages(startDate, endDate);
-    } catch (err) {
-      // Fallback: if Lingxing's real-time today partition throws internal error, retry ending yesterday
-      const prevEnd = new Date(new Date(`${endDate}T00:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
-      if (prevEnd > startDate) {
-        try {
-          console.warn(`[fetchOrderProfitList] ${endDate} failed (${err.message}), retrying with end_date=${prevEnd}...`);
-          all = await queryPages(startDate, prevEnd);
-        } catch (err2) {
-          console.warn(`[fetchOrderProfitList] fallback ${prevEnd} also failed:`, err2.message);
-        }
-      } else {
-        console.warn(`[fetchOrderProfitList] failed:`, err.message);
-      }
-    }
+    const all = await collectPages(this.client, 'query_order_profit_list', {
+      start_date: startDate, end_date: endDate, currency_type: currency || 'USD',
+      summary_field: 'asin', turn_on_summary: '0', sort_type: 'desc',
+      length: '200', offset: '0', source_service: 'mcp', external_service_mark: 1,
+      search_type: 0, service_type: 1,
+    });
     return all.filter((r) => Array.isArray(r.sids) && r.sids.map(String).includes(String(sid)));
   }
 
   async fetchAllProductPerformance({ sid, startDate, endDate, currency = 'USD' }) {
-    const all = [];
-    let offset = 0;
-    const length = 200;
-    for (let page = 0; page < 4; page++) {
-      try {
-        const res = await this.client.action('query_product_performance_asin_lists', {
-          offset,
-          length,
-          sids: String(sid),
-          start_date: startDate,
-          end_date: endDate,
-          summary_field: 'asin',
-          currency_code: currency || 'USD',
-          sort_field: 'volume',
-          sort_type: 'desc',
-        });
-        const list = Array.isArray(res?.list) ? res.list : [];
-        all.push(...list);
-        if (list.length < length) break;
-        offset += length;
-      } catch (err) {
-        console.warn(`[fetchAllProductPerformance] page ${page} failed:`, err.message);
-        break;
-      }
-    }
-    return all;
+    return collectPages(this.client, 'query_product_performance_asin_lists', {
+      sids: String(sid), start_date: startDate, end_date: endDate, summary_field: 'asin',
+      currency_code: currency || 'USD', sort_field: 'volume', sort_type: 'desc',
+    });
   }
 
   async fetchAllFbaValid() {
-    const all = [];
-    let offset = 0;
-    const length = 200;
-    for (let page = 0; page < 3; page++) {
-      try {
-        const res = await this.client.action('query_fba_valid_list', {
-          offset,
-          length,
-          dataType: 1,
-          restockStatus: [0, 1],
-        });
-        const list = Array.isArray(res?.list) ? res.list : [];
-        all.push(...list);
-        if (list.length < length) break;
-        offset += length;
-      } catch {
-        break;
-      }
-    }
-    return all;
+    return collectPages(this.client, 'query_fba_valid_list', { dataType: 1, restockStatus: [0, 1] });
   }
 
   async fetchCampaignReport({ profileId, reportDate }) {
-    try {
-      const res = await this.client.action('ad_campaign_report', {
-        report_date: reportDate,
-        profile_ids: [String(profileId)],
-        page: 1,
-        length: 200,
-        sort_field: 'spends',
-        sort_type: 'desc',
-      });
-      const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-      return list.filter((r) => r && r.campaign_id && r.spends_percent !== '100%');
-    } catch (err) {
-      console.warn('[fetchCampaignReport] failed:', err.message);
-      return [];
-    }
+    const rows = await collectPages(this.client, 'ad_campaign_report', {
+      report_date: reportDate, profile_ids: [String(profileId)], sort_field: 'spends', sort_type: 'desc',
+    }, 'page');
+    return rows.filter(r => r?.campaign_id);
   }
 
   async fetchAdProductReport({ profileId, reportDate }) {
-    const all = [];
-    let offset = 0;
-    const length = 500;
-    const intPid = Number(profileId);
-    for (let page = 0; page < 2; page++) {
-      try {
-        const res = await this.client.action('ad_campaign_product_report', {
-          report_date: reportDate,
-          profile_id: intPid,
-          offset,
-          length,
-          sort_field: 'spends',
-          sort_type: 'desc',
-        });
-        const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-        const clean = list.filter((r) => r && r.asin);
-        all.push(...clean);
-        if (clean.length < length || Number(clean[clean.length - 1]?.spends || 0) === 0) break;
-        offset += length;
-      } catch (err) {
-        console.warn(`[fetchAdProductReport] page ${page} failed:`, err.message);
-        break;
-      }
-    }
-    return all;
+    const rows = await collectPages(this.client, 'ad_campaign_product_report', {
+      report_date: reportDate, profile_id: Number(profileId), sort_field: 'spends', sort_type: 'desc',
+    }, 'offset', 500);
+    return rows.filter(r => r?.asin);
   }
 
   async fetchAdGroupReport({ profileId, reportDate }) {
-    try {
-      const res = await this.client.action('ad_campaign_group_report', {
-        report_date: reportDate,
-        profile_ids: [String(profileId)],
-        with_ring: 0,
-        offset: 0,
-        length: 200,
-        sort_field: 'spends',
-        sort_type: 'desc',
-      });
-      const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-      return list.filter((r) => r && r.ad_group_id && r.spends_percent !== '100%');
-    } catch (err) {
-      console.warn('[fetchAdGroupReport] failed:', err.message);
-      return [];
-    }
+    const rows = await collectPages(this.client, 'ad_campaign_group_report', {
+      report_date: reportDate, profile_ids: [String(profileId)], with_ring: 0,
+      sort_field: 'spends', sort_type: 'desc',
+    });
+    return rows.filter(r => r?.ad_group_id);
   }
 
   async fetchSearchTerms({ profileId, reportDate, compact = false }) {
@@ -1080,18 +963,18 @@ export class GooseDataService {
             report_date: reportDate,
             ...q,
           });
-          list = Array.isArray(pageRes) ? pageRes : (Array.isArray(pageRes?.data) ? pageRes.data : []);
+          list = pageRows(pageRes, 'ad_campaign_search_term_report');
           break;
         } catch (err) {
           if (attempt === 0) {
             await new Promise((r) => setTimeout(r, 600));
             continue;
           }
-          console.warn(`[fetchSearchTerms] ${q.sort_field} p${q.page} failed:`, err.message);
+          throw err;
         }
       }
       for (const row of list) {
-        if (!row?.query || row.spends_percent === '100%') continue;
+        if (!row?.query || (row.spends_percent === '100%' && !row.campaign_id)) continue;
         const k = row.st_md5 || row.record_id || `${row.campaign_id}_${row.ad_group_id}_${row.query}`;
         if (!byKey.has(k)) byKey.set(k, row);
       }
@@ -1099,8 +982,8 @@ export class GooseDataService {
     return [...byKey.values()];
   }
 
-  async getWorkbenchData({ sid, days = 30, forceRefresh = false, includeHm1 = false }) {
-    const shops = await this.getShops(forceRefresh);
+  async getWorkbenchData({ sid, days = 30, forceRefresh = false, includeHm1 = false, shopList = null, shipments: sharedShipments = null }) {
+    const shops = shopList ?? await this.getShops(forceRefresh);
     const shop = shops.find((s) => String(s.sid) === String(sid)) || shops[0];
     if (!shop) {
       throw new Error('未在领星 MCP 中找到已授权的亚马逊店铺');
@@ -1111,7 +994,7 @@ export class GooseDataService {
       profileId: shop.profileId,
       currency: shop.currency,
       days: Number(days) || 30,
-      forceRefresh,
+      forceRefresh, shipments: sharedShipments,
     });
 
     const config = loadConfig();
@@ -1284,21 +1167,18 @@ export class GooseDataService {
       this.fetchAllProductPerformance({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
       this.fetchOrderProfitList({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
     ]);
-    const prev = existing || {};
     const rec = {
       sid: String(sid),
       fetchedAtMs: Date.now(),
-      perf30: perf30.length ? perf30 : (prev.perf30 || []),
-      perf14: perf14.length ? perf14 : (prev.perf14 || []),
-      perf7: perf7.length ? perf7 : (prev.perf7 || []),
-      op30: op30.length ? op30 : (prev.op30 || []),
-      op14: op14.length ? op14 : (prev.op14 || []),
-      op7: op7.length ? op7 : (prev.op7 || []),
+      perf30: perf30,
+      perf14: perf14,
+      perf7: perf7,
+      op30: op30,
+      op14: op14,
+      op7: op7,
     };
-    if (rec.perf30.length > 0 || rec.op30.length > 0) {
-      this.cache.igPerfCache[key] = rec;
-      writeCacheFile(this.cache);
-    }
+    this.cache.igPerfCache[key] = rec;
+    writeCacheFile(this.cache);
     return rec;
   }
 
@@ -1333,17 +1213,16 @@ export class GooseDataService {
       this.fetchSearchTerms({ profileId, reportDate: dr14.reportDate, compact: true }),
       this.fetchSearchTerms({ profileId, reportDate: dr7.reportDate, compact: true }),
     ]);
-    const prev = existing || {};
     const rec = {
       profileId: String(profileId),
       fetchedAtMs: Date.now(),
-      camp30: camp30.length ? camp30 : (prev.camp30 || []),
-      camp14: camp14.length ? camp14 : (prev.camp14 || []),
-      camp7: camp7.length ? camp7 : (prev.camp7 || []),
-      adProductRows: adProductRows.length ? adProductRows : (prev.adProductRows || []),
-      searchTermRows: searchTermRows.length ? searchTermRows : (prev.searchTermRows || []),
-      searchTermRows14: searchTermRows14.length ? searchTermRows14 : (prev.searchTermRows14 || []),
-      searchTermRows7: searchTermRows7.length ? searchTermRows7 : (prev.searchTermRows7 || []),
+      camp30: camp30,
+      camp14: camp14,
+      camp7: camp7,
+      adProductRows: adProductRows,
+      searchTermRows: searchTermRows,
+      searchTermRows14: searchTermRows14,
+      searchTermRows7: searchTermRows7,
     };
     this.cache.igAdsCache[key] = rec;
     writeCacheFile(this.cache);
@@ -1393,9 +1272,9 @@ export class GooseDataService {
       cumSales = await this.fetchCumulativeSales(shops, refreshStatic);
       fbmHist = await this.fetchFbmHistFreight(shops, refreshStatic);
       report('拉取 Giga US 7/14/30天利润与广告...', 45);
-      usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh: refreshLive }) : null;
+      usRaw = gigaUs ? await this.getWorkbenchData({ sid: gigaUs.sid, days: 30, forceRefresh: refreshLive, shopList: shops, shipments: allShipments }) : null;
       report('拉取 Giga CA 7/14/30天利润与广告...', 66);
-      caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh: refreshLive }) : null;
+      caRaw = gigaCa ? await this.getWorkbenchData({ sid: gigaCa.sid, days: 30, forceRefresh: refreshLive, shopList: shops, shipments: allShipments }) : null;
       report('拉取 InGozen 店铺业绩与广告...', 82);
       igUsPerf = igUs ? await this.fetchStorePerfWindows({ sid: igUs.sid, currency: 'USD', forceRefresh: refreshLive }) : null;
       igCaPerf = igCa ? await this.fetchStorePerfWindows({ sid: igCa.sid, currency: 'CAD', forceRefresh: refreshLive }) : null;
@@ -1460,7 +1339,7 @@ export class GooseDataService {
     };
     const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
     const r1 = (n) => Math.round(Number(n || 0) * 10) / 10;
-    const packWin = (w, fbm = null) => {
+    const packWin = (w, fbm = null, adjusted = w) => {
       const obj = {
         vol: w?.vol || 0, amt: r2(w?.amt), op: r2(w?.orderProfit), om: r1(w?.orderMargin),
         hasOp: Boolean(w?.hasOp), preM: r1(w?.preAdMargin), uPre: r2(w?.unitPreAd),
@@ -1469,6 +1348,10 @@ export class GooseDataService {
         sess: w?.sessions || 0, cl: w?.clicks || 0, spn: r2(w?.spend),
       };
       if (fbm) obj.fbm = fbm;
+      if (adjusted?.hasOp && fbm?.mfnV > 0) {
+        obj.netPreM = r1(adjusted.preAdMargin);
+        obj.netOp = r2(adjusted.orderProfit);
+      }
       return obj;
     };
 
@@ -1699,10 +1582,10 @@ export class GooseDataService {
         const wtInfo = lookupWeightG(locSkuHint, p.msku, modCode);
         const fhInfo = lookupFbmHistRmb(site, p.asin, locSkuHint, p.msku, modCode);
         let finalGrade = p.newGrade || { code: 'B', label: '🌱 B级·观察测款', tone: 'info', score: 0, bd: null, seedAlert: '', seedText: '', gate30: 'NEW', advice: '' };
+        const gd7 = adjustWinForGrade(p.windows?.d7, fbm7, site, wtInfo.weightG, fhInfo);
+        const gd14 = adjustWinForGrade(p.windows?.d14, fbm14, site, wtInfo.weightG, fhInfo);
+        const gd30 = adjustWinForGrade(p.windows?.d30, fbm30, site, wtInfo.weightG, fhInfo);
         if ((fbm7?.mfnV > 0) || (fbm14?.mfnV > 0) || (fbm30?.mfnV > 0)) {
-          const gd7 = adjustWinForGrade(p.windows?.d7, fbm7, site, wtInfo.weightG, fhInfo);
-          const gd14 = adjustWinForGrade(p.windows?.d14, fbm14, site, wtInfo.weightG, fhInfo);
-          const gd30 = adjustWinForGrade(p.windows?.d30, fbm30, site, wtInfo.weightG, fhInfo);
           finalGrade = computeNewProductGrade({
             d7: gd7, d14: gd14, d30: gd30, site,
             priceFallback: p.metrics?.price || 0,
@@ -1726,7 +1609,7 @@ export class GooseDataService {
           isEvergreen: Boolean(p.isEvergreen), daysToPeakEnd: p.isEvergreen ? 999 : (sw.daysToPeakEnd ?? 999),
           hasMainImg, firstShip, totalVol: totVol, ageDays: p.ageDays,
           fw: { m: p.futureWindow?.monthsToPeak ?? 0, f27: Boolean(p.futureWindow?.isFuture2to7m), tag: p.futureWindow?.windowTag || '' },
-          w: { d7: packWin(p.windows?.d7, fbm7), d14: packWin(p.windows?.d14, fbm14), d30: packWin(p.windows?.d30, fbm30) },
+          w: { d7: packWin(p.windows?.d7, fbm7, gd7), d14: packWin(p.windows?.d14, fbm14, gd14), d30: packWin(p.windows?.d30, fbm30, gd30) },
           vel: r2(p.weightedVel), avail, fcRes, inb,
           price: r2(p.metrics?.price), spend: r2(p.metrics?.spend), cvr: r1(p.metrics?.cvr), gm: r1(p.metrics?.grossMargin),
           cost: realPur || 3.5, sea: realLog || 0.6, air: r2(p.supply?.airFreight ?? 5.5),
@@ -1858,7 +1741,7 @@ export class GooseDataService {
             isEvergreen: Boolean(seasonObj.isEvergreen), daysToPeakEnd: seasonObj.isEvergreen ? 999 : sw.daysToPeakEnd,
             hasMainImg: info.hasImg, firstShip: info.avail === 0 && inb > 0 && Math.max(info.totVol, d30.vol) === 0, totalVol: Math.max(info.totVol, d30.vol), ageDays: d30.vol > 0 ? 15 : 5,
             fw: { m: fw.monthsToPeak, f27: fw.isFuture2to7m, tag: fw.windowTag },
-            w: { d7: packWin(d7, d7.fbm), d14: packWin(d14, d14.fbm), d30: packWin(d30, d30.fbm) },
+            w: { d7: packWin(d7, d7.fbm, igD7), d14: packWin(d14, d14.fbm, igD14), d30: packWin(d30, d30.fbm, igD30) },
             vel, avail: info.avail, fcRes: info.fcRes, inb, price: d30.price || fbPrice, spend: d30.spend, cvr: r1(d30.cvr), gm: r1(igD30.orderMargin),
             cost: realPur || 3.5, sea: realLog || 0.6, air: 5.5, unitPur: realPur, unitLog: realLog, unitFba: realFba,
             grade: igGrade,
@@ -2097,7 +1980,7 @@ export class GooseDataService {
           if (!prev || c.startDate < prev) adStartByKey.set(k, c.startDate);
         }
       }
-      const todayUtcMs = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+      const todayUtcMs = Date.parse(formatDateUsSite(today) + 'T00:00:00Z');
       for (const p of products) {
         const sd = adStartByKey.get(`${p.store}:${p.asin}`) || '';
         const rawDays = sd ? Math.max(1, Math.round((todayUtcMs - Date.parse(`${sd}T00:00:00Z`)) / 86400000) + 1) : null;
@@ -2127,6 +2010,13 @@ export class GooseDataService {
           launchStage = 'mature';
           adDaysActive = rawDays || 45;
         }
+        // Keep the elapsed site days separate from the inferred launch stage.
+        p.observedDays = rawDays;
+        if (rawDays != null && rawDays < 7 && !['TRAP', 'PREP'].includes(p.grade?.code)) {
+          p.grade = { ...p.grade, code: 'B', label: '首周观察', tone: 'info',
+            score: null, bd: null, gate30: 'WATCH', seedAlert: '', seedText: '',
+            advice: '起广仅' + rawDays + '天，暂缓新增采购，满7天复核。' };
+        }
         p.adStartDate = sd;
         p.adDaysActive = adDaysActive;
         p.launchStage = launchStage;
@@ -2135,7 +2025,7 @@ export class GooseDataService {
         p.imprR14 = Math.round(r14 * 100);
       }
 
-      const campaigns = allCampaignsFull.slice(0, 220);
+      const campaigns = allCampaignsFull;
 
       const abnByAsin = {};
       for (const c of campaigns) {
@@ -2795,7 +2685,7 @@ export class GooseDataService {
           expHead: lk.expHead,
           expLt: lk.expLt,
           recs: (a.recommendations || []).slice(0, 4).map((r) => ({ tone: r.tone, tag: r.tag, text: r.text })),
-          groups: (a.adGroups || []).slice(0, 12).map((g) => ({
+          groups: (a.adGroups || []).map((g) => ({
             cid: g.campaignId || '', agid: g.adGroupId || '',
             gn: (g.adGroupName || '').slice(0, 52), cn: (g.campaignName || '').slice(0, 44),
             sp: g.sponsoredType, tt: g.targetingType, oob: Boolean(g.isOutOfBudget),
@@ -3186,7 +3076,7 @@ export class GooseDataService {
     }
     const bundle = {
       serverVersion: '5.7.4',
-      fx: 0.73,
+      fx: 4.8 / 6.7,
       baseDate,
       generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),
       fromCache: Boolean(!forceRefresh && usRaw?.fromCache && caRaw?.fromCache),
