@@ -847,7 +847,7 @@ export function computeNewProductGrade({
   // Tier assignment from calibrated 100-point score
   if (score >= 75) {
     const pass30 = hasReal30Sample && nat30 >= 40 && tacos30 <= 22;
-    const caHint = !isCA ? ' + CA站同步配比35%–40%备货' : '';
+    const caHint = !isCA ? '，美加按各站供给缺口拆分' : '';
     return {
       code: 'S',
       label: pass30 ? '🏆 S级·真爆款返单' : '🏆 S级·14天潜力爆款',
@@ -868,7 +868,7 @@ export function computeNewProductGrade({
   }
 
   if (score >= 55) {
-    const caHint = !isCA ? '，CA站按35%跟进' : '';
+    const caHint = !isCA ? '，美加按各站供给缺口拆分' : '';
     const promoNote = isHealthyPromoPush
       ? `距旺季尚有${monthsToPeak}个月，当前低净利(${om30}%)系主动投广(TACoS ${tacos30}%)所致，广告前裸毛利达${preAdM}%(${sym}${unitPreLocal}/件)底子健康！继续稳CVR推排名，距旺季2.5个月内再验收自然单`
       : (sCtr < 10 ? `主图CTR(${ctr14}%)偏弱优先优化首图`
@@ -985,7 +985,7 @@ export function analyzeCampaignsMultiWindow({
   const merged = new Map();
   const ingest = (rows, winKey) => {
     for (const r of rows || []) {
-      if (!r || !r.campaign_id || r.spends_percent === '100%') continue;
+      if (!r || !r.campaign_id || String(r.campaign_id) === '0') continue;
       const cid = String(r.campaign_id);
       const name = String(r.name || r.campaign_name || '');
       const port = String(r.portfolio_name || '');
