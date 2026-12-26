@@ -101,17 +101,73 @@ async function downloadCloudflared() {
   ensureDir(BIN_DIR);
   const isWin = process.platform === 'win32';
   const dst = path.join(BIN_DIR, isWin ? 'cloudflared.exe' : 'cloudflared');
-  const url = isWin
+  const tmpDst = dst + '.part';
+  const officialUrl = isWin
     ? 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe'
     : 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64';
-  console.log('[INFO] 首次使用，正在自动下载免安装版 Cloudflare 加密隧道组件（约 35MB，仅需下载一次）...');
-  const resp = await fetch(url, { redirect: 'follow' });
-  if (!resp.ok) throw new Error(`下载失败 HTTP ${resp.status}`);
-  const buf = Buffer.from(await resp.arrayBuffer());
-  fs.writeFileSync(dst, buf);
-  if (!isWin) fs.chmodSync(dst, 0o755);
-  console.log(`[OK] 下载完成 (${Math.round(buf.length / 1024 / 1024)} MB)：${dst}`);
-  return dst;
+
+  const candidates = [
+    { name: 'GitHub 官方直连', url: officialUrl },
+    { name: '加速镜像 #1 (ghfast)', url: `https://ghfast.top/${officialUrl}` },
+    { name: '加速镜像 #2 (gh-proxy)', url: `https://gh-proxy.com/${officialUrl}` },
+    { name: '加速镜像 #3 (ghproxy.net)', url: `https://ghproxy.net/${officialUrl}` },
+  ];
+
+  // Auto-detect Windows system proxy (e.g. Clash/v2ray) so curl/fetch can use it
+  let sysProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || '';
+  if (!sysProxy && isWin) {
+    try {
+      const reg = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'], { encoding: 'utf-8' });
+      const out = reg.stdout || '';
+      if (/ProxyEnable\s+REG_DWORD\s+0x1/i.test(out)) {
+        const pm = out.match(/ProxyServer\s+REG_SZ\s+(\S+)/i);
+        if (pm && pm[1]) {
+          let p = pm[1].trim();
+          if (p.includes('https=')) p = p.split(';').find((x) => x.startsWith('https='))?.slice(6) || p;
+          else if (p.includes('http=')) p = p.split(';').find((x) => x.startsWith('http='))?.slice(5) || p;
+          sysProxy = /^https?:\/\//i.test(p) ? p : `http://${p}`;
+          console.log(`[INFO] 已自动识别系统代理：${sysProxy}`);
+        }
+      }
+    } catch {}
+  }
+
+  console.log('[INFO] 首次使用，正在下载免安装版 Cloudflare 加密隧道组件（约 35MB，仅需下载一次）...');
+  const curlBin = isWin ? 'curl.exe' : 'curl';
+  const hasCurl = spawnSync(curlBin, ['--version'], { stdio: 'ignore' }).status === 0;
+
+  for (const c of candidates) {
+    try { if (fs.existsSync(tmpDst)) fs.unlinkSync(tmpDst); } catch {}
+    console.log(`\n[INFO] 尝试线路：${c.name} ...`);
+    if (hasCurl) {
+      const args = ['-L', '--fail', '--connect-timeout', '12', '--speed-limit', '10240', '--speed-time', '15', '-#', '-o', tmpDst];
+      if (sysProxy) args.push('-x', sysProxy);
+      args.push(c.url);
+      const r = spawnSync(curlBin, args, { stdio: 'inherit' });
+      if (r.status === 0 && fs.existsSync(tmpDst) && fs.statSync(tmpDst).size > 10 * 1024 * 1024) {
+        fs.renameSync(tmpDst, dst);
+        if (!isWin) fs.chmodSync(dst, 0o755);
+        console.log(`\n[OK] 下载完成 (${Math.round(fs.statSync(dst).size / 1024 / 1024)} MB)：${dst}`);
+        return dst;
+      }
+      console.log(`[WARN] 线路 ${c.name} 下载慢或失败，自动切换下一线路...`);
+    } else {
+      try {
+        const resp = await fetch(c.url, { redirect: 'follow', signal: AbortSignal.timeout(30000) });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length < 10 * 1024 * 1024) throw new Error('文件不完整');
+        fs.writeFileSync(dst, buf);
+        if (!isWin) fs.chmodSync(dst, 0o755);
+        console.log(`[OK] 下载完成 (${Math.round(buf.length / 1024 / 1024)} MB)：${dst}`);
+        return dst;
+      } catch (e) {
+        console.log(`[WARN] 线路 ${c.name} 失败 (${e.message || e})，切换下一线路...`);
+      }
+    }
+  }
+  try { if (fs.existsSync(tmpDst)) fs.unlinkSync(tmpDst); } catch {}
+  throw new Error('所有自动下载线路均超时，请用浏览器手动下载 cloudflared-windows-amd64.exe 改名为 cloudflared.exe 放入 data\\bin\\ 目录');
 }
 
 function copyToClipboard(text) {
@@ -139,14 +195,19 @@ async function main() {
     }
   }
 
-  console.log('\n[INFO] 正在建立 Cloudflare HTTPS 加密隧道，请稍等 3~8 秒...');
-  const child = spawn(cfBin, ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--no-autoupdate'], {
+  console.log('\n[INFO] 正在建立 Cloudflare HTTPS 加密隧道（HTTP/2 兼容模式），请稍等 3~10 秒...');
+  const child = spawn(cfBin, ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--protocol', 'http2', '--no-autoupdate'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
   let announced = false;
+  const errLines = [];
   const handleOut = (chunk) => {
     const s = chunk.toString('utf-8');
+    if (/ERR|failed|error/i.test(s)) {
+      errLines.push(s.trim());
+      if (errLines.length > 6) errLines.shift();
+    }
     const m = s.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
     if (m && !announced) {
       announced = true;
