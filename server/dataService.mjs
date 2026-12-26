@@ -1463,7 +1463,7 @@ export class GooseDataService {
     const packWin = (w, fbm = null) => {
       const obj = {
         vol: w?.vol || 0, amt: r2(w?.amt), op: r2(w?.orderProfit), om: r1(w?.orderMargin),
-        preM: r1(w?.preAdMargin), uPre: r2(w?.unitPreAd),
+        hasOp: Boolean(w?.hasOp), preM: r1(w?.preAdMargin), uPre: r2(w?.unitPreAd),
         cvr: r1(w?.cvr), tacos: r1(w?.tacos), vel: r2(w?.dailyVel),
         ctr: r2(w?.ctr), nat: r1(w?.natRate), prc: r2(w?.price), impr: w?.impressions || 0,
         sess: w?.sessions || 0, cl: w?.clicks || 0, spn: r2(w?.spend),
