@@ -900,7 +900,7 @@
 
     function getData() {
       if (!DATA) return null;
-      const fx = DATA.fx || 0.73;
+      const fx = DATA.fx || (4.8 / 6.7);
       const okO = function (o) { return S.owner === 'all' || o === S.owner; };
       let base;
       if (S.site === 'US') base = DATA.us;
@@ -2234,7 +2234,7 @@
             }).join('') + '</div>') : ''))
         + '</div>';
 
-      const subBar = skuSelectHtml + '<div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills" style="gap:4px">'
+      const subBar = skuSelectHtml + '<div class="sub">搜索词按花费、订单等排名抽样，未覆盖全部搜索词。</div><div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills" style="gap:4px">'
         + '<button class="pill ' + (S.adView === 'desk' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'desk\';render()">⚡ 今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
         + '<button class="pill ' + (S.adView === 'exact_neg' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'exact_neg\';render()">🎯 精准否词 <span class="pcnt">' + enDataHitCnt + '</span></button>'
         + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'structure\';render()">🏗️ 结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
@@ -2429,7 +2429,7 @@
           sd: { id: 'sd', label: 'SD 老客再营销', target: '3~8%', spend: 0, sales: 0, orders: 0, enabled: 0 },
         };
         let dynTotalSpend = 0, dynOobCnt = 0;
-        const fxRate = (DATA && DATA.fx) || 0.73;
+        const fxRate = (DATA && DATA.fx) || (4.8 / 6.7);
         allCamps.forEach(function (c) {
           const mb = dynMixMap[classifyMixB(c)];
           const mw = (c.w && c.w[w]) || c.w.d30;
@@ -5126,6 +5126,7 @@
     function renderScoreCell(p) {
       const g = p.grade || {};
       if (g.code === 'TRAP' && g.score == null) return '<span class="tag tag-trap">暂停追单 · 复核利润</span>';
+      if (g.label === '首周观察') return '<span class="tag tag-in">首周观察 · 暂缓追单</span>';
       if (g.score == null) {
         return '<span class="tag tag-n">待入仓</span><div class="sub" style="margin-top:3px">在途筹备中</div>';
       }
@@ -5304,6 +5305,15 @@
       return { days: days, cutoffDate: dt.toISOString().slice(0, 10) };
     }
     // Same shipping eligibility for seasonal and launch forecasts.
+    function splitByNeed(qty, target, usShare, usStock, caStock) {
+      const usTarget = Math.round(target * usShare);
+      const usNeed = Math.max(0, usTarget - usStock);
+      const caNeed = Math.max(0, target - usTarget - caStock);
+      const fraction = usNeed + caNeed ? usNeed / (usNeed + caNeed) : usShare;
+      const us = Math.round(qty * fraction);
+      return { us, ca: qty - us };
+    }
+
     function shippingMode(days, tier, margin) {
       if (days >= 60) return 'sea';
       if (days >= 35 && (tier === 'S' || (tier === 'A' && margin >= 32))) return 'air';
@@ -5381,14 +5391,10 @@
         const tot30 = us30 + ca30;
         const rawCaShare = tot30 > 0 ? (ca30 / tot30) : meta.baseCa;
         const wBayes = Math.min(0.75, tot30 / 120);
-        const caShare = Math.max(0.15, Math.min(0.42, wBayes * rawCaShare + (1 - wBayes) * meta.baseCa));
+        const caShare = wBayes * rawCaShare + (1 - wBayes) * meta.baseCa;
         const usShare = 1 - caShare;
-        const idealUsRem = Math.round(remSupply * usShare);
-        const idealCaRem = remSupply - idealUsRem;
-        const needU = Math.max(0, idealUsRem - (usAvail + usInb));
-        const needC = Math.max(0, idealCaRem - (caAvail + caInb));
-        const sendUs = (needU + needC) > 0 ? Math.round(unshipped * (needU / (needU + needC))) : Math.round(unshipped * usShare);
-        const sendCa = unshipped - sendUs;
+        const { us: sendUs, ca: sendCa } = splitByNeed(unshipped, remSupply,
+          usShare, usAvail + usInb, caAvail + caInb);
 
         // Low-volume / newly launched / in-transit prep SKUs (<5 units in 30d): show supply & US/CA split without distorting demand/profit KPIs
         if (tot30 < 5) {
@@ -5409,7 +5415,7 @@
             gap: 0, overstock: 0, isPrep: true, isPreListing: false,
             usPct: Math.round(usShare * 100), caPct: Math.round(caShare * 100), sendUs: sendUs, sendCa: sendCa,
             expTacos: 18, unitNetUsd: 0,
-            realized30Usd: Math.round((p.w.d30.op || 0) + (ca.w.d30.op || 0) * CAD_USD),
+            realized30Usd: Math.round((p.w.d30.netOp ?? p.w.d30.op ?? 0) + (ca.w.d30.netOp ?? ca.w.d30.op ?? 0) * CAD_USD),
             gpCurUsd: 0, gpUncapUsd: 0, riskUsd: 0,
             actType: 'prep', actLabel: actLabel, actCls: 'tag-in', actHint: actHint
           });
@@ -5447,7 +5453,7 @@
         const unitNetUsd = Math.round((estNetUs * usShare + estNetCaUsd * caShare) * 100) / 100;
         const cgUsd = (led && led.cgPriceRmb > 0 ? led.cgPriceRmb : 20) / USD_RMB;
 
-        const realized30Usd = Math.round((p.w.d30.op || 0) + (ca.w.d30.op || 0) * CAD_USD);
+        const realized30Usd = Math.round((p.w.d30.netOp ?? p.w.d30.op ?? 0) + (ca.w.d30.netOp ?? ca.w.d30.op ?? 0) * CAD_USD);
         const gpCurUsd = Math.round(sellableRem * unitNetUsd);
         const gpUncapUsd = Math.round((unitNetUsd < 0 ? sellableRem : predRemDemand) * unitNetUsd);
         const riskUsd = Math.round(overstock * cgUsd);
@@ -5457,8 +5463,11 @@
           actType = 'reprice'; actLabel = '🚨 先提价再定'; actCls = 'tag-trap';
           actHint = '单站广告前利润不足或合并收益不足，暂停追单，复核两站成本和定价。';
         } else if (gap > Math.max(60, remSupply * 0.15)) {
-          const mode = shippingMode(dLeft, tier, p.grade?.preAdM);
-          if (mode === 'late') {
+          const mode = p.observedDays < 7 && p.observedDays != null ? 'wait' : shippingMode(dLeft, tier, p.grade?.preAdM);
+          if (mode === 'wait') {
+            actType = 'prep'; actLabel = '首周观察'; actCls = 'tag-in';
+            actHint = '起广未满7天，暂缓追单。';
+          } else if (mode === 'late') {
             actType = 'late'; actLabel = '暂停追单'; actCls = 'tag-wn';
             actHint = '距截单' + dLeft + '天，不满足运输条件，优先消化现货。';
           } else {
@@ -5618,7 +5627,8 @@
       if (sess > 0) effCvr = Math.round((((usVol + 8 * 0.08) / (sess + 8)) * 100) * 10) / 10;
       else if (usVol < 5) effCvr = Math.min(rawCvr || 8, 11);
 
-      const isLowSample = winVol < 3 && sess < 25 && impr < 2000;
+      const incomplete = inp.observedDays != null && inp.observedDays < winDays;
+      const isLowSample = incomplete || (winVol < 3 && sess < 25);
       const isThinStock = usAvail <= 8 && usVol >= 3 && effCvr >= 11;
 
       // 2. 5-Dimension Early Reaction Score (0-100, calibrated to 2026 W1 / W1-W2 medians x earlyFactor)
@@ -5729,7 +5739,7 @@
       let sugAddQty = 0, shipCode = 'wait', shipLabel = '', shipCls = 'tag-n', shipHint = '';
       if (earlyTier === 'WAIT') {
         shipCode = 'wait'; shipCls = 'tag-in'; shipLabel = '⏳ 跑满数据再定';
-        shipHint = '起广样本偏小(' + winVol + '单/' + sess + '访客)，当前已有供给 ' + curSupply + ' 件，跑满7天且≥3单/25访客后再触发备货';
+        shipHint = incomplete ? '起广仅' + inp.observedDays + '天，未满' + winDays + '天，暂不追单' : '起广样本偏小(' + winVol + '单/' + sess + '访客)，当前已有供给 ' + curSupply + ' 件，跑满7天且≥3单/25访客后再触发备货';
       } else if (earlyTier === 'TRAP') {
         shipCode = 'block'; shipCls = 'tag-trap'; shipLabel = '🚫 拦截追单·先提价/换图';
         shipHint = inp.blockProfit ? '单站广告前无盈利，请复核成本及定价' : isThinMarginTrap
@@ -5764,10 +5774,12 @@
       // 6. US / CA Split for recommended new order
       const rawCaShare = winVol >= 8 ? (caVol / winVol) : meta.baseCa;
       const wB = Math.min(0.65, winVol / 100);
-      const caShare = Math.max(0.15, Math.min(0.40, wB * rawCaShare + (1 - wB) * meta.baseCa));
+      const caShare = wB * rawCaShare + (1 - wB) * meta.baseCa;
       const usShare = 1 - caShare;
-      const addUs = sugAddQty > 0 ? Math.round((sugAddQty * usShare) / 10) * 10 : 0;
-      const addCa = Math.max(0, sugAddQty - addUs);
+      // Unassigned domestic/PO units already reduce rawAdd. Allocate them and the
+      // new batch in the same proportions, without counting either twice.
+      const { us: addUs, ca: addCa } = splitByNeed(sugAddQty, batchTargetQty,
+        usShare, inp.usCommitted ?? 0, inp.caCommitted ?? 0);
 
       return {
         winDays: winDays, dLeft: dLeft, earlyFactor: earlyFactor, phaseLabel: phaseLabel,
@@ -5842,12 +5854,12 @@
         const remSupply = usAvail + usInb + caAvail + caInb + localTot + waitQty;
 
         const st = p.launchStage || 'd14';
-        const winDays = S.fc.earlyWin === 'd7' ? 7 : S.fc.earlyWin === 'd14' ? 14 : (st === 'd7' ? 7 : 14);
+        const winDays = S.fc.earlyWin === 'd7' ? 7 : S.fc.earlyWin === 'd14' ? 14 : (st === 'd7' || (p.observedDays != null && p.observedDays < 14) ? 7 : 14);
         const wKey = winDays === 7 ? 'd7' : 'd14';
         const uw = (p.w && p.w[wKey]) || {};
         const cw = (ca.w && ca.w[wKey]) || {};
         const reported = [uw, p.w.d14, p.w.d30].find(w => w && (w.hasOp || w.preM));
-        const preM = reported ? reported.preM : (p.grade?.preAdM || undefined);
+        const preM = reported ? (reported.netPreM ?? reported.preM) : (p.grade?.preAdM || undefined);
         const prc = uw.prc || (p.w && p.w.d30 && p.w.d30.prc) || p.price || 19.99;
 
         const ev = evaluateEarlyReaction({
@@ -5859,13 +5871,15 @@
           preM: preM, price: prc, blockProfit: profitBlocked(p) || profitBlocked(ca),
           cost: p.unitPur || p.cost || 3.5, sea: p.unitLog || p.sea || 0.6, fba: p.unitFba || 4.5,
           usAvail: usAvail, curSupply: remSupply,
+          usCommitted: usAvail + usInb, caCommitted: caAvail + caInb,
+          observedDays: p.observedDays,
           seasonId: p.seasonId, dLeft: dLeft, cutoffDate: cutInfo.cutoffDate,
           scenFactor: scenFactor, uncensored: unc, isInGozen: p.store === 'InGozen'
         });
 
-        const stageBadge = st === 'd7' ? '🌱 7天首测' : st === 'd14' ? '⚡ 14天定级' : st === 'd30' ? '🚀 15-30天爬坡' : '📊 稳定期';
+        const stageBadge = st === 'd7' || st === 'd14' ? ('近' + winDays + '天滚动评估') : st === 'd30' ? '🚀 15-30天爬坡' : '📊 稳定期';
         const stageCls = st === 'd7' ? 'tag-in' : st === 'd14' ? 'tag-ac' : st === 'd30' ? 'tag-wn' : 'tag-n';
-        const activeMeta = (p.adStartDate ? ('起广 ' + p.adStartDate.slice(5)) : '曝光启量')
+        const activeMeta = (p.adStartDate ? ('活动开始 ' + p.adStartDate.slice(5)) : '按曝光推断')
           + (st === 'd7' ? (' · 近7d占' + (p.imprR7 || 0) + '%') : st === 'd14' ? (' · 近14d占' + (p.imprR14 || 0) + '%') : (' · 已广~' + (p.adDaysActive || 20) + '天'));
 
         rows.push({
@@ -6090,7 +6104,7 @@
       // Main Table
       const tbl = '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr>'
         + '<th>新品 SKU / 起广状态</th>'
-        + '<th>7/14天早期反应实测</th>'
+        + '<th>近7/14天滚动表现</th>'
         + '<th>早筛定级 &amp; 2026历史对标</th>'
         + '<th>季节倒计时 &amp; 备货总量推算</th>'
         + '<th>本次建议下单 &amp; 美加拆仓</th>'
@@ -6141,9 +6155,9 @@
       const modeBar = '<div class="card c-pad" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">'
         + '<div class="pills">'
         + '<button class="pill ' + (S.fc.mode !== 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'full\';render()">📊 全季供需与美加拆仓推演</button>'
-        + '<button class="pill ' + (S.fc.mode === 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'early\';render()">🌱 新品反应备货建议 (7/14天起广) <span class="pcnt">' + earlyModelQuick.rows.length + '</span>' + (earlyAddCnt > 0 ? (' <b class="td" style="margin-left:3px">· ' + earlyAddCnt + '款需补</b>') : '') + '</button>'
+        + '<button class="pill ' + (S.fc.mode === 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'early\';render()">🌱 新品反应备货建议 (近7/14天) <span class="pcnt">' + earlyModelQuick.rows.length + '</span>' + (earlyAddCnt > 0 ? (' <b class="td" style="margin-left:3px">· ' + earlyAddCnt + '款需补</b>') : '') + '</button>'
         + '</div>'
-        + '<div class="sub">' + (S.fc.mode === 'early' ? '对标2026历史51款 W1(7d)/W1-W2(14d) 实测中位 · 结合季节截单倒计时与海运(55d)/空派(25d)交期给备货量' : '全季三阶段单量推演 · 体检已采备货缺口/超备与未发池双站拆仓') + '</div>'
+        + '<div class="sub">' + (S.fc.mode === 'early' ? '用近7/14天滚动数据对照历史首周、首两周基准。活动日期用于估算样本天数，FBM按定级运费口径扣减。' : '全季三阶段单量推演 · 体检已采备货缺口/超备与未发池双站拆仓') + '</div>'
         + '</div>';
       if (S.fc.mode === 'early') return rForecastEarlyReaction(modeBar, earlyModelQuick);
 
