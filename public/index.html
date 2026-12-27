@@ -575,6 +575,7 @@
   </div>
   <div id="toast" class="toast"></div>
 
+  <script src="/backtest.js"></script>
   <script>
     let DATA = null;
     const IMG_MAP = {};
@@ -6154,11 +6155,13 @@
       const earlyAddCnt = earlyModelQuick.rows.filter(function (r) { return r.ev.sugAddQty > 0; }).length;
       const modeBar = '<div class="card c-pad" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">'
         + '<div class="pills">'
-        + '<button class="pill ' + (S.fc.mode !== 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'full\';render()">📊 全季供需与美加拆仓推演</button>'
+        + '<button class="pill ' + (S.fc.mode === 'full' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'full\';render()">📊 全季供需与美加拆仓推演</button>'
         + '<button class="pill ' + (S.fc.mode === 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'early\';render()">🌱 新品反应备货建议 (近7/14天) <span class="pcnt">' + earlyModelQuick.rows.length + '</span>' + (earlyAddCnt > 0 ? (' <b class="td" style="margin-left:3px">· ' + earlyAddCnt + '款需补</b>') : '') + '</button>'
+        + '<button class="pill ' + (S.fc.mode === 'backtest' ? 'on-ac' : '') + '" onclick="S.fc.mode=\'backtest\';render()">历史回测</button>'
         + '</div>'
-        + '<div class="sub">' + (S.fc.mode === 'early' ? '用近7/14天滚动数据对照历史首周、首两周基准。活动日期用于估算样本天数，FBM按定级运费口径扣减。' : '全季三阶段单量推演 · 体检已采备货缺口/超备与未发池双站拆仓') + '</div>'
+        + '<div class="sub">' + (S.fc.mode === 'backtest' ? '比较第7天与第14天预测偏差' : S.fc.mode === 'early' ? '用近7/14天滚动数据对照历史首周、首两周基准。活动日期用于估算样本天数，FBM按定级运费口径扣减。' : '全季三阶段单量推演 · 体检已采备货缺口/超备与未发池双站拆仓') + '</div>'
         + '</div>';
+      if (S.fc.mode === 'backtest') return '<div class="stack">' + modeBar + '<div id="btPanel">' + GooseBacktest.panel() + '</div></div>';
       if (S.fc.mode === 'early') return rForecastEarlyReaction(modeBar, earlyModelQuick);
 
       const m = buildForecastModel();
@@ -8743,6 +8746,7 @@
         if (badge) { badge.className = 'tag tag-dg'; badge.textContent = '同步失败'; }
         if (!DATA) {
           document.getElementById('app').innerHTML = '<div class="card c-pad" style="max-width:620px;margin:24px auto"><div class="b" style="font-size:16px">🔑 首次连接领星 OpenMCP（直接在这里填，无需记事本）</div><div class="sub" style="margin-top:6px">' + esc(msg) + '</div><div class="row-w" style="margin-top:14px"><input id="keyInp" type="password" class="ctl" style="flex:1;min-width:260px" placeholder="粘贴你的 LINGXING_MCP_KEY ..." /><button class="btn btn-p" onclick="saveKeyAndLoad()">保存并立刻拉取数据</button></div><div class="sub" style="margin-top:8px">Key 仅保存在你本机目录的 .env 文件中，下次启动自动读取并每 30 分钟后台自动更新。</div></div>';
+          document.getElementById('app').insertAdjacentHTML('beforeend', '<div id="btPanel">' + GooseBacktest.panel() + '</div>');
         } else {
           toast('⚠️ 拉取最新数据失败，当前展示本地缓存：' + msg);
         }
