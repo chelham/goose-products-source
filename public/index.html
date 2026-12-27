@@ -575,6 +575,7 @@
   </div>
   <div id="toast" class="toast"></div>
 
+  <script src="/backtest.js"></script>
   <script>
     let DATA = null;
     const IMG_MAP = {};
@@ -869,18 +870,27 @@
         return Object.assign({}, sh, { td: td, dEta: dEta, etaMD: addDaysMD(dEta) });
       }).sort(function (a, b) { return a.dEta - b.dEta; });
       const inBy = {}; let totIn = 0;
-      ships.forEach(function (sh) { totIn += sh.qty; const d = Math.max(1, Math.min(50, sh.dEta)); inBy[d] = (inBy[d] || 0) + sh.qty; });
+      ships.forEach(function (sh) {
+        totIn += sh.qty;
+        if (sh.dEta <= 50) inBy[sh.dEta] = (inBy[sh.dEta] || 0) + sh.qty;
+      });
       const tl = []; let st = p.avail, fOut = null;
       for (let day = 1; day <= 50; day++) {
         const inc = inBy[day] || 0;
-        st = st + inc - vel;
+        st = Math.max(0, Number((st + inc - vel).toFixed(8)));
         if (vel > 0 && st <= 0 && fOut === null) fOut = day;
         tl.push({ day: day, md: addDaysMD(day), stock: Math.max(0, Math.round(st)), inc: inc });
       }
       const nSh = ships[0] || null, etaD = nSh ? nSh.dEta : null, etaQ = nSh ? nSh.qty : 0, etaMD = nSh ? nSh.etaMD : '';
-      const gap = Boolean(p.avail > 0 && vel > 0 && fOut !== null && etaD !== null && fOut < etaD);
-      const safeV = gap && etaD > 0 ? Math.round((p.avail / etaD) * 100) / 100 : null;
-      const slow = gap && vel > 0 ? Math.max(0, Math.min(95, Math.round((1 - safeV / vel) * 100))) : 0;
+      let supply = Math.max(0, p.avail), limit = Infinity;
+      for (const sh of ships) {
+        if (fOut !== null && sh.dEta > fOut) limit = Math.min(limit, supply / sh.dEta);
+        supply += sh.qty;
+        if (sh.dEta > 50) break;
+      }
+      const gap = p.avail > 0 && Number.isFinite(limit);
+      const safeV = gap ? Math.floor(limit * 100) / 100 : null;
+      const slow = gap ? Math.max(0, Math.round((1 - safeV / vel) * 100)) : 0;
       let pst = 'healthy', plbl = '50天安全';
       if (p.avail <= 0 && totIn > 0) { pst = 'shipped_zero_stock'; plbl = '在途未入仓'; }
       else if (p.avail <= 0 && vel > 0) { pst = 'stockout_now'; plbl = '已断货'; }
@@ -891,7 +901,7 @@
 
     function getData() {
       if (!DATA) return null;
-      const fx = DATA.fx || 0.73;
+      const fx = DATA.fx || (4.8 / 6.7);
       const okO = function (o) { return S.owner === 'all' || o === S.owner; };
       let base;
       if (S.site === 'US') base = DATA.us;
@@ -1907,12 +1917,14 @@
       sSet('goose_en_custom_v1', S.enCustomWords);
       render();
     }
+    function visibleNegatives(rows) {
+      return rows.slice(0, S.enLimit || 150);
+    }
     function copyExactNegPicked() {
       const rows = window._enRows || [];
       const picked = rows.filter(function (r) { return S.enPick[r._k]; });
-      const list = picked.length ? picked : rows;
       const uniq = [];
-      list.forEach(function (r) { if (uniq.indexOf(r.q) === -1) uniq.push(r.q); });
+      picked.forEach(function (r) { if (uniq.indexOf(r.q) === -1) uniq.push(r.q); });
       if (!uniq.length) return toast('当前没有可复制的精准否词');
       copyTxt(uniq.join('\n'), '精准否词 (' + uniq.length + ' 词)');
     }
@@ -2223,7 +2235,7 @@
             }).join('') + '</div>') : ''))
         + '</div>';
 
-      const subBar = skuSelectHtml + '<div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills" style="gap:4px">'
+      const subBar = skuSelectHtml + '<div class="sub">搜索词按花费、订单等排名抽样，未覆盖全部搜索词。</div><div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills" style="gap:4px">'
         + '<button class="pill ' + (S.adView === 'desk' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'desk\';render()">⚡ 今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
         + '<button class="pill ' + (S.adView === 'exact_neg' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'exact_neg\';render()">🎯 精准否词 <span class="pcnt">' + enDataHitCnt + '</span></button>'
         + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'structure\';render()">🏗️ 结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
@@ -2298,8 +2310,11 @@
           return acc;
         }, []).sort(function (a, b) { return b.spn - a.spn || b.cl - a.cl || b.impr - a.impr; });
 
-        const curRows = S.enTab === 'theme' ? themeRows : dataRows;
-        curRows.forEach(function (r) { if (S.enPick[r._k] === undefined && !r.alreadyNeg) S.enPick[r._k] = true; });
+        const candidates = S.enTab === 'theme' ? themeRows : dataRows;
+        const curRows = visibleNegatives(candidates);
+        curRows.forEach(function (r) {
+          if (S.enPick[r._k] === undefined) S.enPick[r._k] = !r.alreadyNeg && r.ord === 0 && !(r.sids && r.sids.length > 1);
+        });
         window._enRows = curRows;
         const pickedCnt = curRows.filter(function (r) { return S.enPick[r._k]; }).length;
         const curSpendSum = curRows.reduce(function (s, r) { return s + (r.spn || 0); }, 0);
@@ -2315,7 +2330,7 @@
           + '<div class="row-w" style="gap:6px">'
           + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.enShowNegged ? 'checked' : '') + ' onchange="S.enShowNegged=this.checked;render()"/> 含后台已否</label>'
           + '<input data-fk="en_q" class="ctl" style="width:165px;padding:4px 8px" value="' + esc(S.enQ) + '" oninput="onSearchInp(function(){S.enQ=event.target.value})" oncompositionend="window._ime=false;S.enQ=this.value;render()" placeholder="搜搜索词/活动/款号..." />'
-          + '<button class="btn btn-sm" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=true});render()">全选</button>'
+          + '<button class="btn btn-sm" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=true});render()">全选本页</button>'
           + '<button class="btn btn-sm btn-ghost" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=false});render()">清空</button>'
           + '<button class="btn btn-sm btn-soft" onclick="copyExactNegPicked()">📋 复制精准否词 (' + pickedCnt + ')</button>'
           + '<button class="btn btn-sm btn-dg" ' + (pickedCnt === 0 ? 'disabled' : '') + ' onclick="exportExactNegBulk()">⬇ 导出 Negative Exact Bulk (' + pickedCnt + ')</button>'
@@ -2365,12 +2380,13 @@
 
         const enTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
           + '<h2>' + (S.enTab === 'theme' ? '🏷️ 本主题 SKU 广告不相关词 · 精准否词清单（可直接批量加 G 精准否定）' : '📊 高点击低转化 · 精准否词清单') + '（共 ' + curRows.length + ' 条 · 累计花费 ' + fM(curSpendSum, d.sym) + '）</h2>'
-          + '<span class="sub">导出格式严格为 Amazon SP Bulk 「Negative Exact」</span></div>'
+          + '<span class="sub">本页 ' + curRows.length + ' / 匹配 ' + candidates.length + ' · 仅导出本页勾选项 · 成交词请复核</span>'
+          + (curRows.length < candidates.length ? '<button class="btn btn-sm" onclick="S.enLimit=(S.enLimit||150)+150;render()">再显示150条</button>' : '') + '</div>'
           + '<div class="tw" style="max-height:60vh"><table class="ct"><thead><tr>'
           + '<th style="width:32px">选</th><th>用户搜索词（精准否定目标）</th>'
           + (S.enTab === 'theme' ? '<th>命中不相关分类 &amp; 触发词</th>' : '<th>曝光 / 点击 / CTR</th>')
           + '<th>单量 / 转化率 CVR</th><th>花费 / CPC / ACoS</th><th>所属活动 / 广告组 / 店铺</th><th>快捷操作</th></tr></thead><tbody>'
-          + (curRows.slice(0, 150).map(function (t) {
+          + (curRows.map(function (t) {
             const on = Boolean(S.enPick[t._k]);
             const shB = t.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:3px">IG</span>' : '';
             const cm = S.enTab === 'theme' ? (catMeta[t._cat] || { lbl: '不相关', cls: 'tag-dg' }) : null;
@@ -2414,7 +2430,7 @@
           sd: { id: 'sd', label: 'SD 老客再营销', target: '3~8%', spend: 0, sales: 0, orders: 0, enabled: 0 },
         };
         let dynTotalSpend = 0, dynOobCnt = 0;
-        const fxRate = (DATA && DATA.fx) || 0.73;
+        const fxRate = (DATA && DATA.fx) || (4.8 / 6.7);
         allCamps.forEach(function (c) {
           const mb = dynMixMap[classifyMixB(c)];
           const mw = (c.w && c.w[w]) || c.w.d30;
@@ -5110,6 +5126,8 @@
     }
     function renderScoreCell(p) {
       const g = p.grade || {};
+      if (g.code === 'TRAP' && g.score == null) return '<span class="tag tag-trap">暂停追单 · 复核利润</span>';
+      if (g.label === '首周观察') return '<span class="tag tag-in">首周观察 · 暂缓追单</span>';
       if (g.score == null) {
         return '<span class="tag tag-n">待入仓</span><div class="sub" style="margin-top:3px">在途筹备中</div>';
       }
@@ -5287,6 +5305,25 @@
       const days = Math.max(0, Math.round((dt - ref) / 86400000));
       return { days: days, cutoffDate: dt.toISOString().slice(0, 10) };
     }
+    // Same shipping eligibility for seasonal and launch forecasts.
+    function splitByNeed(qty, target, usShare, usStock, caStock) {
+      const usTarget = Math.round(target * usShare);
+      const usNeed = Math.max(0, usTarget - usStock);
+      const caNeed = Math.max(0, target - usTarget - caStock);
+      const fraction = usNeed + caNeed ? usNeed / (usNeed + caNeed) : usShare;
+      const us = Math.round(qty * fraction);
+      return { us, ca: qty - us };
+    }
+
+    function shippingMode(days, tier, margin) {
+      if (days >= 60) return 'sea';
+      if (days >= 35 && (tier === 'S' || (tier === 'A' && margin >= 32))) return 'air';
+      return 'late';
+    }
+    function profitBlocked(product) {
+      const g = product?.grade;
+      return g && g.code !== 'PREP' && Number.isFinite(g.unitPre) && g.unitPre <= 0;
+    }
     function buildForecastModel() {
       const USD_RMB = 6.7, CAD_RMB = 4.8, CAD_USD = CAD_RMB / USD_RMB;
       const scenFactor = S.fc.scen === 'cons' ? 0.75 : S.fc.scen === 'opt' ? 1.30 : 1.00;
@@ -5322,7 +5359,7 @@
         const meta = FC_SEASON_META[p.seasonId];
         if (!meta) return;
         const ca = caByKey[p.store + ':' + p.asin] || (!usedLed[p.model] ? caByStoreModel[p.store + ':' + p.model] : null)
-          || { w: { d7: { vol: 0 }, d14: { vol: 0 }, d30: { vol: 0, op: 0 } }, avail: 0, inb: 0, price: 0, vel: 0, grade: { unitPre: 0 } };
+          || { w: { d7: { vol: 0 }, d14: { vol: 0 }, d30: { vol: 0, op: 0 } }, avail: 0, inb: 0, price: 0, vel: 0 };
         const us30 = p.w.d30.vol || 0, us14 = p.w.d14.vol || 0, us7 = p.w.d7.vol || 0;
         const ca30 = ca.w.d30.vol || 0, ca14 = ca.w.d14.vol || 0, ca7 = ca.w.d7.vol || 0;
 
@@ -5355,14 +5392,10 @@
         const tot30 = us30 + ca30;
         const rawCaShare = tot30 > 0 ? (ca30 / tot30) : meta.baseCa;
         const wBayes = Math.min(0.75, tot30 / 120);
-        const caShare = Math.max(0.15, Math.min(0.42, wBayes * rawCaShare + (1 - wBayes) * meta.baseCa));
+        const caShare = wBayes * rawCaShare + (1 - wBayes) * meta.baseCa;
         const usShare = 1 - caShare;
-        const idealUsRem = Math.round(remSupply * usShare);
-        const idealCaRem = remSupply - idealUsRem;
-        const needU = Math.max(0, idealUsRem - (usAvail + usInb));
-        const needC = Math.max(0, idealCaRem - (caAvail + caInb));
-        const sendUs = (needU + needC) > 0 ? Math.round(unshipped * (needU / (needU + needC))) : Math.round(unshipped * usShare);
-        const sendCa = unshipped - sendUs;
+        const { us: sendUs, ca: sendCa } = splitByNeed(unshipped, remSupply,
+          usShare, usAvail + usInb, caAvail + caInb);
 
         // Low-volume / newly launched / in-transit prep SKUs (<5 units in 30d): show supply & US/CA split without distorting demand/profit KPIs
         if (tot30 < 5) {
@@ -5383,7 +5416,7 @@
             gap: 0, overstock: 0, isPrep: true, isPreListing: false,
             usPct: Math.round(usShare * 100), caPct: Math.round(caShare * 100), sendUs: sendUs, sendCa: sendCa,
             expTacos: 18, unitNetUsd: 0,
-            realized30Usd: Math.round((p.w.d30.op || 0) + (ca.w.d30.op || 0) * CAD_USD),
+            realized30Usd: Math.round((p.w.d30.netOp ?? p.w.d30.op ?? 0) + (ca.w.d30.netOp ?? ca.w.d30.op ?? 0) * CAD_USD),
             gpCurUsd: 0, gpUncapUsd: 0, riskUsd: 0,
             actType: 'prep', actLabel: actLabel, actCls: 'tag-in', actHint: actHint
           });
@@ -5413,27 +5446,38 @@
         const overstock = Math.max(0, remSupply - predRemDemand);
 
         const priceUs = (p.w.d30.prc || p.w.d14.prc || p.price || 17);
-        const unitPreUs = (p.grade && p.grade.unitPre > 0) ? p.grade.unitPre : Math.max(2, priceUs * 0.35);
+        const unitPreUs = Number.isFinite(p.grade?.unitPre) && tier !== 'PREP' ? p.grade.unitPre : Math.max(2, priceUs * 0.35);
         const estNetUs = unitPreUs - priceUs * m.tacos;
-        const estNetCaUsd = (ca.grade && ca.grade.unitPre > 0)
+        const estNetCaUsd = Number.isFinite(ca.grade?.unitPre) && ca.grade.code !== 'PREP'
           ? (ca.grade.unitPre - (ca.price || priceUs * 1.4) * m.tacos) * CAD_USD
           : estNetUs * 0.95;
         const unitNetUsd = Math.round((estNetUs * usShare + estNetCaUsd * caShare) * 100) / 100;
         const cgUsd = (led && led.cgPriceRmb > 0 ? led.cgPriceRmb : 20) / USD_RMB;
 
-        const realized30Usd = Math.round((p.w.d30.op || 0) + (ca.w.d30.op || 0) * CAD_USD);
+        const realized30Usd = Math.round((p.w.d30.netOp ?? p.w.d30.op ?? 0) + (ca.w.d30.netOp ?? ca.w.d30.op ?? 0) * CAD_USD);
         const gpCurUsd = Math.round(sellableRem * unitNetUsd);
         const gpUncapUsd = Math.round((unitNetUsd < 0 ? sellableRem : predRemDemand) * unitNetUsd);
         const riskUsd = Math.round(overstock * cgUsd);
 
         let actType = 'ok', actLabel = '✅ 备货健康', actCls = 'tag-ok', actHint = '按配比平稳发货，稳住转化即可';
-        if (unitNetUsd < 0 || (tier === 'TRAP' && p.grade && p.grade.preAdM < 22)) {
+        if (unitNetUsd <= 0 || profitBlocked(p) || profitBlocked(ca) || (tier === 'TRAP' && p.grade && p.grade.preAdM < 22)) {
           actType = 'reprice'; actLabel = '🚨 先提价再定'; actCls = 'tag-trap';
-          actHint = '广告前裸毛仅' + (p.grade.preAdM || 0) + '%，按现价预计单件亏$' + Math.abs(unitNetUsd).toFixed(1) + '！先提价$2-$3，严禁追单';
+          actHint = '单站广告前利润不足或合并收益不足，暂停追单，复核两站成本和定价。';
         } else if (gap > Math.max(60, remSupply * 0.15)) {
-          actType = 'reorder'; actLabel = dLeft >= 55 ? '🔴 立刻海运追单' : '🔴 缺口·快船/空派'; actCls = 'tag-dg';
-          const sugAdd = Math.round(gap * 0.65 / 50) * 50 || Math.round(gap * 0.65);
-          actHint = '缺口+' + gap + '件！建议首批追单' + sugAdd + '件（补足可多赚$' + Math.max(0, gpUncapUsd - gpCurUsd) + '）';
+          const mode = p.observedDays < 7 && p.observedDays != null ? 'wait' : shippingMode(dLeft, tier, p.grade?.preAdM);
+          if (mode === 'wait') {
+            actType = 'prep'; actLabel = '首周观察'; actCls = 'tag-in';
+            actHint = '起广未满7天，暂缓追单。';
+          } else if (mode === 'late') {
+            actType = 'late'; actLabel = '暂停追单'; actCls = 'tag-wn';
+            actHint = '距截单' + dLeft + '天，不满足运输条件，优先消化现货。';
+          } else {
+            actType = 'reorder'; actCls = 'tag-dg';
+            actLabel = mode === 'sea' ? '海运追单' : '仅评估小批空派';
+            actHint = '缺口' + gap + '件。' + (mode === 'air'
+              ? '先核算空派净利及到仓后的剩余需求。'
+              : '建议首批追单' + Math.round(gap * 0.65 / 50) * 50 + '件。');
+          }
         } else if (overstock > Math.max(120, predRemDemand * 0.25)) {
           actType = 'over'; actLabel = '⚠️ 超备停补'; actCls = 'tag-wn';
           actHint = '预计溢余' + overstock + '件(货值$' + riskUsd + ')！严禁再补单，核查未开裁PO减量或加速出货';
@@ -5545,7 +5589,7 @@
     function evaluateEarlyReaction(inp) {
       const meta = FC_SEASON_META[inp.seasonId] || FC_SEASON_META.spring;
       const winDays = inp.winDays === 7 ? 7 : 14;
-      const dLeft = Math.max(1, Number(inp.dLeft || 90));
+      const dLeft = Math.max(0, Number(inp.dLeft ?? 90));
       const scenFactor = Number(inp.scenFactor || 1);
       const unc = inp.uncensored !== false;
       const multTable = unc ? FC_TIER_MULT_UNCENSORED : FC_TIER_MULT_HIST;
@@ -5572,7 +5616,7 @@
       // Effective pre-ad margin (fallback to cost estimate when profit report hasn't settled on brand-new SKU)
       let effPreM = Number(inp.preM || 0);
       let isEstMargin = false;
-      if (effPreM === 0 && price > 5) {
+      if (inp.preM == null && price > 5) {
         const c = Number(inp.cost || 3.5), s = Number(inp.sea || 0.6), f = Number(inp.fba || 4.5);
         effPreM = Math.round(((price * 0.85 - c - s - f) / price) * 1000) / 10;
         isEstMargin = true;
@@ -5584,7 +5628,8 @@
       if (sess > 0) effCvr = Math.round((((usVol + 8 * 0.08) / (sess + 8)) * 100) * 10) / 10;
       else if (usVol < 5) effCvr = Math.min(rawCvr || 8, 11);
 
-      const isLowSample = winVol < 3 && sess < 25 && impr < 2000;
+      const incomplete = inp.observedDays != null && inp.observedDays < winDays;
+      const isLowSample = incomplete || (winVol < 3 && sess < 25);
       const isThinStock = usAvail <= 8 && usVol >= 3 && effCvr >= 11;
 
       // 2. 5-Dimension Early Reaction Score (0-100, calibrated to 2026 W1 / W1-W2 medians x earlyFactor)
@@ -5633,7 +5678,10 @@
       const isWeakTrafficTrap = winDays === 14 && impr >= 3000 && ctr > 0 && ctr < 0.85 && nat < 18;
       const isHighTacosTrap = winDays === 14 && tacos > 42 && nat < 15;
 
-      if (isLowSample) {
+      if (inp.blockProfit || effPreM <= 0) {
+        earlyTier = 'TRAP'; tierLabel = '暂停追单·复核利润'; tierCls = 'tag-trap';
+        benchSku = '检查单站广告前利润';
+      } else if (isLowSample) {
         earlyTier = 'WAIT'; tierLabel = '🌱 数据积累中'; tierCls = 'tag-in';
         benchSku = '样本不足(需≥3单或≥25访客)';
       } else if (winVol >= trapVolGate && (isThinMarginTrap || isWeakTrafficTrap || isHighTacosTrap)) {
@@ -5685,16 +5733,17 @@
 
       const batchTargetQty = batchPct > 0 ? Math.max(50, Math.round((sugTotalQty * batchPct) / 50) * 50) : 0;
       const rawAdd = Math.max(0, batchTargetQty - curSupply);
-      const seaWinLeft = dLeft - 55;
+      const mode = shippingMode(dLeft, earlyTier, effPreM);
+      const seaWinLeft = dLeft - 60;
       const lastSeaDate = addDaysYMD(Math.max(0, seaWinLeft));
 
       let sugAddQty = 0, shipCode = 'wait', shipLabel = '', shipCls = 'tag-n', shipHint = '';
       if (earlyTier === 'WAIT') {
         shipCode = 'wait'; shipCls = 'tag-in'; shipLabel = '⏳ 跑满数据再定';
-        shipHint = '起广样本偏小(' + winVol + '单/' + sess + '访客)，当前已有供给 ' + curSupply + ' 件，跑满7天且≥3单/25访客后再触发备货';
+        shipHint = incomplete ? '起广仅' + inp.observedDays + '天，未满' + winDays + '天，暂不追单' : '起广样本偏小(' + winVol + '单/' + sess + '访客)，当前已有供给 ' + curSupply + ' 件，跑满7天且≥3单/25访客后再触发备货';
       } else if (earlyTier === 'TRAP') {
         shipCode = 'block'; shipCls = 'tag-trap'; shipLabel = '🚫 拦截追单·先提价/换图';
-        shipHint = isThinMarginTrap
+        shipHint = inp.blockProfit ? '单站广告前无盈利，请复核成本及定价' : isThinMarginTrap
           ? ('裸毛仅 ' + effPreM + '% 过薄！严禁按单量盲目追单，先提价 $2~$3 保利后再看转化')
           : ('CTR(' + ctr + '%)或自然单(' + nat + '%)偏弱靠广告硬拉，先优化主图降TACoS再定追单');
       } else if (earlyTier === 'C') {
@@ -5703,17 +5752,17 @@
       } else if (rawAdd <= 30) {
         shipCode = 'enough'; shipCls = 'tag-ok'; shipLabel = '✅ 现供覆盖' + Math.round(batchPct * 100) + '%目标';
         shipHint = '现供 ' + curSupply + ' 件 ≥ 阶段锁仓目标 ' + batchTargetQty + ' 件' + (winDays === 7 ? '；等满14天数据坐实再决定第二批' : '；按美加配比平稳发运即可');
-      } else if (dLeft >= 60) {
+      } else if (mode === 'sea') {
         sugAddQty = Math.max(50, Math.round(rawAdd / 50) * 50);
         shipCode = 'sea'; shipCls = 'tag-dg'; shipLabel = '🚢 海运建议下单 +' + sugAddQty;
         shipHint = '距截单 ' + dLeft + ' 天，海运安全窗剩 ' + seaWinLeft + ' 天(最晚 ' + lastSeaDate.slice(5) + ' 前下单)；'
           + (winDays === 7 ? '7天先锁 ' + Math.round(batchPct * 100) + '% 首批，留45%等14天复核' : '14天反应坐实，锁足 ' + Math.round(batchPct * 100) + '% 主力备货');
       } else if (dLeft >= 35) {
-        if (earlyTier === 'S' || (earlyTier === 'A' && effPreM >= 32)) {
+        if (mode === 'air') {
           const capAir = Math.min(rawAdd, Math.round(sugTotalQty * 0.35));
           sugAddQty = Math.max(50, Math.round(capAir / 50) * 50);
           shipCode = 'air'; shipCls = 'tag-wn'; shipLabel = '✈️ 海运超时·仅空派 +' + sugAddQty;
-          shipHint = '距截单仅 ' + dLeft + ' 天，海运(45-50天)已赶不上！仅因高裸毛(' + effPreM + '%)建议小批美森限时达/空派补洞，务必先核空派净利';
+          shipHint = '距截单仅 ' + dLeft + ' 天，未达60天海运安全窗，先核空派净利及到仓后需求';
         } else {
           shipCode = 'late'; shipCls = 'tag-n'; shipLabel = '⏰ 海运超时·停下新单';
           shipHint = '距截单仅 ' + dLeft + ' 天，海运赶不上且毛利难覆盖空派，全力卖完现有 ' + curSupply + ' 件';
@@ -5726,10 +5775,12 @@
       // 6. US / CA Split for recommended new order
       const rawCaShare = winVol >= 8 ? (caVol / winVol) : meta.baseCa;
       const wB = Math.min(0.65, winVol / 100);
-      const caShare = Math.max(0.15, Math.min(0.40, wB * rawCaShare + (1 - wB) * meta.baseCa));
+      const caShare = wB * rawCaShare + (1 - wB) * meta.baseCa;
       const usShare = 1 - caShare;
-      const addUs = sugAddQty > 0 ? Math.round((sugAddQty * usShare) / 10) * 10 : 0;
-      const addCa = Math.max(0, sugAddQty - addUs);
+      // Unassigned domestic/PO units already reduce rawAdd. Allocate them and the
+      // new batch in the same proportions, without counting either twice.
+      const { us: addUs, ca: addCa } = splitByNeed(sugAddQty, batchTargetQty,
+        usShare, inp.usCommitted ?? 0, inp.caCommitted ?? 0);
 
       return {
         winDays: winDays, dLeft: dLeft, earlyFactor: earlyFactor, phaseLabel: phaseLabel,
@@ -5804,11 +5855,12 @@
         const remSupply = usAvail + usInb + caAvail + caInb + localTot + waitQty;
 
         const st = p.launchStage || 'd14';
-        const winDays = S.fc.earlyWin === 'd7' ? 7 : S.fc.earlyWin === 'd14' ? 14 : (st === 'd7' ? 7 : 14);
+        const winDays = S.fc.earlyWin === 'd7' ? 7 : S.fc.earlyWin === 'd14' ? 14 : (st === 'd7' || (p.observedDays != null && p.observedDays < 14) ? 7 : 14);
         const wKey = winDays === 7 ? 'd7' : 'd14';
         const uw = (p.w && p.w[wKey]) || {};
         const cw = (ca.w && ca.w[wKey]) || {};
-        const preM = uw.preM || (p.w && p.w.d14 && p.w.d14.preM) || (p.w && p.w.d30 && p.w.d30.preM) || (p.grade && p.grade.preAdM) || 0;
+        const reported = [uw, p.w.d14, p.w.d30].find(w => w && (w.hasOp || w.preM));
+        const preM = reported ? (reported.netPreM ?? reported.preM) : (p.grade?.preAdM || undefined);
         const prc = uw.prc || (p.w && p.w.d30 && p.w.d30.prc) || p.price || 19.99;
 
         const ev = evaluateEarlyReaction({
@@ -5817,16 +5869,18 @@
           sess: uw.sess || 0, impr: uw.impr || 0,
           ctr: uw.ctr || 0, rawCvr: uw.cvr || 0,
           nat: uw.nat || 0, tacos: uw.tacos || 0,
-          preM: preM, price: prc,
+          preM: preM, price: prc, blockProfit: profitBlocked(p) || profitBlocked(ca),
           cost: p.unitPur || p.cost || 3.5, sea: p.unitLog || p.sea || 0.6, fba: p.unitFba || 4.5,
           usAvail: usAvail, curSupply: remSupply,
+          usCommitted: usAvail + usInb, caCommitted: caAvail + caInb,
+          observedDays: p.observedDays,
           seasonId: p.seasonId, dLeft: dLeft, cutoffDate: cutInfo.cutoffDate,
           scenFactor: scenFactor, uncensored: unc, isInGozen: p.store === 'InGozen'
         });
 
-        const stageBadge = st === 'd7' ? '🌱 7天首测' : st === 'd14' ? '⚡ 14天定级' : st === 'd30' ? '🚀 15-30天爬坡' : '📊 稳定期';
+        const stageBadge = st === 'd7' || st === 'd14' ? ('近' + winDays + '天滚动评估') : st === 'd30' ? '🚀 15-30天爬坡' : '📊 稳定期';
         const stageCls = st === 'd7' ? 'tag-in' : st === 'd14' ? 'tag-ac' : st === 'd30' ? 'tag-wn' : 'tag-n';
-        const activeMeta = (p.adStartDate ? ('起广 ' + p.adStartDate.slice(5)) : '曝光启量')
+        const activeMeta = (p.adStartDate ? ('活动开始 ' + p.adStartDate.slice(5)) : '按曝光推断')
           + (st === 'd7' ? (' · 近7d占' + (p.imprR7 || 0) + '%') : st === 'd14' ? (' · 近14d占' + (p.imprR14 || 0) + '%') : (' · 已广~' + (p.adDaysActive || 20) + '天'));
 
         rows.push({
@@ -5968,7 +6022,7 @@
       const kpis = '<div class="g4">'
         + '<div class="card c-pad"><div class="sub">🔥 7/14天早筛 · S级爆款胚 / A潜力</div><div class="b tnum tok" style="font-size:22px;margin-top:4px">' + kpiS + ' 款S胚 <span class="sub">/ ' + tierCnt.A + ' 款A级</span></div><div class="sub" style="margin-top:4px">当前范围共 <b>' + allRows.length + '</b> 款有广告/页面数据新品（双店铺）</div></div>'
         + '<div class="card c-pad"><div class="sub">📦 本次建议立即下单/追单总量</div><div class="b tnum td" style="font-size:22px;margin-top:4px">+' + kpiAddTot.toLocaleString() + ' 件 <span class="sub">(' + kpiAddSku + '款)</span></div><div class="sub" style="margin-top:4px">已扣在库+在途+国内仓+工厂待到；7天锁55%首批 / 14天锁85%主力</div></div>'
-        + '<div class="card c-pad"><div class="sub">🚢 季节到达时间 · 物流方式拆解</div><div class="b tnum tt" style="font-size:20px;margin-top:4px">海运 ' + kpiSeaAdd.toLocaleString() + ' <span class="sub">/ 空派 ' + kpiAirAdd.toLocaleString() + '</span></div><div class="sub" style="margin-top:4px">≥60天走海运(55天红线) · 35~59天仅高毛利S/A小批空派</div></div>'
+        + '<div class="card c-pad"><div class="sub">🚢 季节到达时间 · 物流方式拆解</div><div class="b tnum tt" style="font-size:20px;margin-top:4px">海运 ' + kpiSeaAdd.toLocaleString() + ' <span class="sub">/ 空派 ' + kpiAirAdd.toLocaleString() + '</span></div><div class="sub" style="margin-top:4px">≥60天走海运(含5天缓冲) · 35~59天仅高毛利S/A小批空派</div></div>'
         + '<div class="card c-pad"><div class="sub">🛡️ 风险拦截（伪爆款 & 弱反应 & 数据未满）</div><div class="b tnum tw" style="font-size:22px;margin-top:4px">' + kpiBlock + ' 款禁追单 <span class="sub">/ ' + kpiWait + ' 款蓄水</span></div><div class="sub" style="margin-top:4px">⚠️ 伪爆款 <b>' + tierCnt.TRAP + '</b> 款 · 🔴 止损 <b>' + tierCnt.C + '</b> 款（严防薄利爆单亏钱）</div></div></div>';
 
       // Collapsible 2026 Historical Reference Benchmark Card
@@ -6051,7 +6105,7 @@
       // Main Table
       const tbl = '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr>'
         + '<th>新品 SKU / 起广状态</th>'
-        + '<th>7/14天早期反应实测</th>'
+        + '<th>近7/14天滚动表现</th>'
         + '<th>早筛定级 &amp; 2026历史对标</th>'
         + '<th>季节倒计时 &amp; 备货总量推算</th>'
         + '<th>本次建议下单 &amp; 美加拆仓</th>'
@@ -6101,17 +6155,19 @@
       const earlyAddCnt = earlyModelQuick.rows.filter(function (r) { return r.ev.sugAddQty > 0; }).length;
       const modeBar = '<div class="card c-pad" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">'
         + '<div class="pills">'
-        + '<button class="pill ' + (S.fc.mode !== 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'full\';render()">📊 全季供需与美加拆仓推演</button>'
-        + '<button class="pill ' + (S.fc.mode === 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'early\';render()">🌱 新品反应备货建议 (7/14天起广) <span class="pcnt">' + earlyModelQuick.rows.length + '</span>' + (earlyAddCnt > 0 ? (' <b class="td" style="margin-left:3px">· ' + earlyAddCnt + '款需补</b>') : '') + '</button>'
+        + '<button class="pill ' + (S.fc.mode === 'full' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'full\';render()">📊 全季供需与美加拆仓推演</button>'
+        + '<button class="pill ' + (S.fc.mode === 'early' ? 'on-ac' : '') + '" style="font-size:13px;padding:6px 14px" onclick="S.fc.mode=\'early\';render()">🌱 新品反应备货建议 (近7/14天) <span class="pcnt">' + earlyModelQuick.rows.length + '</span>' + (earlyAddCnt > 0 ? (' <b class="td" style="margin-left:3px">· ' + earlyAddCnt + '款需补</b>') : '') + '</button>'
+        + '<button class="pill ' + (S.fc.mode === 'backtest' ? 'on-ac' : '') + '" onclick="S.fc.mode=\'backtest\';render()">历史回测</button>'
         + '</div>'
-        + '<div class="sub">' + (S.fc.mode === 'early' ? '对标2026历史51款 W1(7d)/W1-W2(14d) 实测中位 · 结合季节截单倒计时与海运(55d)/空派(25d)交期给备货量' : '全季三阶段单量推演 · 体检已采备货缺口/超备与未发池双站拆仓') + '</div>'
+        + '<div class="sub">' + (S.fc.mode === 'backtest' ? '比较第7天与第14天预测偏差' : S.fc.mode === 'early' ? '用近7/14天滚动数据对照历史首周、首两周基准。活动日期用于估算样本天数，FBM按定级运费口径扣减。' : '全季三阶段单量推演 · 体检已采备货缺口/超备与未发池双站拆仓') + '</div>'
         + '</div>';
+      if (S.fc.mode === 'backtest') return '<div class="stack">' + modeBar + '<div id="btPanel">' + GooseBacktest.panel() + '</div></div>';
       if (S.fc.mode === 'early') return rForecastEarlyReaction(modeBar, earlyModelQuick);
 
       const m = buildForecastModel();
       const allRows = m.rows, fx = m.USD_RMB;
       const seaStats = {};
-      const actCnt = { reorder: 0, over: 0, ok: 0, reprice: 0, prep: 0 };
+      const actCnt = { reorder: 0, late: 0, over: 0, ok: 0, reprice: 0, prep: 0 };
       allRows.forEach(function (r) {
         if (!seaStats[r.seasonId]) seaStats[r.seasonId] = { id: r.seasonId, name: r.seaName, dLeft: r.dLeft, n: 0, prepN: 0, pur: 0, sup: 0, dem: 0, sh: 0, ov: 0, gpCur: 0, gpUncap: 0 };
         const st = seaStats[r.seasonId];
@@ -6200,6 +6256,7 @@
       const actBar = '<div class="rubric-bar"><div class="pills">'
         + '<button class="pill ' + (S.fc.act === 'all' ? 'on' : '') + '" onclick="S.fc.act=\'all\';render()">全部 ' + allRows.length + '</button>'
         + '<button class="pill ' + (S.fc.act === 'reorder' ? 'on-dg' : '') + '" onclick="S.fc.act=(S.fc.act===\'reorder\'?\'all\':\'reorder\');render()">🔴 需追单 <span class="pcnt">' + actCnt.reorder + '</span></button>'
+        + '<button class="pill ' + (S.fc.act === 'late' ? 'on-dg' : '') + '" onclick="S.fc.act=(S.fc.act===\'late\'?\'all\':\'late\');render()">暂停追单 <span class="pcnt">' + actCnt.late + '</span></button>'
         + '<button class="pill ' + (S.fc.act === 'over' ? 'on-ac' : '') + '" onclick="S.fc.act=(S.fc.act===\'over\'?\'all\':\'over\');render()">⚠️ 超备刹车 <span class="pcnt">' + actCnt.over + '</span></button>'
         + '<button class="pill ' + (S.fc.act === 'ok' ? 'on-ac' : '') + '" onclick="S.fc.act=(S.fc.act===\'ok\'?\'all\':\'ok\');render()">✅ 健康匹配 <span class="pcnt">' + actCnt.ok + '</span></button>'
         + '<button class="pill ' + (S.fc.act === 'reprice' ? 'on-dg' : '') + '" onclick="S.fc.act=(S.fc.act===\'reprice\'?\'all\':\'reprice\');render()">🚨 薄利先提价 <span class="pcnt">' + actCnt.reprice + '</span></button>'
@@ -8689,6 +8746,7 @@
         if (badge) { badge.className = 'tag tag-dg'; badge.textContent = '同步失败'; }
         if (!DATA) {
           document.getElementById('app').innerHTML = '<div class="card c-pad" style="max-width:620px;margin:24px auto"><div class="b" style="font-size:16px">🔑 首次连接领星 OpenMCP（直接在这里填，无需记事本）</div><div class="sub" style="margin-top:6px">' + esc(msg) + '</div><div class="row-w" style="margin-top:14px"><input id="keyInp" type="password" class="ctl" style="flex:1;min-width:260px" placeholder="粘贴你的 LINGXING_MCP_KEY ..." /><button class="btn btn-p" onclick="saveKeyAndLoad()">保存并立刻拉取数据</button></div><div class="sub" style="margin-top:8px">Key 仅保存在你本机目录的 .env 文件中，下次启动自动读取并每 30 分钟后台自动更新。</div></div>';
+          document.getElementById('app').insertAdjacentHTML('beforeend', '<div id="btPanel">' + GooseBacktest.panel() + '</div>');
         } else {
           toast('⚠️ 拉取最新数据失败，当前展示本地缓存：' + msg);
         }

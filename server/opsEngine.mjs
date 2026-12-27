@@ -281,7 +281,8 @@ export function buildPacing50d({ availableStock, weightedVel, shipments = [], to
 
   for (const sh of shipments) {
     totalInTransitFromShipments += sh.qtyInTransit;
-    const d = Math.max(1, Math.min(50, sh.daysUntilEta));
+    if (sh.daysUntilEta > 50) continue;
+    const d = Math.max(1, sh.daysUntilEta);
     incomingByDay.set(d, (incomingByDay.get(d) || 0) + sh.qtyInTransit);
   }
 
@@ -292,7 +293,8 @@ export function buildPacing50d({ availableStock, weightedVel, shipments = [], to
 
   for (let day = 1; day <= 50; day++) {
     const incoming = incomingByDay.get(day) || 0;
-    stock = stock + incoming - vel;
+    const balance = round(stock + incoming - vel, 8);
+    stock = Math.max(0, balance);
     if (stock <= 0) {
       if (firstStockoutDay === null) firstStockoutDay = day;
       stockoutDaysCount += 1;
@@ -302,25 +304,30 @@ export function buildPacing50d({ availableStock, weightedVel, shipments = [], to
       day,
       date: dateStr,
       stock: round(Math.max(0, stock), 1),
-      rawStock: round(stock, 1),
+      rawStock: round(balance, 1),
+      lostDemand: Math.max(0, -balance),
       incoming,
     });
   }
 
-  const nextShipment = shipments[0] || null;
+  const arrivals = [...shipments].sort((a, b) => a.daysUntilEta - b.daysUntilEta);
+  const nextShipment = arrivals[0] || null;
   const nextArrivalDay = nextShipment ? nextShipment.daysUntilEta : null;
   const nextArrivalQty = nextShipment ? nextShipment.qtyInTransit : 0;
-  const hasGapBeforeArrival = Boolean(
-    vel > 0 && firstStockoutDay !== null && nextArrivalDay !== null && firstStockoutDay < nextArrivalDay
-  );
-
-  // If stock will run out BEFORE next shipment arrives, compute exact safe pacing velocity!
-  let safeTargetVel = null;
-  let slowdownPct = 0;
-  if (hasGapBeforeArrival && nextArrivalDay > 0) {
-    safeTargetVel = round(Math.max(0, availableStock / nextArrivalDay), 2);
-    slowdownPct = vel > 0 ? Math.max(0, Math.min(95, Math.round((1 - safeTargetVel / vel) * 100))) : 0;
+  // Limit velocity at each outstanding arrival, including the first beyond the horizon.
+  let supply = Math.max(0, num(availableStock)), limit = Infinity, gapArrival = null;
+  for (const sh of arrivals) {
+    const day = Math.max(1, sh.daysUntilEta);
+    if (firstStockoutDay !== null && day > firstStockoutDay) {
+      gapArrival ??= day;
+      limit = Math.min(limit, supply / day);
+    }
+    supply += sh.qtyInTransit;
+    if (day > 50) break;
   }
+  const hasGapBeforeArrival = availableStock > 0 && vel > 0 && gapArrival !== null;
+  const safeTargetVel = hasGapBeforeArrival ? Math.floor(limit * 100) / 100 : null;
+  const slowdownPct = hasGapBeforeArrival ? Math.max(0, Math.round((1 - safeTargetVel / vel) * 100)) : 0;
 
   let pacingStatus = 'healthy';
   let pacingLabel = '50天安全';
@@ -339,7 +346,7 @@ export function buildPacing50d({ availableStock, weightedVel, shipments = [], to
   } else if (hasGapBeforeArrival) {
     pacingStatus = 'gap_pacing';
     pacingLabel = `第${firstStockoutDay}天断档·需控速`;
-    pacingAdvice = `预计第 ${firstStockoutDay} 天断货，但最近在途（${nextArrivalQty}件）需第 ${nextArrivalDay} 天才到（断档 ${nextArrivalDay - firstStockoutDay} 天）！建议将日销从 ${vel} 件控速至 ${safeTargetVel} 件/天（降速 ${slowdownPct}%），可通过提价或收紧高ACoS广告控速。`;
+    pacingAdvice = `预计第 ${firstStockoutDay} 天售罄，后续补货预计第 ${gapArrival} 天到仓。按各批次供给建议控速至 ${safeTargetVel} 件/天（降速 ${slowdownPct}%）。`;
   } else if (firstStockoutDay !== null) {
     pacingStatus = 'no_inbound_risk';
     pacingLabel = `第${firstStockoutDay}天售罄`;
@@ -717,6 +724,15 @@ export function computeNewProductGrade({
   // Season phase: Promo Push Window = seasonal product with 2.5 to 9.5 months until holiday peak
   const isPromoWindow = !isEvergreen && monthsToPeak > 2.5 && monthsToPeak < 9.5;
 
+  // Sales volume affects confidence, never the sign of actual profit.
+  if (hasPreAd && (unitPreLocal <= 0 || preAdM <= 0)) {
+    return {
+      code: 'TRAP', label: '暂停追单·广告前无盈利', tone: 'trap',
+      score: null, bd: null, seedAlert: '', seedText: '', gate30: 'TRAP',
+      preAdM, unitPre: unitPreLocal, promoPhase: isPromoWindow, promoTag: '',
+      advice: `${opSrc ? '报表' : '估算'}广告前单件利润 ${sym}${unitPreLocal}，暂停追单，先核对售价、运费与成本。`,
+    };
+  }
   // Day-7 Early Screening Alerts
   let seedAlert = '';
   let seedText = '';
@@ -831,7 +847,7 @@ export function computeNewProductGrade({
   // Tier assignment from calibrated 100-point score
   if (score >= 75) {
     const pass30 = hasReal30Sample && nat30 >= 40 && tacos30 <= 22;
-    const caHint = !isCA ? ' + CA站同步配比35%–40%备货' : '';
+    const caHint = !isCA ? '，美加按各站供给缺口拆分' : '';
     return {
       code: 'S',
       label: pass30 ? '🏆 S级·真爆款返单' : '🏆 S级·14天潜力爆款',
@@ -852,7 +868,7 @@ export function computeNewProductGrade({
   }
 
   if (score >= 55) {
-    const caHint = !isCA ? '，CA站按35%跟进' : '';
+    const caHint = !isCA ? '，美加按各站供给缺口拆分' : '';
     const promoNote = isHealthyPromoPush
       ? `距旺季尚有${monthsToPeak}个月，当前低净利(${om30}%)系主动投广(TACoS ${tacos30}%)所致，广告前裸毛利达${preAdM}%(${sym}${unitPreLocal}/件)底子健康！继续稳CVR推排名，距旺季2.5个月内再验收自然单`
       : (sCtr < 10 ? `主图CTR(${ctr14}%)偏弱优先优化首图`
@@ -969,7 +985,7 @@ export function analyzeCampaignsMultiWindow({
   const merged = new Map();
   const ingest = (rows, winKey) => {
     for (const r of rows || []) {
-      if (!r || !r.campaign_id || r.spends_percent === '100%') continue;
+      if (!r || !r.campaign_id || String(r.campaign_id) === '0') continue;
       const cid = String(r.campaign_id);
       const name = String(r.name || r.campaign_name || '');
       const port = String(r.portfolio_name || '');
