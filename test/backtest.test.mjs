@@ -72,3 +72,31 @@ test('launch tab, simulate, filter, import, escape, export, clear',async()=>{
   bt.clear();
   assert.doesNotMatch(panel.innerHTML,/test.csv/);
 });
+
+test('manual web action only, no key sent, unknown stock excluded until verified',async()=>{
+  const p={asin:'B000000001',store:'Giga',seasonId:'christmas',adStartDate:row[3],model:'HM12345'};
+  ctx.DATA={us:{products:[p]},ca:{products:[p]}};
+  let calls=0;
+  ctx.fetch=async(path,options)=>{
+    calls++;
+    assert.equal(path,'/api/backtest/history');
+    const payload=JSON.parse(options.body);
+    assert.equal(payload.end,row[4]);
+    assert.equal(payload.items[0].ca,p.asin);
+    assert.equal(options.body.includes('key'),false);
+    return {ok:true,json:async()=>({records:[{asin:p.asin,total:1600,values:[row.slice(8,16),row.slice(17,25)]}]})};
+  };
+  bt.selectProduct(p.asin);
+  assert.equal(calls,0);
+  await bt.pull();
+  assert.match(panel.innerHTML,/配对比较 0/);
+  assert.match(panel.innerHTML,/库存未知/);
+  Object.assign(bt.lx,{s7:'54',s14:'30',stock:'否'});
+  await bt.pull();
+  assert.equal(calls,2);
+  assert.match(panel.innerHTML,/配对比较 1/);
+  ctx.fetch=async()=>({ok:false,json:async()=>({error:'模拟失败'})});
+  await bt.pull();
+  assert.match(panel.innerHTML,/模拟失败/);
+  assert.match(panel.innerHTML,/配对比较 1/);
+});
