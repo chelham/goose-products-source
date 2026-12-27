@@ -1,3 +1,4 @@
+import { queryHistory } from './backtest.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,6 +44,7 @@ loadEnv();
 const PORT = Number(process.env.PORT || 3456);
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const dataService = new GooseDataService();
+let historyBusy = false;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -499,6 +501,23 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const result = updateGoalsConfig(body);
       return sendJson(res, 200, result);
+    }
+
+    if (pathname === '/api/backtest/history' && req.method === 'POST') {
+      if (historyBusy) return sendJson(res, 409, {error:'已有回测正在拉取，请稍后重试'});
+      if (!req.headers['content-type']?.startsWith('application/json')) return sendJson(res, 415, {error:'请求格式错误'});
+      const body = await readJsonBody(req);
+      if (historyBusy) return sendJson(res, 409, {error:'已有回测正在拉取，请稍后重试'});
+      historyBusy = true;
+      try {
+        const today = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+        const records = await queryHistory(dataService, body, today);
+        return sendJson(res, 200, {records});
+      } catch (err) {
+        const msg = String(err.message || '');
+        return sendJson(res, 400, {error:/^(日期无效|请选择|请检查|请先|Giga |InGozen )/.test(msg)
+          ? msg : '历史报表请求失败，请检查网页领星授权、权限和日期范围。'});
+      } finally { historyBusy = false; }
     }
 
     if (pathname === '/api/workbench-v4' && req.method === 'GET') {
