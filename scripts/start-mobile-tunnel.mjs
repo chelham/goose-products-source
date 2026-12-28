@@ -33,11 +33,16 @@ function savePasscodeToEnv(pass) {
   process.env.MOBILE_PASSCODE = pass;
 }
 
+const IS_DAEMON = process.argv.includes('--daemon');
+
 async function ensurePasscode() {
   const cur = String(process.env.MOBILE_PASSCODE || '').trim();
   if (cur) return { pass: cur, changed: false };
-  console.log('\n[安全保护] 首次开启外网访问，必须设置一个手机登录口令（电脑本机依然免密）。');
-  let input = await ask('请输入 4~16 位手机访问口令（直接回车将自动生成 6 位数字口令）: ');
+  let input = '';
+  if (!IS_DAEMON) {
+    console.log('\n[安全保护] 首次开启外网访问，必须设置一个手机登录口令（电脑本机依然免密）。');
+    input = await ask('请输入 4~16 位手机访问口令（直接回车将自动生成 6 位数字口令）: ');
+  }
   if (!input) {
     input = String(Math.floor(100000 + Math.random() * 900000));
     console.log(`[已生成随机口令] ${input}`);
@@ -45,6 +50,13 @@ async function ensurePasscode() {
   savePasscodeToEnv(input);
   console.log('[OK] 口令已保存到 .env（下次无需重设，可在 .env 中修改 MOBILE_PASSCODE）。');
   return { pass: input, changed: true };
+}
+
+function stopOldTunnel() {
+  try { if (fs.existsSync(TUNNEL_FILE)) fs.unlinkSync(TUNNEL_FILE); } catch {}
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/IM', 'cloudflared.exe', '/F'], { stdio: 'ignore', windowsHide: true });
+  }
 }
 
 async function isServerAlive() {
@@ -173,7 +185,7 @@ async function downloadCloudflared(sysProxy) {
 
 function copyToClipboard(text) {
   if (process.platform === 'win32') {
-    spawnSync('clip', [], { input: text, encoding: 'utf-8' });
+    spawnSync('clip', [], { input: text, encoding: 'utf-8', windowsHide: true });
   }
 }
 
@@ -182,6 +194,7 @@ async function main() {
   console.log('   GooseOps 5.9 · 手机出门外网访问（HTTPS 加密隧道）');
   console.log('=====================================================');
 
+  stopOldTunnel();
   const { pass, changed } = await ensurePasscode();
   await restartOrStartGooseOps(changed);
 
@@ -214,6 +227,7 @@ async function main() {
   const child = spawn(cfBin, ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--protocol', 'http2', '--no-autoupdate'], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: cfEnv,
+    windowsHide: true,
   });
 
   let announced = false;
