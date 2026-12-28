@@ -37,6 +37,12 @@ import {
   updateSingleMonth,
   updateGoalsConfig,
 } from './goalService.mjs';
+import {
+  buildFbmAnomaliesPayload,
+  getFbmAnomalySummary,
+  syncFbmAnomaliesFromLingxing,
+  updateFbmAnomalyRecord,
+} from './fbmAnomalyTracker.mjs';
 
 loadEnv();
 
@@ -501,6 +507,31 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, result);
     }
 
+    // ==================== FBM Last-Mile Logistics Anomaly Tracker ====================
+    if (pathname === '/api/fbm-anomalies' && req.method === 'GET') {
+      return sendJson(res, 200, buildFbmAnomaliesPayload());
+    }
+
+    if (pathname === '/api/fbm-anomalies/sync' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = await syncFbmAnomaliesFromLingxing(dataService.client, {
+        forceDetail: Boolean(body.forceDetail),
+      });
+      server._wbGzipCache = null;
+      if (!result.ok) {
+        return sendJson(res, 400, { ok: false, error: result.error, ...buildFbmAnomaliesPayload(result.store) });
+      }
+      return sendJson(res, 200, result.payload);
+    }
+
+    if (pathname === '/api/fbm-anomalies/update' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const result = updateFbmAnomalyRecord(body);
+      if (!result.ok) return sendJson(res, 400, result);
+      server._wbGzipCache = null;
+      return sendJson(res, 200, { ok: true, record: result.record, payload: result.payload });
+    }
+
     if (pathname === '/api/workbench-v4' && req.method === 'GET') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
       const [bundle, procurementBoard] = await Promise.all([
@@ -509,6 +540,7 @@ const server = http.createServer(async (req, res) => {
       ]);
       const fStore = loadFreightTracks();
       const opsV4 = loadOpsV4();
+      const fbmAnomalySummary = getFbmAnomalySummary();
       const etagSeed = [
         bundle.generatedAt || '',
         bundle.syncMeta?.version || 0,
@@ -517,6 +549,9 @@ const server = http.createServer(async (req, res) => {
         procurementBoard?.fetchedAt || '',
         Object.keys(procurementBoard?.byKey || {}).length,
         JSON.stringify(opsV4).length,
+        fbmAnomalySummary.lastSyncAt || '',
+        fbmAnomalySummary.counts?.needsAction || 0,
+        fbmAnomalySummary.counts?.activeTotal || 0,
       ].join('|');
       const etag = `W/"wb-${crypto.createHash('md5').update(etagSeed).digest('hex').slice(0, 16)}"`;
       if (!refresh && req.headers['if-none-match'] === etag) {
@@ -539,6 +574,8 @@ const server = http.createServer(async (req, res) => {
           ca: slimSite(bundle.ca),
           opsV4,
           procurementBoard,
+          fbmAnomalySummary,
+          fbmAnomalies: buildFbmAnomaliesPayload(),
           freightMeta: {
             trackedCount: Object.keys(fStore.tracks || {}).length,
             lastSyncAt: fStore.lastSyncAt,
@@ -789,6 +826,37 @@ const server = http.createServer(async (req, res) => {
             p.metrics.tacos,
             p.metrics.returnRate,
             p.diagnosis.restockReason,
+          ])
+        );
+      } else if (type === 'fbm_anomalies') {
+        filename = `fbm-logistics-anomalies-${new Date().toISOString().slice(0, 10)}.csv`;
+        csv = toCsv(
+          ['活跃状态', '领星状态', '智能归类场景', '紧急度', '售后状态', '店铺', '站点', '亚马逊订单号', '买家姓名', '买家邮箱', 'SKU/件数', '订单金额', '物流单号', '渠道', '尾程承运商', '尾程电话', '尾程邮箱', '滞留天数', '所在地点', '下单日', '发货日', '最新轨迹时间', '最新轨迹', '售后备注'],
+          rows.map((r) => [
+            r.activeInLingxing ? '活跃' : '已归档留存',
+            r.lingxingStatusName || '',
+            r.scenarioLabel || '',
+            r.urgency || '',
+            r.handleStatus || '',
+            r.storeName || '',
+            r.site || '',
+            r.platformNo || '',
+            r.buyerName || '',
+            r.buyerEmail || '',
+            (r.items || []).map((it) => `${it.sku || it.msku}×${it.qty || 1}`).join(' / '),
+            r.orderTotalAmount ? `${r.currency || '$'}${r.orderTotalAmount}` : '',
+            r.queryNo || '',
+            `${r.providerName || ''} ${r.channelName || ''}`.trim(),
+            r.lastMileCarrier || '',
+            r.carrierPhone || '',
+            r.carrierEmail || '',
+            r.stayedDays ?? '',
+            r.lastLocation || '',
+            r.purchasedAt || '',
+            r.shippedAt || '',
+            r.lastEventAt || '',
+            r.lastEventDesc || '',
+            r.handleNote || '',
           ])
         );
       }
