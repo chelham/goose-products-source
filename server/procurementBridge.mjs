@@ -3,13 +3,22 @@ import path from 'node:path';
 import { ROOT_DIR } from './env.mjs';
 import { loadConfig, saveConfig } from './configStore.mjs';
 
+let DatabaseSync = null;
+try {
+  const mod = await import('node:sqlite');
+  DatabaseSync = mod.DatabaseSync || null;
+} catch {
+  DatabaseSync = null;
+}
+
 const SNAPSHOT_TTL_MS = 20 * 1000;
-const FETCH_TIMEOUT_MS = 3500;
+const FETCH_TIMEOUT_MS = 10000;
 
 let cachedSnapshot = null;
 let cachedAtMs = 0;
-let cachedBuyerCookie = '';
+let cachedCookie = '';
 let cachedCookieUrl = '';
+let cachedCookieRole = '';
 
 function cleanUrl(u) {
   return String(u || '').trim().replace(/\/+$/, '');
@@ -38,8 +47,9 @@ export function updateProcurementBoardConfig({ url, passcode, autoSync } = {}) {
   saveConfig(cfg);
   cachedSnapshot = null;
   cachedAtMs = 0;
-  cachedBuyerCookie = '';
+  cachedCookie = '';
   cachedCookieUrl = '';
+  cachedCookieRole = '';
   return cfg.procurementBoard;
 }
 
@@ -63,26 +73,31 @@ function extractCookieHeader(res) {
     .join('; ');
 }
 
-async function loginBoardBuyer(url, passcode) {
-  if (!passcode) return '';
-  try {
-    const res = await fetchWithTimeout(`${url}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'buyer', passcode }),
-    });
-    if (!res.ok) return '';
-    const json = await res.json().catch(() => ({}));
-    if (!json.ok) return '';
-    const cookie = extractCookieHeader(res);
-    if (cookie) {
-      cachedBuyerCookie = cookie;
-      cachedCookieUrl = url;
+async function loginBoard(url, passcode, allowViewerFallback = true) {
+  if (!passcode) return { cookie: '', role: '' };
+  const modes = allowViewerFallback ? ['buyer', 'viewer'] : ['buyer'];
+  for (const type of modes) {
+    try {
+      const res = await fetchWithTimeout(`${url}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, passcode }),
+      });
+      if (!res.ok) continue;
+      const json = await res.json().catch(() => ({}));
+      if (!json.ok) continue;
+      const cookie = extractCookieHeader(res);
+      if (cookie) {
+        cachedCookie = cookie;
+        cachedCookieUrl = url;
+        cachedCookieRole = json.role || type;
+        return { cookie, role: cachedCookieRole };
+      }
+    } catch {
+      // try next mode
     }
-    return cookie;
-  } catch {
-    return '';
   }
+  return { cookie: '', role: '' };
 }
 
 function normalizeBoardOrdersToTrackMap(orders = []) {
@@ -123,17 +138,64 @@ function normalizeBoardOrdersToTrackMap(orders = []) {
   return { trackByKey, trackedCount };
 }
 
-function tryReadLocalSiblingBoardDb() {
-  const candidates = [
-    process.env.PROCUREMENT_BOARD_DB_PATH,
-    path.resolve(ROOT_DIR, '..', 'goose-procurement-board', 'data', 'board-db.json'),
-    path.resolve(ROOT_DIR, '..', '采购物流跟进看板', 'data', 'board-db.json'),
-  ].filter(Boolean);
-
-  for (const p of candidates) {
+function loadRawDbFromFile(filePath) {
+  if (!fs.existsSync(filePath)) return null;
+  if (filePath.endsWith('.sqlite')) {
+    if (!DatabaseSync) return null;
+    let conn = null;
     try {
-      if (!fs.existsSync(p)) continue;
-      const db = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      conn = new DatabaseSync(filePath, { readOnly: true });
+      const orders = conn.prepare('SELECT body FROM orders').all().map((r) => JSON.parse(r.body));
+      const poTrack = {};
+      for (const r of conn.prepare('SELECT id, body FROM poTrack').all()) {
+        poTrack[r.id] = JSON.parse(r.body);
+      }
+      let poFetchedAtMs = 0;
+      let poReceiveBySn = {};
+      const metaRow = conn.prepare("SELECT body FROM meta WHERE id='settings'").get();
+      if (metaRow && metaRow.body) {
+        const meta = JSON.parse(metaRow.body);
+        poFetchedAtMs = Number(meta?.cache?.poFetchedAtMs || meta?.poFetchedAtMs || 0);
+        poReceiveBySn = (meta?.cache?.poReceiveBySn && typeof meta.cache.poReceiveBySn === 'object')
+          ? meta.cache.poReceiveBySn
+          : (meta?.poReceiveBySn && typeof meta.poReceiveBySn === 'object' ? meta.poReceiveBySn : {});
+      }
+      return {
+        version: 'v2-sqlite',
+        cache: { orders, poFetchedAtMs, poReceiveBySn },
+        poTrack,
+      };
+    } catch {
+      return null;
+    } finally {
+      try { if (conn) conn.close(); } catch {}
+    }
+  }
+  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  return { ...parsed, version: 'v1-json' };
+}
+
+function tryReadLocalSiblingBoardDb() {
+  const siblingDirs = [
+    'goose-procurement-board-v2',
+    'goose-procurement-board',
+    'goose-procurement-board-codex-board-v2-mobile-cloud',
+    '采购物流跟进看板v2',
+    '采购物流跟进看板',
+    '采购看板v2',
+  ];
+  const candidates = [process.env.PROCUREMENT_BOARD_DB_PATH];
+  for (const dir of siblingDirs) {
+    candidates.push(path.resolve(ROOT_DIR, '..', dir, 'data', 'board.sqlite'));
+  }
+  for (const dir of siblingDirs) {
+    candidates.push(path.resolve(ROOT_DIR, '..', dir, 'data', 'board-db.json'));
+  }
+
+  for (const p of candidates.filter(Boolean)) {
+    try {
+      const db = loadRawDbFromFile(p);
+      if (!db) continue;
       const orders = Array.isArray(db?.cache?.orders) ? db.cache.orders : [];
       const poTrack = db?.poTrack && typeof db.poTrack === 'object' ? db.poTrack : {};
       const poReceiveBySn = db?.cache?.poReceiveBySn && typeof db.cache.poReceiveBySn === 'object' ? db.cache.poReceiveBySn : {};
@@ -236,6 +298,7 @@ function tryReadLocalSiblingBoardDb() {
       return {
         ok: true,
         filePath: p,
+        version: db.version || 'local',
         boardLastSyncAt: db?.cache?.poFetchedAtMs ? new Date(db.cache.poFetchedAtMs).toISOString() : '',
         totalOrders: orders.length,
         trackedCount,
@@ -258,28 +321,30 @@ export async function fetchProcurementBoardSnapshot({ force = false } = {}) {
   if (cfg.url) {
     try {
       const headers = {};
-      if (cachedBuyerCookie && cachedCookieUrl === cfg.url) {
-        headers.Cookie = cachedBuyerCookie;
+      if (cachedCookie && cachedCookieUrl === cfg.url) {
+        headers.Cookie = cachedCookie;
       }
       let res = await fetchWithTimeout(`${cfg.url}/api/board`, { headers });
-      let json = res.ok ? await res.json() : null;
+      let json = res.ok ? await res.json().catch(() => null) : null;
 
-      // If board requires login (e.g. VIEWER_PASSCODE set), authenticate with saved buyer passcode
-      if (json && json.locked && cfg.passcode) {
-        const cookie = await loginBoardBuyer(cfg.url, cfg.passcode);
-        if (cookie) {
-          res = await fetchWithTimeout(`${cfg.url}/api/board`, { headers: { Cookie: cookie } });
-          json = res.ok ? await res.json() : null;
+      // If board requires login (e.g. v2 cloud mode or VIEW_PASSCODE set), authenticate with saved passcode (buyer -> viewer fallback)
+      if ((res.status === 401 || res.status === 403 || (json && json.locked)) && cfg.passcode) {
+        const auth = await loginBoard(cfg.url, cfg.passcode, true);
+        if (auth.cookie) {
+          res = await fetchWithTimeout(`${cfg.url}/api/board`, { headers: { Cookie: auth.cookie } });
+          json = res.ok ? await res.json().catch(() => null) : null;
         }
       }
 
       if (res.ok && json && !json.locked && Array.isArray(json.orders)) {
         const { trackByKey, trackedCount } = normalizeBoardOrdersToTrackMap(json.orders);
+        const role = json.session?.role || cachedCookieRole || '';
         cachedSnapshot = {
           status: {
             connected: true,
             mode: 'http',
             url: cfg.url,
+            role,
             hasPasscode: Boolean(cfg.passcode),
             autoSync: cfg.autoSync,
             lastFetchedAt: new Date().toISOString(),
@@ -294,13 +359,13 @@ export async function fetchProcurementBoardSnapshot({ force = false } = {}) {
         cachedAtMs = Date.now();
         return cachedSnapshot;
       }
-      httpError = json?.locked ? '采购看板需要口令登录，请检查联动口令' : `HTTP ${res.status}`;
+      httpError = json?.locked ? '采购看板 v2 需要口令登录，请点「⚙️ 联动配置」填写采购/查阅口令' : `HTTP ${res.status}`;
     } catch (err) {
       httpError = err?.name === 'AbortError' ? '连接超时（看板未启动或地址不可达）' : (err?.message || '无法连接采购看板');
     }
   }
 
-  // Fallback: read local sibling goose-procurement-board/data/board-db.json if present on same machine
+  // Fallback: read local sibling v2 board.sqlite (or v1 board-db.json) if present on same machine
   const localDb = tryReadLocalSiblingBoardDb();
   if (localDb) {
     cachedSnapshot = {
@@ -308,11 +373,12 @@ export async function fetchProcurementBoardSnapshot({ force = false } = {}) {
         connected: true,
         mode: 'local_file',
         url: cfg.url,
+        role: '',
         hasPasscode: Boolean(cfg.passcode),
         autoSync: cfg.autoSync,
         lastFetchedAt: new Date().toISOString(),
         boardLastSyncAt: localDb.boardLastSyncAt,
-        boardVersion: 'local',
+        boardVersion: localDb.version || 'local',
         totalOrders: localDb.totalOrders,
         trackedCount: localDb.trackedCount,
         error: httpError ? `看板服务未启动（已自动读取本机数据文件）` : '',
@@ -328,6 +394,7 @@ export async function fetchProcurementBoardSnapshot({ force = false } = {}) {
       connected: false,
       mode: 'offline',
       url: cfg.url,
+      role: '',
       hasPasscode: Boolean(cfg.passcode),
       autoSync: cfg.autoSync,
       lastFetchedAt: new Date().toISOString(),
@@ -367,22 +434,25 @@ export async function pushPoUpdateToBoard({ sn, sku, supplier, stage, eta, arriv
   }
 
   try {
-    let cookie = (cachedCookieUrl === cfg.url && cachedBuyerCookie)
-      ? cachedBuyerCookie
-      : await loginBoardBuyer(cfg.url, cfg.passcode);
+    let cookie = (cachedCookieUrl === cfg.url && cachedCookieRole === 'buyer' && cachedCookie)
+      ? cachedCookie
+      : (await loginBoard(cfg.url, cfg.passcode, false)).cookie;
 
     let res = await attempt(cookie);
     if (res.status === 401 || res.status === 403) {
-      cookie = await loginBoardBuyer(cfg.url, cfg.passcode);
-      if (cookie) res = await attempt(cookie);
+      const auth = await loginBoard(cfg.url, cfg.passcode, false);
+      if (auth.cookie) res = await attempt(auth.cookie);
     }
 
     const json = await res.json().catch(() => ({}));
     if (!res.ok || !json.ok) {
+      const readonlyHint = (res.status === 401 || res.status === 403)
+        ? '当前联动口令非采购编辑口令，请在「⚙️ 联动配置」中填入 v2 的采购编辑口令'
+        : (json.error || `看板返回 HTTP ${res.status}`);
       return {
         ok: false,
         offline: false,
-        detail: json.error || `看板返回 HTTP ${res.status}（请检查采购口令）`,
+        detail: readonlyHint,
       };
     }
 

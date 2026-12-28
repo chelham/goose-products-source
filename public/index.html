@@ -3956,28 +3956,32 @@
     function buildProcurementLinkBar() {
       const st = S.pb.status || { connected: false, mode: 'offline', url: 'http://localhost:3500', trackedCount: 0, totalOrders: 0, error: '' };
       const boardUrl = st.url || 'http://localhost:3500';
+      const isV2 = String(st.boardVersion || '').startsWith('2') || String(st.boardVersion || '').indexOf('v2') !== -1;
+      const verLbl = st.boardVersion ? (' v' + String(st.boardVersion).replace(/^v/i, '')) : '';
+      const roleLbl = st.role === 'viewer' ? ' · 只读' : (st.role === 'buyer' ? ' · 读写' : '');
+      const openUrl = (isV2 && window.innerWidth <= 960) ? (boardUrl.replace(/\/+$/, '') + '/mobile.html') : boardUrl;
       let badgeHtml = '';
       if (st.connected && st.mode === 'http') {
         const clk = fmtBoardShortTime(st.lastFetchedAt);
-        badgeHtml = '<span class="tag tag-ok" title="已与独立采购物流看板双向实时联动（两边修改实时互通）">🔗 已实时联动采购看板 · ' + esc(boardUrl.replace(/^https?:\/\//, '')) + '</span>'
+        badgeHtml = '<span class="tag tag-ok" title="已与独立采购物流看板实时联动">🔗 已联动采购看板' + esc(verLbl + roleLbl) + ' · ' + esc(boardUrl.replace(/^https?:\/\//, '')) + '</span>'
           + '<span class="sub tnum">已同步 <b>' + (st.trackedCount || 0) + '</b> 笔进度' + (clk ? (' · ' + clk) : '') + '</span>';
       } else if (st.connected && st.mode === 'local_file') {
-        badgeHtml = '<span class="tag tag-wn" title="独立采购看板服务未启动，当前自动读取本机数据文件（启动看板后可双向实时写入）">🟡 已读本机看板数据（服务未启）</span>'
+        badgeHtml = '<span class="tag tag-wn" title="独立采购看板服务未启动，当前自动读取本机数据文件（启动看板后可双向实时写入）">🟡 已读本机看板数据' + esc(verLbl) + '（服务未启）</span>'
           + '<span class="sub tnum">已加载 <b>' + (st.trackedCount || 0) + '</b> 笔进度</span>';
       } else {
         badgeHtml = '<span class="tag tag-n" title="' + esc(st.error || '独立采购看板未连接') + '">⚪ 独立采购看板未连接</span>'
-          + '<span class="sub">' + esc(st.error || '启动采购看板后点右侧同步即可联动') + '</span>';
+          + '<span class="sub">' + esc(st.error || '启动 v2 看板或点「⚙️ 联动配置」填写云端地址与口令') + '</span>';
       }
 
       const cfgPanel = S.pb.cfgOpen
         ? ('<div class="row-w" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);gap:8px;flex-wrap:wrap">'
-          + '<span class="sub b">采购看板地址：</span>'
-          + '<input id="pbUrlInp" class="ctl" style="width:230px;padding:4px 8px;font-size:12px" value="' + esc(boardUrl) + '" placeholder="http://localhost:3500 或局域网IP" />'
-          + '<span class="sub b">采购口令：</span>'
-          + '<input id="pbPassInp" type="password" class="ctl" style="width:120px;padding:4px 8px;font-size:12px" placeholder="' + (st.hasPasscode ? '已保存(留空不变)' : '默认cg2026') + '" />'
+          + '<span class="sub b">采购看板 v2 地址：</span>'
+          + '<input id="pbUrlInp" class="ctl" style="width:260px;padding:4px 8px;font-size:12px" value="' + esc(boardUrl) + '" placeholder="http://localhost:3500 或 https://云端域名" />'
+          + '<span class="sub b">登录口令：</span>'
+          + '<input id="pbPassInp" type="password" class="ctl" style="width:140px;padding:4px 8px;font-size:12px" placeholder="' + (st.hasPasscode ? '已保存(留空不变)' : '采购口令或查阅口令') + '" />'
           + '<button class="btn btn-sm btn-p" onclick="saveProcurementBoardCfg()">💾 保存并测试联动</button>'
           + '<button class="btn btn-sm btn-ghost" onclick="S.pb.cfgOpen=false;render()">收起</button>'
-          + '<span class="sub">提示：支持填写同事电脑的局域网看板地址（如 http://192.168.x.x:3500）</span></div>')
+          + '<span class="sub">支持 v2 本机 (http://localhost:3500)、局域网 IP 或云端 HTTPS 地址；填采购口令可双向回写，填查阅口令可只读同步</span></div>')
         : '';
 
       return '<div class="card" style="padding:8px 12px;background:' + (st.connected && st.mode === 'http' ? '#F5FBF8' : 'var(--surface)') + ';border-color:' + (st.connected && st.mode === 'http' ? '#ABEFC6' : 'var(--line)') + '">'
@@ -3986,7 +3990,7 @@
         + '<div class="row-w" style="gap:6px">'
         + '<button class="btn btn-sm btn-soft" ' + (S.pb.syncing ? 'disabled' : '') + ' onclick="syncProcurementBoard(false)">' + (S.pb.syncing ? '⏳ 同步中...' : '🔄 同步采购看板') + '</button>'
         + '<button class="btn btn-sm btn-ghost" onclick="S.pb.cfgOpen=!S.pb.cfgOpen;render()">⚙️ 联动配置</button>'
-        + '<a class="btn btn-sm btn-ghost" href="' + esc(boardUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">↗ 打开独立看板</a>'
+        + '<a class="btn btn-sm btn-ghost" href="' + esc(openUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">↗ 打开独立看板</a>'
         + '</div></div>' + cfgPanel + '</div>';
     }
     function openPoDrawer(code) {
