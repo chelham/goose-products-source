@@ -1,0 +1,53 @@
+// The application rebuilds #app on every filter change. Keep navigation feedback
+// independent of its data, requests, and rendering code.
+(() => {
+  'use strict';
+  const app = document.getElementById('app');
+  const side = document.getElementById('sideBar');
+  if (!app || !side) return;
+
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let previousTab;
+  let previousSection;
+
+  function updateNavigation() {
+    const section = side.querySelector('.nav-i.on');
+    const sectionLabel = section?.querySelector('.nav-l')?.textContent;
+    if (section) section.setAttribute('aria-current', 'page');
+    for (const control of side.querySelectorAll('.scope-box .seg-b')) {
+      control.setAttribute('aria-pressed', String(control.classList.contains('on')));
+    }
+
+    const tab = app.querySelector('.hub-tab.on');
+    if (tab) {
+      tab.setAttribute('aria-current', 'page');
+      const strip = tab.parentElement;
+      // Restore the selected tab after the strip is replaced, without scrolling the page.
+      if (strip.scrollWidth > strip.clientWidth) {
+        const fromLeft = tab.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+        strip.scrollLeft += fromLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+      }
+
+      // Start at the old button's location in the new layout. This also works
+      // when badge counts change or the viewport has been resized.
+      const old = strip.children[previousTab];
+      if (old && old !== tab && previousSection === sectionLabel
+          && !reducedMotion.matches) {
+        const before = old.getBoundingClientRect();
+        const after = tab.getBoundingClientRect();
+        if (after.width && Math.abs(before.left - after.left) < strip.clientWidth) {
+          tab.style.setProperty('--go-x', (before.left - after.left) + 'px');
+          tab.style.setProperty('--go-scale', String(before.width / after.width));
+          tab.classList.add('slide');
+        }
+      }
+      previousTab = Array.prototype.indexOf.call(strip.children, tab);
+    } else {
+      previousTab = undefined;
+    }
+    previousSection = sectionLabel;
+  }
+
+  updateNavigation();
+  new MutationObserver(updateNavigation).observe(app, { childList: true });
+})();
