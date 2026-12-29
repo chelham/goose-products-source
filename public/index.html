@@ -144,23 +144,87 @@
     .sdot-in { background: var(--in); }
     .sdot-n { background: #9CA3AF; }
 
-    .cockpit { display: grid; grid-template-columns: minmax(430px, 46%) minmax(0, 54%); gap: 14px; align-items: start; }
+    .cockpit { display: grid; grid-template-columns: minmax(430px, 45%) minmax(0, 55%); gap: 14px; align-items: start; }
     .cockpit-left { display: flex; flex-direction: column; gap: 8px; }
-    .cockpit-right { position: sticky; top: 58px; max-height: calc(100vh - 72px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .cockpit-right { position: sticky; top: 58px; max-height: calc(100vh - 72px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 14px; }
+    .cockpit-right > .card, .cockpit-right > .g2, .cockpit-right > .ck-verdict { flex-shrink: 0; }
     .ck-row { cursor: pointer; transition: background .1s; }
     .ck-row.sel td { background: var(--ac-bg) !important; }
     .ck-row.sel td:first-child { box-shadow: inset 3px 0 0 var(--ac); }
-    .ck-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding: 0 14px; background: var(--surface); }
+    .ck-tabs { display: flex; gap: 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 14px; background: var(--surface); overflow-x: auto; overflow-y: hidden; }
     .ck-tab {
       border: 0; background: transparent; color: var(--ink2); padding: 9px 10px; font-size: 12.5px; font-weight: 500;
-      cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap;
+      cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; flex-shrink: 0;
     }
     .ck-tab:hover { color: var(--ink); }
     .ck-tab.on { color: var(--ac); font-weight: 600; border-bottom-color: var(--ac); }
+    .ck-verdict {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 14px; border-radius: var(--r); border: 1px solid var(--line);
+      background: var(--surface); font-size: 12.5px;
+    }
+    .ck-verdict.v-dg { background: #FEF2F2; border-color: #FECACA; color: #991B1B; }
+    .ck-verdict.v-wn { background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
+    .ck-verdict.v-ok { background: #F0FDF4; border-color: #BBF7D0; color: #166534; }
     .cal28 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+
+    /* Focal hierarchy brief on Today workbench */
+    .focal-wrap { display: flex; flex-direction: column; gap: 8px; }
+    .focal-pri { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .fcard {
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
+      padding: 13px 15px; cursor: pointer; transition: border-color .14s, transform .1s;
+      display: flex; flex-direction: column; gap: 4px; position: relative;
+    }
+    .fcard:hover { border-color: var(--line2); }
+    .fcard.urg-dg { border-left: 3px solid var(--dg); }
+    .fcard.urg-ok { border-left: 3px solid var(--ok); }
+    .fcard.urg-wn { border-left: 3px solid #D97706; }
+    .fcard-k { font-size: 11.5px; color: var(--ink3); font-weight: 500; display: flex; align-items: center; justify-content: space-between; }
+    .fcard-v { font-size: 26px; font-weight: 800; letter-spacing: -.6px; line-height: 1.15; color: var(--ink); }
+    .fcard-s { font-size: 11.5px; color: var(--ink2); }
+    .focal-sec {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
+      padding: 7px 14px; font-size: 12px; color: var(--ink2);
+    }
+    .fsec-items { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .fsec-it { cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 5px; }
+    .fsec-it:hover { background: var(--subtle); color: var(--ink); }
+    .fsec-it b { color: var(--ink); font-size: 13px; }
+
+    /* Expandable SKU thumbnails in shipment tables */
+    .sku-exp-btn {
+      display: inline-flex; align-items: center; gap: 6px; text-align: left;
+      background: transparent; border: 1px solid transparent; border-radius: 6px;
+      padding: 3px 5px; cursor: pointer; color: var(--ink2); font-size: 11.5px; width: 100%;
+      transition: background .12s, border-color .12s;
+    }
+    .sku-exp-btn:hover { background: var(--subtle); border-color: var(--line); color: var(--ink); }
+    .sku-mini-stack { display: inline-flex; align-items: center; flex-shrink: 0; }
+    .sku-mini-stack img, .sku-mini-stack .img-ph {
+      width: 22px !important; height: 22px !important; border-radius: 4px;
+      border: 1.5px solid #fff; margin-left: -6px; box-shadow: 0 0 0 1px rgba(15,23,42,.08);
+    }
+    .sku-mini-stack > *:first-child { margin-left: 0; }
+    .sku-thumb-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 6px; margin-top: 6px; padding: 7px; background: var(--bg);
+      border: 1px solid var(--line); border-radius: 7px;
+    }
+    .sku-thumb-card {
+      display: flex; align-items: center; gap: 6px; padding: 4px 6px;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+      cursor: pointer; transition: border-color .12s; min-width: 0;
+    }
+    .sku-thumb-card:hover { border-color: var(--ac); }
+    .sku-thumb-card .st-m { font-size: 11px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sku-thumb-card .st-q { font-size: 10.5px; color: var(--ink3); }
+
     @media (max-width: 1120px) {
       .cockpit { grid-template-columns: 1fr; }
       .cockpit-right { position: static; max-height: none; }
+      .focal-pri { grid-template-columns: 1fr; }
     }
 
     .gsearch-wrap { position: relative; width: 205px; flex-shrink: 0; }
@@ -1134,8 +1198,11 @@
         d30: filterTermWin(rawTbw.d30 || base.ads),
       };
 
+      // Chronological upcoming holiday/season ordering relative to today (evergreen always last)
+      const sortedSeasons = sortSeasonsUpcoming(base.seasons || []);
+
       return {
-        shop: base.shop, sym: base.sym, dr: base.dr, seasons: base.seasons,
+        shop: base.shop, sym: base.sym, dr: base.dr, seasons: sortedSeasons,
         products: base.products.filter(function (p) { return okO(p.principal); }),
         shipments: (base.shipments || []).filter(function (sh) { return S.owner === 'all' || !sh.owner || okO(sh.owner); }),
         historyShipments: base.historyShipments || [],
@@ -1255,6 +1322,128 @@
         };
         return rank(a) - rank(b) || a.id.localeCompare(b.id);
       });
+    }
+
+    // Chronological upcoming holiday/season ordering relative to today (evergreen always last)
+    const SEASON_CAL_MD = {
+      new_year: [1, 1],
+      winter: [1, 15],
+      valentine: [2, 14],
+      st_patrick: [3, 17],
+      easter: [4, 5],
+      spring: [4, 15],
+      patriotic: [7, 4],
+      summer: [7, 15],
+      back_to_school: [8, 15],
+      fall: [9, 22],
+      halloween: [10, 31],
+      thanksgiving: [11, 26],
+      christmas: [12, 25],
+    };
+    function seasonUpcomingRank(id) {
+      if (!id || id === 'evergreen') return 9999;
+      const md = SEASON_CAL_MD[id];
+      if (!md) return 9000;
+      const now = new Date();
+      const y = now.getFullYear();
+      const todayMs = Date.UTC(y, now.getMonth(), now.getDate());
+      let targetMs = Date.UTC(y, md[0] - 1, md[1]);
+      // Treat holidays within last 3 days as still current; otherwise wrap to next year
+      if (targetMs < todayMs - 3 * 86400000) targetMs = Date.UTC(y + 1, md[0] - 1, md[1]);
+      return Math.round((targetMs - todayMs) / 86400000);
+    }
+    function sortSeasonsUpcoming(list, getId) {
+      const fn = getId || function (x) { return x && x.id; };
+      return (list || []).slice().sort(function (a, b) {
+        const ra = seasonUpcomingRank(fn(a));
+        const rb = seasonUpcomingRank(fn(b));
+        return ra - rb || String(fn(a) || '').localeCompare(String(fn(b) || ''));
+      });
+    }
+
+    // Click-to-expand product thumbnails for shipment SKU lists (preserves scroll position)
+    function toggleShipSkuExpand(key) {
+      if (!S.expShipSkus) S.expShipSkus = {};
+      S.expShipSkus[key] = !S.expShipSkus[key];
+      const wy = window.scrollY;
+      const scrollers = Array.prototype.slice.call(document.querySelectorAll('.tw')).map(function (el) { return el.scrollTop; });
+      render();
+      window.scrollTo(0, wy);
+      Array.prototype.slice.call(document.querySelectorAll('.tw')).forEach(function (el, idx) {
+        if (scrollers[idx] != null) el.scrollTop = scrollers[idx];
+      });
+    }
+    function openSkuDeskByAsin(asin, model) {
+      const d = getData();
+      if (d && Array.isArray(d.products)) {
+        const mKey = extractModelKey(model || '');
+        const hit = d.products.find(function (p) { return asin && p.asin === asin; })
+          || (mKey ? d.products.find(function (p) { return extractModelKey(p.model || p.msku) === mKey; }) : null);
+        if (hit) {
+          S.skuDesk.selKey = hit.store + ':' + hit.site + ':' + hit.asin;
+          S.skuDesk.tab = 'stock';
+          goTab('sku_desk');
+          return;
+        }
+      }
+      if (model) { S.skuDesk.q = model; goTab('sku_desk'); }
+    }
+    function renderShipSkuExpand(sh, ctxPrefix) {
+      const skus = Array.isArray(sh.skus) ? sh.skus : [];
+      if (!skus.length) return '<span class="sub">—</span>';
+      const expKey = (ctxPrefix || 'sh') + '_' + sh.id;
+      const isOpen = Boolean(S.expShipSkus && S.expShipSkus[expKey]);
+      const miniThumbs = skus.slice(0, 3).map(function (k) {
+        return imgT(k.asin, 22);
+      }).join('');
+      const previewTxt = skus.slice(0, 3).map(function (k) {
+        return (k.model || k.msku) + '×' + (k.qty || 0);
+      }).join(' · ') + (skus.length > 3 ? (' 等' + skus.length + '款') : '');
+      let html = '<button type="button" class="sku-exp-btn" onclick="event.stopPropagation();toggleShipSkuExpand(\'' + jsq(expKey) + '\')" title="点击展开/收起产品略缩图">'
+        + '<span class="sku-mini-stack">' + miniThumbs + '</span>'
+        + '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(previewTxt) + '</span>'
+        + '<span style="font-size:10px;color:var(--ink3);flex-shrink:0">' + (isOpen ? '▴' : '▾ 图') + '</span>'
+        + '</button>';
+      if (isOpen) {
+        html += '<div class="sku-thumb-grid">'
+          + skus.map(function (k) {
+            const qtyTxt = k.rc != null && sh.isHistory ? ('收 ' + k.rc + ' / 发 ' + (k.qty || 0)) : ('×' + (k.qty || 0) + ' 件');
+            return '<div class="sku-thumb-card" onclick="event.stopPropagation();openSkuDeskByAsin(\'' + jsq(k.asin || '') + '\',\'' + jsq(k.model || k.msku || '') + '\')" title="点击在单品决策台查看 ' + esc(k.model || k.msku) + '">'
+              + imgT(k.asin, 38)
+              + '<div style="min-width:0;flex:1"><div class="st-m">' + esc(k.model || k.msku) + '</div><div class="st-q tnum">' + esc(qtyTxt) + '</div></div>'
+              + '</div>';
+          }).join('')
+          + '</div>';
+      }
+      return html;
+    }
+
+    // Detect shipments Lingxing marked as arrived/received within the last 24h before viewing
+    function getRecent24hReceipts(d) {
+      const now = Date.now();
+      const list = Array.isArray(d && d.historyShipments) ? d.historyShipments : [];
+      const out = [];
+      list.forEach(function (sh) {
+        const recMs = Number(sh.receivingAtMs || 0);
+        const modMs = Number(sh.gmtModifiedMs || 0);
+        const recHrs = recMs > 0 ? (now - recMs) / 3600000 : 9999;
+        const modHrs = modMs > 0 ? (now - modMs) / 3600000 : 9999;
+        const isArr24 = recMs > 0 && recHrs >= -1 && recHrs <= 24;
+        const isRecvUpd24 = !isArr24 && sh.st === 'RECEIVING' && modMs > 0 && modHrs >= -1 && modHrs <= 24 && (recHrs <= 72 || Number(sh.totalRecv || 0) > 0);
+        if (isArr24 || isRecvUpd24) {
+          out.push(Object.assign({}, sh, {
+            isArrived24h: isArr24,
+            isRecvUpdated24h: isRecvUpd24,
+            recHoursAgo: recMs > 0 ? Math.max(0, Math.round(recHrs * 10) / 10) : null,
+            modHoursAgo: modMs > 0 ? Math.max(0, Math.round(modHrs * 10) / 10) : null,
+          }));
+        }
+      });
+      out.sort(function (a, b) {
+        return (b.isArrived24h ? 1 : 0) - (a.isArrived24h ? 1 : 0)
+          || (b.receivingAtMs || b.gmtModifiedMs || 0) - (a.receivingAtMs || a.gmtModifiedMs || 0);
+      });
+      return out;
     }
 
     function computeSignals(d) {
@@ -1551,7 +1740,7 @@
       const profAbnSet = new Set((sig.profAbn.d7 || []).map(function (x) { return x.p.store + ':' + x.p.site + ':' + x.p.asin; }));
       const adAbnSet = new Set((sig.abnAsins || []).map(function (x) { return x.site + ':' + x.asin; }));
 
-      // Map ads.byAsin by site:asin for instant ACoS / break-even / campaigns lookup
+      // Map ads.byAsin by site:asin for instant ACoS / break-even / ad groups lookup
       const adByKey = {};
       ((d.ads && d.ads.byAsin) || []).forEach(function (a) {
         adByKey[a.site + ':' + a.asin] = a;
@@ -1574,14 +1763,15 @@
         return { p: p, key: key, pc: pc, dos: dos, adObj: adObj, adj7: adj7, adj14: adj14, adj30: adj30, isPace: isPace, isProf: isProf, isAd: isAd, hasFbm: hasFbm, urgScore: urgScore };
       });
 
-      const seaOpts = [];
+      const seaOptsRaw = [];
       const seaSeen = {};
       allRows.forEach(function (r) {
         if (r.p.seasonId && !seaSeen[r.p.seasonId]) {
           seaSeen[r.p.seasonId] = 1;
-          seaOpts.push([r.p.seasonId, r.p.seasonName]);
+          seaOptsRaw.push([r.p.seasonId, r.p.seasonName]);
         }
       });
+      const seaOpts = sortSeasonsUpcoming(seaOptsRaw, function (s) { return s[0]; });
 
       const rows = allRows.filter(function (r) {
         const p = r.p;
@@ -1617,7 +1807,7 @@
         + '<div class="row-w" style="gap:6px">'
         + '<input class="ctl" data-fk="sd_q" style="flex:1;min-width:120px" placeholder="搜款号 / ASIN / 标题..." value="' + esc(sd.q) + '" oncompositionstart="window._ime=true" oncompositionend="window._ime=false;S.skuDesk.q=this.value;render()" oninput="onSearchInp(function(){S.skuDesk.q=event.target.value})" />'
         + '<select class="ctl" style="padding:5px 7px" onchange="S.skuDesk.sea=this.value;render()">'
-        + '<option value="all"' + (sd.sea === 'all' ? ' selected' : '') + '>全部季节</option>'
+        + '<option value="all"' + (sd.sea === 'all' ? ' selected' : '') + '>全部季节 (按临近排)</option>'
         + seaOpts.map(function (s) { return '<option value="' + esc(s[0]) + '"' + (sd.sea === s[0] ? ' selected' : '') + '>' + esc(s[1]) + '</option>'; }).join('')
         + '</select>'
         + '<select class="ctl" style="padding:5px 7px" onchange="S.skuDesk.sort=this.value;render()">'
@@ -1681,27 +1871,83 @@
         const beAcos = (ao && ao.be) || (p.w.d30 && p.w.d30.preM) || 25;
         const mKey = extractModelKey(p.model || p.msku);
         const ledRow = (DATA && Array.isArray(DATA.inventoryLedger))
-          ? DATA.inventoryLedger.find(function (x) { return extractModelKey(x.model || x.sku) === mKey; })
+          ? DATA.inventoryLedger.find(function (x) {
+            return extractModelKey(x.code || x.msku || x.pickSku) === mKey || (x.asin && x.asin === p.asin);
+          })
           : null;
         const skuShips = (d.shipments || []).filter(function (sh) {
           return (sh.asin === p.asin || extractModelKey(sh.msku || sh.sku) === mKey) && (!sh.site || sh.site === p.site);
         });
-        const skuAgs = (ao && Array.isArray(ao.ags) ? ao.ags : []).slice().sort(function (a, b) { return (b.spn || 0) - (a.spn || 0); });
+        // Fix: dataService exports ao.groups (not ao.ags!), plus merge matching campaigns (for InGozen / shared campaigns)
+        const rawGroups = (ao && Array.isArray(ao.groups) ? ao.groups : (ao && Array.isArray(ao.ags) ? ao.ags : [])).slice();
+        const seenCids = new Set(rawGroups.map(function (g) { return String(g.cid || '') + ':' + String(g.agid || g.gn || ''); }));
+        const seenCampIds = new Set(rawGroups.map(function (g) { return String(g.cid || ''); }).filter(Boolean));
+        const matchedCamps = ((d.ads && d.ads.campaigns) || []).filter(function (c) {
+          if (c.site && c.site !== p.site) return false;
+          if (seenCampIds.has(String(c.id || ''))) return false;
+          const asins = Array.isArray(c.asins) ? c.asins : [];
+          if (asins.indexOf(p.asin) !== -1) return true;
+          const cnUp = String(c.name || '').toUpperCase();
+          return mKey && mKey.length >= 4 && cnUp.indexOf(mKey) !== -1;
+        });
+        matchedCamps.forEach(function (c) {
+          const w = (c.w && (c.w.d30 || c.w.d7)) || {};
+          const k = String(c.id || '') + ':camp';
+          if (seenCids.has(k)) return;
+          seenCids.add(k);
+          rawGroups.push({
+            cid: c.id || '', agid: '',
+            cn: c.name || '', gn: c.store === 'InGozen' ? 'InGozen 活动' : '关联活动',
+            tt: c.tt || c.sp || 'SP', oob: Boolean(c.dg && c.dg.d7 && c.dg.d7.status === 'budget_capped'),
+            cl: w.clicks || 0, spn: w.spends || 0, cpc: w.cpc || 0, ord: w.orders || 0, cvr: w.cvr || 0, acos: w.acos || 0,
+          });
+        });
+        const skuAgs = rawGroups.sort(function (a, b) { return (b.spn || 0) - (a.spn || 0); });
         const skuLogs = (S.ops.tasks || []).filter(function (t) { return taskMatchesSku(t, p); });
 
-        // Cockpit header
-        const headCard = '<div class="card" style="overflow:hidden">'
+        // Focal 1-line priority verdict banner
+        let vCls = 'v-ok', vTitle = '经营健康', vDesc = '近7d毛利 ' + sel.adj7.om + '% · 可售 ' + p.avail + ' 件 · 维持当前节奏即可', vAct = '';
+        if (sel.isPace && pc.gap) {
+          vCls = 'v-dg';
+          vTitle = '首要动作：控速防断货';
+          vDesc = pc.plbl + '，下一批 ' + (pc.etaMD || '在途') + ' 到货前建议控速 ≤ ' + pc.safeV + ' 件/天 (降速 ' + pc.slow + '%)';
+          vAct = '<button class="btn btn-sm" onclick="S.skuDesk.tab=\'stock\';render()">看28天推演</button>';
+        } else if (sel.isProf && sel.adj7.om < 0) {
+          vCls = 'v-dg';
+          vTitle = '首要动作：7d 亏损止血';
+          vDesc = '近7d净毛利 ' + sel.adj7.om + '% (' + fM0(sel.adj7.op, p.sym) + ')，优先查高耗低效词与售价/FBM运费';
+          vAct = '<button class="btn btn-sm" onclick="S.skuDesk.tab=\'ads\';render()">查 ' + skuAgs.length + ' 个广告组</button>';
+        } else if (sel.isAd && ao && ao.acos > beAcos) {
+          vCls = 'v-wn';
+          vTitle = '首要动作：压降广告 ACoS';
+          vDesc = '近30d ACoS ' + ao.acos + '% > 盈亏线 ' + beAcos + '%，待否 ' + ((ao.negs || []).length) + ' 词 / 可拓 ' + ((ao.harvs || []).length) + ' 词';
+          vAct = '<button class="btn btn-sm" onclick="S.skuDesk.tab=\'ads\';render()">看广告组与词</button>';
+        } else if (sel.isPace) {
+          vCls = 'v-wn';
+          vTitle = '关注库存：' + pc.plbl;
+          vDesc = '当前可售 ' + p.avail + ' 件 (日销 ' + pc.vel + ')，在途 ' + p.inb + ' 件，请确认补货衔接';
+          vAct = '<button class="btn btn-sm" onclick="S.skuDesk.tab=\'stock\';render()">看库存明细</button>';
+        } else if (sel.isProf) {
+          vCls = 'v-wn';
+          vTitle = '利润偏低提醒';
+          vDesc = '近7d净毛利率 ' + sel.adj7.om + '% (30d ' + sel.adj30.om + '%)，建议检查广告占比与折扣';
+          vAct = '<button class="btn btn-sm" onclick="S.skuDesk.tab=\'ads\';render()">看广告</button>';
+        }
+        const verdictBar = '<div class="ck-verdict ' + vCls + '">'
+          + '<div style="min-width:0"><b>' + esc(vTitle) + '</b><span style="margin-left:8px;opacity:.9">' + esc(vDesc) + '</span></div>'
+          + (vAct ? '<div style="flex-shrink:0">' + vAct + '</div>' : '')
+          + '</div>';
+
+        // Cockpit header (NO overflow:hidden clipping .ck-tabs!)
+        const headCard = '<div class="card">'
           + '<div class="c-pad" style="padding:12px 14px">'
           + '<div style="display:flex;align-items:flex-start;gap:12px">'
-          + '<div style="cursor:zoom-in" onclick="openLb(\'' + p.asin + '\')">' + imgT(p.asin, 56, !p.hasMainImg) + '</div>'
+          + '<div style="cursor:zoom-in;flex-shrink:0" onclick="openLb(\'' + p.asin + '\')">' + imgT(p.asin, 56, !p.hasMainImg) + '</div>'
           + '<div style="flex:1;min-width:0">'
           + '<div class="row-b" style="gap:6px">'
           + '<div class="row-w" style="gap:5px"><b style="font-size:15px">' + esc(p.msku) + '</b>'
           + '<span class="tag tag-n">' + esc(p.store + ' · ' + p.site) + '</span>'
           + '<span class="tag tag-ac">' + esc(p.seasonName) + '</span>'
-          + (sel.isPace ? '<span class="tag tag-dg">需控速</span>' : '')
-          + (sel.isProf ? '<span class="tag tag-wn">利润异常</span>' : '')
-          + (sel.isAd ? '<span class="tag tag-in">广告超标</span>' : '')
           + '</div>'
           + '<div class="row-w" style="gap:5px">'
           + '<button class="btn btn-sm" onclick="copyTxt(\'' + jsq(p.asin) + '\',\'ASIN\')">' + esc(p.asin) + '</button>'
@@ -1746,46 +1992,63 @@
             + (g.advice ? ('<div class="sub" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);color:var(--ink2)">' + esc(g.advice) + '</div>') : '')
             + '</div>'
             + '<div class="g2">'
-            + '<div class="card c-pad"><div class="sub">库存与控速状态</div><div class="row-b" style="margin-top:4px"><b style="font-size:15px" class="tnum ' + (pc.gap ? 'td' : '') + '">' + esc(pc.plbl) + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'stock\';render()">看28天明细 →</button></div>'
+            + '<div class="card c-pad"><div class="sub">库存与控速状态</div><div class="row-b" style="margin-top:4px"><b style="font-size:16px" class="tnum ' + (pc.gap ? 'td' : '') + '">' + esc(pc.plbl) + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'stock\';render()">看28天明细 →</button></div>'
             + '<div class="sub" style="margin-top:4px">FBA可售 <b>' + p.avail + '</b> · 调拨 ' + (p.fcRes || 0) + ' · 在途 <b>' + p.inb + '</b>' + (pc.gap ? (' · <b class="td">建议控速 ≤ ' + pc.safeV + '/天</b>') : '') + '</div></div>'
-            + '<div class="card c-pad"><div class="sub">广告效率（近30d ACoS / 7d 花费）</div><div class="row-b" style="margin-top:4px"><b style="font-size:15px" class="tnum ' + (sel.isAd ? 'td' : 'tok') + '">ACoS ' + (ao && ao.acos > 0 ? (ao.acos + '%') : '—') + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'ads\';render()">看 ' + skuAgs.length + ' 个广告组 →</button></div>'
+            + '<div class="card c-pad"><div class="sub">广告效率（近30d ACoS / 7d 花费）</div><div class="row-b" style="margin-top:4px"><b style="font-size:16px" class="tnum ' + (sel.isAd ? 'td' : 'tok') + '">ACoS ' + (ao && ao.acos > 0 ? (ao.acos + '%') : '—') + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'ads\';render()">看 ' + skuAgs.length + ' 个广告组 →</button></div>'
             + '<div class="sub" style="margin-top:4px">7d 花费 <b>' + fM(p.w.d7.spn || 0, p.sym) + '</b> · 盈亏红线 ' + beAcos + '% · 待否 ' + ((ao && ao.negs ? ao.negs.length : 0)) + ' 词 / 可拓 ' + ((ao && ao.harvs ? ao.harvs.length : 0)) + ' 词</div></div>'
             + '</div>';
         } else if (sd.tab === 'stock') {
-          const days28 = (pc.days || []).slice(0, 28);
+          const days28 = (pc.tl || []).slice(0, 28);
+          const cnVal = ledRow ? ((ledRow.localTotal || 0) + ' / ' + (ledRow.waitQty || 0)) : '—';
+          const cnSub = ledRow && ledRow.localLock > 0 ? ('含锁 ' + ledRow.localLock) : (ledRow ? (ledRow.warehouse || '国内仓') : '未匹配台账');
           bodyHtml = '<div class="card c-pad">'
             + '<div class="g4 tnum" style="margin-bottom:10px">'
             + '<div class="stat-box"><div class="l">FBA 可售</div><div class="v">' + p.avail + '</div></div>'
             + '<div class="stat-box"><div class="l">FC 调拨/预留</div><div class="v">' + (p.fcRes || 0) + '</div></div>'
             + '<div class="stat-box"><div class="l">FBA 真在途</div><div class="v tt">' + p.inb + '</div></div>'
-            + '<div class="stat-box"><div class="l">国内仓 / 采购待到</div><div class="v">' + (ledRow ? ((ledRow.cnStock || 0) + ' / ' + (ledRow.poWait || 0)) : '—') + '</div></div>'
+            + '<div class="stat-box"><div class="l">国内仓 / 采购待到</div><div class="v">' + cnVal + '</div><div class="sub" style="font-size:10px">' + esc(cnSub) + '</div></div>'
             + '</div>'
             + '<div class="row-b" style="margin-bottom:6px"><b style="font-size:12.5px">未来 28 天逐日库存推演（按日销 ' + pc.vel + ' 件）</b>'
             + '<button class="btn btn-sm btn-ghost" onclick="jumpPacingSku(\'' + jsq(p.model || p.msku) + '\')">看完整50天矩阵 →</button></div>'
             + (days28.length ? ('<div class="cal28 tnum">' + days28.map(function (dy) {
-              const cls = dy.arr > 0 ? 'arr' : (dy.stock <= 0 ? 'out' : (dy.stock <= Math.ceil(pc.vel * 5) ? 'warn' : ''));
-              return '<div class="cal-d ' + cls + '"><div class="cal-dt">' + esc(dy.md) + '</div><div class="cal-v">' + dy.stock + '</div>' + (dy.arr > 0 ? ('<div class="cal-in">+' + dy.arr + '</div>') : '') + '</div>';
+              const cls = dy.inc > 0 ? 'arr' : (dy.stock <= 0 ? 'out' : (dy.stock <= Math.ceil(pc.vel * 5) ? 'warn' : ''));
+              return '<div class="cal-d ' + cls + '"><div class="cal-dt">' + esc(dy.md) + '</div><div class="cal-v">' + dy.stock + '</div>' + (dy.inc > 0 ? ('<div class="cal-in">+' + dy.inc + '</div>') : '') + '</div>';
             }).join('') + '</div>') : '<div class="sub">暂无推演数据</div>')
             + '</div>'
             + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>在途货件明细 (' + skuShips.length + ')</h2><button class="btn btn-sm btn-ghost" onclick="jumpFreightSku(\'' + jsq(p.model || p.msku) + '\',\'' + jsq(p.store) + '\')">货代轨迹 →</button></div>'
             + (skuShips.length ? ('<div class="tw"><table class="ct"><thead><tr><th>货件号</th><th>状态</th><th style="text-align:right">数量</th><th>预计到仓</th></tr></thead><tbody>'
               + skuShips.map(function (sh) {
-                return '<tr><td style="font-family:monospace;font-size:12px">' + esc(sh.id || sh.shipmentId) + '</td><td>' + esc(sh.status || 'IN_TRANSIT') + '</td><td class="tnum" style="text-align:right"><b>' + (sh.qty || sh.rem || 0) + '</b></td><td class="tnum">' + esc(sh.etaDate || '—') + '</td></tr>';
+                return '<tr><td style="font-family:monospace;font-size:12px">' + esc(sh.id || sh.shipmentId) + '</td><td>' + esc(sh.st || sh.status || 'IN_TRANSIT') + '</td><td class="tnum" style="text-align:right"><b>' + (sh.qty || sh.rem || 0) + '</b></td><td class="tnum">' + esc(sh.etaDate || '—') + '</td></tr>';
               }).join('') + '</tbody></table></div>') : '<div class="c-pad sub">当前无未签收 FBA 在途货件</div>')
             + '</div>';
         } else if (sd.tab === 'ads') {
+          const negs = (ao && Array.isArray(ao.negs)) ? ao.negs : [];
+          const harvs = (ao && Array.isArray(ao.harvs)) ? ao.harvs : [];
           bodyHtml = '<div class="card" style="overflow:hidden"><div class="c-head"><h2>关联广告组 (' + skuAgs.length + ' · 盈亏线 ' + beAcos + '%)</h2><button class="btn btn-sm btn-soft" onclick="jumpAsin(\'' + p.site + ':' + p.asin + '\',\'' + jsq(p.model || p.msku) + '\')">进广告中心否词/拓词 →</button></div>'
             + (skuAgs.length ? ('<div class="tw"><table class="ct"><thead><tr><th>活动 / 广告组</th><th style="text-align:right">点击</th><th style="text-align:right">花费</th><th style="text-align:right">订单</th><th style="text-align:right">CVR</th><th style="text-align:right">ACoS</th></tr></thead><tbody>'
               + skuAgs.slice(0, 20).map(function (c) {
                 const over = c.acos > beAcos || (c.spn >= 12 && c.ord === 0);
-                return '<tr><td style="max-width:240px;white-space:normal;font-size:12px"><div>' + esc(c.cn || c.gn) + '</div><div class="sub">' + esc((c.tt || '') + (c.oob ? ' · 预算不足' : '')) + '</div></td>'
+                return '<tr><td style="max-width:240px;white-space:normal;font-size:12px"><div><b>' + esc(c.cn || c.gn) + '</b></div><div class="sub">' + esc((c.gn && c.cn && c.gn !== c.cn ? (c.gn + ' · ') : '') + (c.tt || '') + (c.oob ? ' · 预算不足' : '')) + '</div></td>'
                   + '<td class="tnum" style="text-align:right">' + (c.cl || 0) + '</td>'
                   + '<td class="tnum" style="text-align:right">' + fM(c.spn || 0, p.sym) + '</td>'
                   + '<td class="tnum" style="text-align:right"><b>' + (c.ord || 0) + '</b></td>'
                   + '<td class="tnum" style="text-align:right">' + (c.cvr || 0) + '%</td>'
                   + '<td class="tnum" style="text-align:right"><span class="' + (over ? 'td b' : 'tok') + '">' + (c.acos > 0 && c.acos < 900 ? (c.acos + '%') : (c.spn > 0 ? '0单' : '—')) + '</span></td></tr>';
-              }).join('') + '</tbody></table></div>') : '<div class="c-pad empty"><b>未匹配到独立广告组</b>点右上角进广告中心查看共享活动。</div>')
-            + '</div>';
+              }).join('') + '</tbody></table></div>') : '<div class="c-pad empty"><b>近30天暂无关联广告组</b>点右上角进广告中心查看共享活动。</div>')
+            + '</div>'
+            + ((negs.length || harvs.length)
+              ? ('<div class="g2">'
+                + '<div class="card c-pad"><div class="row-b" style="margin-bottom:6px"><b style="font-size:12.5px">待否搜索词 (' + negs.length + ')</b><span class="sub">按花费排序</span></div>'
+                + (negs.length ? negs.slice(0, 6).map(function (t) {
+                  return '<div class="row-b" style="padding:4px 0;border-bottom:1px solid var(--line);font-size:11.5px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:66%" title="' + esc(t.q) + '">' + esc(t.q) + '</span><span class="tnum td">' + fM(t.spn, p.sym) + ' · ' + (t.ord || 0) + '单</span></div>';
+                }).join('') : '<div class="sub">暂无待否词</div>')
+                + '</div>'
+                + '<div class="card c-pad"><div class="row-b" style="margin-bottom:6px"><b style="font-size:12.5px">可拓精准词 (' + harvs.length + ')</b><span class="sub">高转化词</span></div>'
+                + (harvs.length ? harvs.slice(0, 6).map(function (t) {
+                  return '<div class="row-b" style="padding:4px 0;border-bottom:1px solid var(--line);font-size:11.5px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:66%" title="' + esc(t.q) + '">' + esc(t.q) + '</span><span class="tnum tok">' + (t.ord || 0) + '单 · ' + (t.acos || 0) + '%</span></div>';
+                }).join('') : '<div class="sub">暂无可拓词</div>')
+                + '</div></div>')
+              : '');
         } else {
           bodyHtml = '<div class="card c-pad">'
             + '<div class="b" style="font-size:12.5px;margin-bottom:8px">快速记录本次调优（自动拍下当前销量 / CVR / 毛利 / 可售基线）</div>'
@@ -1807,7 +2070,7 @@
             }).join('') + '</div>') : '<div class="c-pad empty"><b>暂无历史调优记录</b>在上方输入一句操作内容，即可开始追踪该品调整前后的数据变化。</div>')
             + '</div>';
         }
-        rightPane = headCard + bodyHtml;
+        rightPane = headCard + verdictBar + bodyHtml;
       }
 
       return '<div class="cockpit"><div class="cockpit-left">' + toolbar + leftTable + '</div><div class="cockpit-right">' + rightPane + '</div></div>';
@@ -1820,50 +2083,98 @@
       const groupedShips = groupShipmentsById(d.shipments);
       const arriving3 = groupedShips.filter(function (s) { return s.isArriving3; });
       const todayArrCnt = arriving3.filter(function (s) { return s.isTodayEta; }).length;
-
+      const recent24 = getRecent24hReceipts(d);
+      const arrived24Cnt = recent24.filter(function (s) { return s.isArrived24h; }).length;
+      const recvUpd24Cnt = recent24.length - arrived24Cnt;
       const fbmNeedCnt = getFbmNeedActionCount();
-      const brief = '<div class="brief"><div class="brief-stats">'
-        + '<div class="bstat" onclick="S.pMode=\'freight\';S.frFil=\'arriving3\';goTab(\'pacing\')"><div class="bstat-l">近3天货件到货</div><div class="bstat-v tnum ' + (todayArrCnt > 0 ? 'td' : 'tw') + '">' + arriving3.length + '<span class="sub" style="margin-left:3px">票' + (todayArrCnt > 0 ? (' · 今日' + todayArrCnt) : '') + '</span></div></div>'
-        + '<div class="bstat" onclick="goTab(\'fbm_anomaly\')"><div class="bstat-l">FBM 尾程异常</div><div class="bstat-v tnum ' + (fbmNeedCnt > 0 ? 'td' : 'tok') + '">' + fbmNeedCnt + '<span class="sub" style="margin-left:3px">单待售后</span></div></div>'
-        + '<div class="bstat" onclick="goTab(\'pacing\')"><div class="bstat-l">需控速 SKU</div><div class="bstat-v tnum td">' + sig.paceUrg.length + '<span class="sub" style="margin-left:3px">款</span></div></div>'
-        + '<div class="bstat" onclick="S.anWin=\'d7\';goTab(\'anomaly\')"><div class="bstat-l">7d 利润异常</div><div class="bstat-v tnum td">' + sig.profAbn.d7.length + '<span class="sub" style="margin-left:3px">款</span></div></div>'
-        + '<div class="bstat" onclick="S.adView=\'product\';goTab(\'ads\')"><div class="bstat-l">广告异常产品</div><div class="bstat-v tnum tw">' + sig.abnAsins.length + '<span class="sub" style="margin-left:3px">款</span></div></div>'
-        + '<div class="bstat" onclick="S.lScope=\'need_img\';goTab(\'listing\')"><div class="bstat-l">待补主图新品</div><div class="bstat-v tnum tw">' + sig.imgSprint.length + '<span class="sub" style="margin-left:3px">款</span></div></div>'
-        + '<div class="bstat" onclick="goTab(\'daily\')"><div class="bstat-l">未完成复盘</div><div class="bstat-v tnum tt">' + sig.openTasks.length + '<span class="sub" style="margin-left:3px">条</span></div></div>'
-        + '</div><div class="row-w"><span class="sub">今日已处理 <b class="tok tnum">' + doneCnt + '</b> 项</span><button class="btn btn-soft btn-sm" onclick="goTab(\'sku_desk\')">进单品决策台</button><button class="btn btn-p btn-sm" onclick="goTab(\'daily\')">记复盘</button></div></div>';
 
-      // 0. 3-Day FBA Shipment Arrival Reminder (Strictly confirmed EDD <= 3d or unsynced IN_TRANSIT <= 3d; Today strictly RED!)
-      const sArr3 = '<div class="card" style="' + (todayArrCnt > 0 ? 'border-color:#FCA5A5;' : '') + 'overflow:hidden"><div class="c-head" style="' + (todayArrCnt > 0 ? 'background:#FEF2F2;' : '') + '">'
-        + '<h2>🚚 近 3 天 FBA 货件到货提醒 <span class="sub">(仅含确认预约交仓/临近到仓货件 · 已排除刚发货/海运/火车在途 · 共 ' + arriving3.length + ' 票' + (todayArrCnt > 0 ? (' · <b class="td">🔴 今日到货 ' + todayArrCnt + ' 票</b>') : '') + ')</span></h2>'
-        + '<div class="row-w">'
-        + '<button class="btn btn-sm btn-soft" onclick="S.pMode=\'freight\';S.frFil=\'arriving3\';goTab(\'pacing\')">🚛 进 YT/NZ 物流信息跟进 →</button>'
+      // 2-tier Focal Hierarchy: 3 primary urgent focus cards + 1 quiet secondary bar
+      const brief = '<div class="focal-wrap">'
+        + '<div class="focal-pri">'
+        + '<div class="fcard ' + (todayArrCnt > 0 ? 'urg-dg' : (recent24.length > 0 ? 'urg-ok' : 'urg-wn')) + '" onclick="S.pMode=\'freight\';S.frFil=\'' + (arriving3.length ? 'arriving3' : 'all') + '\';goTab(\'pacing\')">'
+        + '<div class="fcard-k"><span>FBA 实际入库 &amp; 近3天到货</span>' + (recent24.length > 0 ? ('<span class="tag tag-ok">24h入库 ' + recent24.length + ' 票</span>') : '<span class="tag tag-n">24h入库 0</span>') + '</div>'
+        + '<div class="fcard-v tnum">' + arriving3.length + '<span class="sub" style="font-size:13px;font-weight:500;margin-left:5px">票待到仓' + (todayArrCnt > 0 ? (' · <b class="td">今日 ' + todayArrCnt + '</b>') : '') + '</span></div>'
+        + '<div class="fcard-s">' + (arrived24Cnt > 0 ? ('领星前24h实际到仓 ' + arrived24Cnt + ' 票，请核对上架') : (recvUpd24Cnt > 0 ? ('前24h有 ' + recvUpd24Cnt + ' 票持续接收上架中') : '点击查看 YT/NZ 物流轨迹与入库状态')) + '</div>'
+        + '</div>'
+        + '<div class="fcard ' + ((sig.paceUrg.length > 0 || sig.profAbn.d7.length > 0) ? 'urg-dg' : 'urg-ok') + '" onclick="S.skuDesk.fil=\'urgent\';S.skuDesk.sort=\'urg\';goTab(\'sku_desk\')">'
+        + '<div class="fcard-k"><span>急需干预 SKU（控速 / 利润异常）</span><span class="tag ' + ((sig.paceUrg.length + sig.profAbn.d7.length) > 0 ? 'tag-dg' : 'tag-ok') + '">优先处理</span></div>'
+        + '<div class="fcard-v tnum"><span class="' + (sig.paceUrg.length > 0 ? 'td' : '') + '">' + sig.paceUrg.length + '</span><span class="sub" style="font-size:13px;font-weight:500;margin:0 8px">需控速 ·</span><span class="' + (sig.profAbn.d7.length > 0 ? 'td' : '') + '">' + sig.profAbn.d7.length + '</span><span class="sub" style="font-size:13px;font-weight:500;margin-left:4px">利润异常</span></div>'
+        + '<div class="fcard-s">点击进入单品决策台，按异常优先逐个止血与控速</div>'
+        + '</div>'
+        + '<div class="fcard ' + (fbmNeedCnt > 0 ? 'urg-dg' : 'urg-ok') + '" onclick="goTab(\'fbm_anomaly\')">'
+        + '<div class="fcard-k"><span>FBM 尾程异常待售后</span>' + (fbmNeedCnt > 0 ? '<span class="tag tag-dg">需联系买家</span>' : '<span class="tag tag-ok">无异常</span>') + '</div>'
+        + '<div class="fcard-v tnum ' + (fbmNeedCnt > 0 ? 'td' : 'tok') + '">' + fbmNeedCnt + '<span class="sub" style="font-size:13px;font-weight:500;margin-left:5px">单待处理</span></div>'
+        + '<div class="fcard-s">' + (fbmNeedCnt > 0 ? '含投递失败 / 到达待取 / 地址异常，内置缓和邮件模板' : '当前 FBM 尾程投递正常') + '</div>'
+        + '</div>'
+        + '</div>'
+        + '<div class="focal-sec">'
+        + '<div class="fsec-items">'
+        + '<span class="fsec-it" onclick="S.adView=\'product\';goTab(\'ads\')">广告异常 <b class="tnum">' + sig.abnAsins.length + '</b> 款</span>'
+        + '<span class="fsec-it" onclick="S.lScope=\'need_img\';goTab(\'listing\')">待补主图 <b class="tnum">' + sig.imgSprint.length + '</b> 款</span>'
+        + '<span class="fsec-it" onclick="goTab(\'daily\')">未完成复盘 <b class="tnum">' + sig.openTasks.length + '</b> 条</span>'
+        + '<span class="fsec-it" style="cursor:default">今日已处理 <b class="tok tnum">' + doneCnt + '</b> 项</span>'
+        + '</div>'
+        + '<div class="row-w" style="gap:6px">'
+        + '<button class="btn btn-soft btn-sm" onclick="goTab(\'sku_desk\')">进单品决策台</button>'
+        + '<button class="btn btn-p btn-sm" onclick="goTab(\'daily\')">记复盘</button>'
         + '</div></div>'
-        + (arriving3.length
-          ? ('<div class="tw" style="max-height:260px"><table class="ct"><thead><tr><th>货代 / FBA货件号 / 名称</th><th>预计到仓日</th><th>目的仓 &amp; 件数</th><th>包含款号</th><th>货代最新轨迹 (YT/NZ)</th></tr></thead><tbody>'
-            + arriving3.slice(0, 12).map(function (sh) {
-              const isRed = sh.isTodayEta;
-              const isOver = sh.isOverdue;
-              const rowStyle = isRed
-                ? 'background:#FEF2F2;border-left:4px solid #DC2626;'
-                : (isOver ? 'background:#FFF1F2;border-left:4px solid #F43F5E;' : '');
-              const skuPreview = sh.skus.slice(0, 4).map(function (k) { return k.model + '×' + k.qty; }).join(' · ') + (sh.skus.length > 4 ? (' 等' + sh.skus.length + '款') : '');
-              return '<tr style="' + rowStyle + '">'
-                + '<td><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier) + '<b style="font-family:monospace;' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b></div>'
-                + '<div class="sub">' + esc(sh.store + ' · ' + sh.site + ' · ' + sh.name) + '</div></td>'
-                + '<td class="tnum">' + etaAlertTag(sh.dEta, sh) + '<div class="sub" style="margin-top:2px">' + esc(sh.etaDate) + etaSourceLbl(sh.etaSource) + '</div></td>'
-                + '<td class="tnum"><b class="tt">' + sh.totalQty + ' 件</b><div class="sub">' + esc(sh.destWh || '—') + (sh.waybillNo ? (' · ' + esc(sh.waybillNo)) : '') + '</div></td>'
-                + '<td class="sub" style="max-width:220px;white-space:normal">' + esc(skuPreview) + '</td>'
-                + '<td style="max-width:250px;white-space:normal">'
-                + (sh.hasFreightTrack
-                  ? ('<span class="tag tag-ac" style="font-size:10.5px">' + esc(sh.fStatus || '已同步') + '</span> <span class="sub" style="color:var(--ink)">' + esc(sh.latestTrack || '—') + '</span>')
-                  : '<span class="sub">尚未同步货代轨迹 · 点右侧进物流面板同步</span>')
-                + '</td></tr>';
-            }).join('') + '</tbody></table></div>')
-          : '<div class="empty" style="padding:16px"><b>🎉 未来 3 天内暂无待到货的 FBA 货件</b>（同步 YT/NZ 货代真实预约交仓日/EDD 后会自动联动提醒）</div>')
+        + '</div>';
+
+      // 0. 24h Lingxing Actual Warehouse Receipt Alert + 3-Day FBA Shipment Arrival Reminder (Click-to-expand SKU thumbnails!)
+      const hasAnyAlertShip = recent24.length > 0 || arriving3.length > 0;
+      const headBg = todayArrCnt > 0 ? 'background:#FEF2F2;' : (recent24.length > 0 ? 'background:#F0FDF4;' : '');
+      const cardBorder = todayArrCnt > 0 ? 'border-color:#FCA5A5;' : (recent24.length > 0 ? 'border-color:#86EFAC;' : '');
+
+      const arr24Rows = recent24.slice(0, 8).map(function (sh) {
+        const badge = sh.isArrived24h
+          ? '<span class="tag tag-ok" style="font-weight:700">24h内实际到仓 · ' + sh.recHoursAgo + 'h前</span>'
+          : '<span class="tag tag-ac" style="font-weight:600">24h内入库更新 · ' + sh.modHoursAgo + 'h前</span>';
+        const timeSub = sh.receivingAt ? ('领星到仓 ' + sh.receivingAt.slice(5)) : ('更新 ' + (sh.gmtModified || '').slice(5));
+        const recvSub = '已收 ' + (sh.totalRecv || 0) + ' / 发 ' + (sh.totalQty || 0);
+        return '<tr style="background:#F0FDF4;border-left:4px solid #059669">'
+          + '<td><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier) + '<b style="font-family:monospace;color:#065F46">' + esc(sh.id) + '</b></div>'
+          + '<div class="sub">' + esc(sh.store + ' · ' + sh.site + ' · ' + sh.name) + '</div></td>'
+          + '<td class="tnum">' + badge + '<div class="sub" style="margin-top:2px">' + esc(timeSub) + '</div></td>'
+          + '<td class="tnum"><b class="tok">' + esc(recvSub) + '</b><div class="sub">' + esc(sh.destWh || '—') + (sh.waybillNo ? (' · ' + esc(sh.waybillNo)) : '') + '</div></td>'
+          + '<td style="min-width:210px;max-width:340px;white-space:normal">' + renderShipSkuExpand(sh, 'arr24') + '</td>'
+          + '<td style="max-width:240px;white-space:normal">'
+          + '<span class="tag tag-ok" style="font-size:10.5px">' + esc(sh.st || 'RECEIVING') + '</span> '
+          + '<span class="sub" style="color:var(--ink)">' + esc(sh.latestTrack || (sh.fStatus || '领星已标记到仓/接收中')) + '</span>'
+          + '</td></tr>';
+      }).join('');
+
+      const arr3Rows = arriving3.slice(0, 12).map(function (sh) {
+        const isRed = sh.isTodayEta;
+        const isOver = sh.isOverdue;
+        const rowStyle = isRed
+          ? 'background:#FEF2F2;border-left:4px solid #DC2626;'
+          : (isOver ? 'background:#FFF1F2;border-left:4px solid #F43F5E;' : '');
+        return '<tr style="' + rowStyle + '">'
+          + '<td><div class="row-w" style="gap:5px">' + carrierTag(sh.carrier) + '<b style="font-family:monospace;' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b></div>'
+          + '<div class="sub">' + esc(sh.store + ' · ' + sh.site + ' · ' + sh.name) + '</div></td>'
+          + '<td class="tnum">' + etaAlertTag(sh.dEta, sh) + '<div class="sub" style="margin-top:2px">' + esc(sh.etaDate) + etaSourceLbl(sh.etaSource) + '</div></td>'
+          + '<td class="tnum"><b class="tt">' + sh.totalQty + ' 件</b><div class="sub">' + esc(sh.destWh || '—') + (sh.waybillNo ? (' · ' + esc(sh.waybillNo)) : '') + '</div></td>'
+          + '<td style="min-width:210px;max-width:340px;white-space:normal">' + renderShipSkuExpand(sh, 'today') + '</td>'
+          + '<td style="max-width:240px;white-space:normal">'
+          + (sh.hasFreightTrack
+            ? ('<span class="tag tag-ac" style="font-size:10.5px">' + esc(sh.fStatus || '已同步') + '</span> <span class="sub" style="color:var(--ink)">' + esc(sh.latestTrack || '—') + '</span>')
+            : '<span class="sub">尚未同步货代轨迹 · 点右侧进物流面板同步</span>')
+          + '</td></tr>';
+      }).join('');
+
+      const sArr3 = '<div class="card" style="' + cardBorder + 'overflow:hidden"><div class="c-head" style="' + headBg + '">'
+        + '<h2>FBA 到货提醒 &amp; 24h 实际入库警示 <span class="sub">(点「包含款号」展开产品略缩图 · 24h实际入库 <b class="tok">' + recent24.length + '</b> 票 · 近3天待到 ' + arriving3.length + ' 票' + (todayArrCnt > 0 ? (' · <b class="td">今日到货 ' + todayArrCnt + ' 票</b>') : '') + ')</span></h2>'
+        + '<div class="row-w">'
+        + '<button class="btn btn-sm btn-soft" onclick="S.pMode=\'freight\';S.frFil=\'arriving3\';goTab(\'pacing\')">物流信息跟进 →</button>'
+        + '</div></div>'
+        + (hasAnyAlertShip
+          ? ('<div class="tw" style="max-height:360px"><table class="ct"><thead><tr><th>货代 / FBA货件号 / 名称</th><th>实际入库 / 预计到仓</th><th>目的仓 &amp; 件数</th><th>包含款号（点击看图）</th><th>货代轨迹 / 领星状态</th></tr></thead><tbody>'
+            + arr24Rows + arr3Rows + '</tbody></table></div>')
+          : '<div class="empty" style="padding:16px"><b>当前无 24h 新入库或未来 3 天待到货的 FBA 货件</b>（同步领星数据或 YT/NZ 货代轨迹后会自动联动提醒）</div>')
         + '</div>';
 
       // 1. Pacing (Strictly 窗口期 + 四季常青, avail > 0 & vel >= 0.3!)
-      const sPace = '<div class="card"><div class="c-head"><h2>🚢 需控速 SKU <span class="sub">(聚焦窗口期/四季 · 在售且有日销)</span></h2><button class="btn btn-ghost btn-sm" onclick="goTab(\'pacing\')">50天数字表 →</button></div><div class="q-list">'
+      const sPace = '<div class="card"><div class="c-head"><h2>需控速 SKU <span class="sub">(窗口期/四季 · 在售且有日销)</span></h2><button class="btn btn-ghost btn-sm" onclick="goTab(\'pacing\')">50天数字表 →</button></div><div class="q-list">'
         + (sig.paceUrg.slice(0, 5).map(function (x) {
           const p = x.p, pc = x.pc, dk = 'pace_' + p.site + '_' + p.asin;
           const actTxt = pc.gap ? ('控速 ≤ ' + pc.safeV + '件/天 (降' + pc.slow + '%)') : (pc.fOutMD + ' 售罄 · 需补货');
@@ -1872,10 +2183,10 @@
             + '<div style="min-width:0"><div class="q-title">' + esc(p.msku) + '</div><div class="q-meta">' + esc(mLine(p)) + ' · 可售 ' + p.avail + (p.fcRes > 0 ? ('(调' + p.fcRes + ')') : '') + ' · 在途 ' + p.inb + ' · 日销 ' + pc.vel + '</div></div></div>'
             + '<div class="q-metric"><div class="q-big td tnum">' + esc(pc.plbl) + '</div><div class="sub">' + esc(actTxt) + '</div></div>'
             + '<div class="q-act"><button class="btn btn-sm" onclick="quickLog(\'' + p.store + '\',\'' + p.site + '\',\'' + p.asin + '\',\'提价控速\',\'' + jsq(p.msku + ' ' + actTxt) + '\')">+待办</button><button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(p.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></div></div>';
-        }).join('') || '<div class="empty"><b>🎉 窗口期/四季在售产品暂无断档急事</b></div>') + '</div></div>';
+        }).join('') || '<div class="empty"><b>窗口期/四季在售产品暂无断档急事</b></div>') + '</div></div>';
 
       // 2. Profit Anomaly Card right on Today Focus (7 / 14 / 30d toggleable · 已扣真实FBM运费!)
-      const sProf = '<div class="card"><div class="c-head"><h2>⚠️ 利润异常预警 <span class="sub">(窗口期/四季 · 已扣真实FBM运费)</span></h2><div class="row-w"><div class="seg">'
+      const sProf = '<div class="card"><div class="c-head"><h2>利润异常预警 <span class="sub">(已扣真实FBM运费)</span></h2><div class="row-w"><div class="seg">'
         + '<button class="seg-b ' + (tpw === 'd7' ? 'on' : '') + '" onclick="S.tProfWin=\'d7\';render()">7d(' + sig.profAbn.d7.length + ')</button>'
         + '<button class="seg-b ' + (tpw === 'd14' ? 'on' : '') + '" onclick="S.tProfWin=\'d14\';render()">14d(' + sig.profAbn.d14.length + ')</button>'
         + '<button class="seg-b ' + (tpw === 'd30' ? 'on' : '') + '" onclick="S.tProfWin=\'d30\';render()">30d(' + sig.profAbn.d30.length + ')</button>'
@@ -1884,14 +2195,14 @@
           const p = a.p, adj = a.adj, dk = 'pan_' + tpw + '_' + p.site + '_' + p.asin;
           return '<div class="q-item ' + (isDone(dk) ? 'done' : '') + '">'
             + '<div class="q-main" style="cursor:pointer" onclick="openDrawer(\'' + p.store + ':' + p.site + ':' + p.asin + '\')">' + imgT(p.asin, 40)
-            + '<div style="min-width:0"><div class="q-title">' + esc(p.msku) + ' <span class="tag ' + (a.sev >= 3 ? 'tag-dg' : 'tag-wn') + '">' + esc(a.tag) + '</span>' + (adj.hasFbm ? ' <span class="tag tag-in" style="font-size:10px">扣FBM运-' + fM0(adj.fbmShipDeduct, p.sym) + '</span>' : '') + '</div><div class="q-meta">' + esc(mLine(p)) + ' · ' + a.w.vol + '件 · TACoS ' + a.w.tacos + '%</div></div></div>'
+            + '<div style="min-width:0"><div class="q-title">' + esc(p.msku) + ' <span class="tag ' + (a.sev >= 3 ? 'tag-dg' : 'tag-wn') + '">' + esc(a.tag) + '</span></div><div class="q-meta">' + esc(mLine(p)) + ' · ' + a.w.vol + '件 · TACoS ' + a.w.tacos + '%' + (adj.hasFbm ? (' · 扣FBM运-' + fM0(adj.fbmShipDeduct, p.sym)) : '') + '</div></div></div>'
             + '<div class="q-metric"><div class="q-big tnum ' + (adj.op < 0 ? 'td' : 'tw') + '">' + adj.om + '% (' + fM0(adj.op, p.sym) + ')</div><div class="sub">7/14/30: ' + a.adj7.om + '%/' + a.adj14.om + '%/' + a.adj30.om + '%</div></div>'
             + '<div class="q-act"><button class="btn btn-sm btn-soft" onclick="jumpAsin(\'' + p.site + ':' + p.asin + '\')">查广告</button><button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(p.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></div></div>';
-        }).join('') || '<div class="empty"><b>🎉 近' + tpw.slice(1) + '天窗口期/四季产品利润健康</b></div>') + '</div></div>';
+        }).join('') || '<div class="empty"><b>近' + tpw.slice(1) + '天窗口期/四季产品利润健康</b></div>') + '</div></div>';
 
       // 3. Ads (Product-first TOP 5 abnormal products!)
       const topAbn = sig.abnAsins.slice(0, 5);
-      const sAds = '<div class="card"><div class="c-head"><h2>🎯 广告异常产品 TOP 5 <span class="sub">(点产品看异常活动)</span></h2><button class="btn btn-ghost btn-sm" onclick="S.adView=\'product\';goTab(\'ads\')">可视化看板 →</button></div><div class="q-list">'
+      const sAds = '<div class="card"><div class="c-head"><h2>广告异常产品 TOP 5 <span class="sub">(点产品看异常活动)</span></h2><button class="btn btn-ghost btn-sm" onclick="S.adView=\'product\';goTab(\'ads\')">广告中心 →</button></div><div class="q-list">'
         + (topAbn.map(function (a) {
           const dk = 'adsku_' + a.site + '_' + a.asin;
           return '<div class="q-item ' + (isDone(dk) ? 'done' : '') + '">'
@@ -1899,10 +2210,10 @@
             + '<div style="min-width:0"><div class="q-title">' + esc(a.msku || a.model) + '</div><div class="q-meta">' + esc(a.owner + ' · ' + a.sName + ' · 异常活动 ' + (a.abnCamps || 0) + '个 · ' + a.agCnt + '组') + '</div></div></div>'
             + '<div class="q-metric"><div class="q-big td tnum">ACoS ' + fP(a.acos) + '</div><div class="sub">花费 ' + fM0(a.spend, a.sym) + ' / 盈亏 ' + a.be + '%</div></div>'
             + '<div class="q-act"><button class="btn btn-sm btn-soft" onclick="jumpAsin(\'' + a.site + ':' + a.asin + '\')">定位调优</button><button class="btn btn-sm btn-ghost" onclick="toggleDone(\'' + dk + '\',\'' + jsq(a.msku) + '\')">' + (isDone(dk) ? '恢复' : '✓') + '</button></div></div>';
-        }).join('') || '<div class="empty"><b>🎉 当前无超盈亏线产品</b></div>') + '</div></div>';
+        }).join('') || '<div class="empty"><b>当前无超盈亏线产品</b></div>') + '</div></div>';
 
       // 4. Image Sprint (Strictly Giga+InGozen No-Main-Image OR Future 2-6/7m First-Shipped!)
-      const sImg = '<div class="card"><div class="c-head"><h2>🎨 抢做主图 · 未来新品 <span class="sub">(Giga+InGozen无主图 &amp; 2~6月首发货)</span></h2><button class="btn btn-ghost btn-sm" onclick="S.lScope=\'need_img\';goTab(\'listing\')">全部 (' + sig.imgSprint.length + ') →</button></div><div class="q-list">'
+      const sImg = '<div class="card"><div class="c-head"><h2>抢做主图 · 未来新品 <span class="sub">(无主图 &amp; 窗口首发货)</span></h2><button class="btn btn-ghost btn-sm" onclick="S.lScope=\'need_img\';goTab(\'listing\')">全部 (' + sig.imgSprint.length + ') →</button></div><div class="q-list">'
         + (sig.imgSprint.slice(0, 5).map(function (x) {
           const p = x.p, lp = x.lp, k = p.store + '_' + p.site + '_' + p.asin;
           const badge = !p.hasMainImg ? '<span class="tag tag-dg">无主图</span>' : '<span class="tag tag-ac">窗口首发货</span>';
@@ -1911,7 +2222,7 @@
             + '<div class="q-main">' + imgT(p.asin, 40, !p.hasMainImg)
             + '<div style="min-width:0"><div class="q-title">' + esc(p.msku) + ' ' + badge + '</div><div class="q-meta">' + esc(mLine(p)) + ' · ' + esc(etaTxt) + '</div></div></div>'
             + '<div class="q-act"><select class="ctl" style="padding:4px 7px;font-size:12px" onchange="updLP(\'' + k + '\',{stage:this.value})">' + STAGES.map(function (st) { return '<option value="' + st[0] + '"' + (lp.stage === st[0] ? ' selected' : '') + '>' + st[1] + '</option>'; }).join('') + '</select></div></div>';
-        }).join('') || '<div class="empty"><b>🎉 未来窗口新品主图已全部就绪</b></div>') + '</div></div>';
+        }).join('') || '<div class="empty"><b>未来窗口新品主图已全部就绪</b></div>') + '</div></div>';
 
       return '<div class="stack">' + brief + sArr3 + '<div class="g2">' + sPace + sProf + '</div><div class="g2">' + sAds + sImg + '</div></div>';
     }
@@ -4105,17 +4416,20 @@
               transitHtml = '<div class="sub tnum" style="margin-top:3px">已走 <b style="color:var(--ink)">' + trStat.elapsedDays + '天</b>' + (remEst !== null ? (' · 估剩' + remEst + '天') : '') + '</div>';
             }
 
-            return '<tr style="' + rowStyle + '">'
+            const recMsFr = Number(sh.receivingAtMs || 0);
+            const isRec24Fr = recMsFr > 0 && ((Date.now() - recMsFr) <= 24 * 3600000);
+            return '<tr style="' + (isRec24Fr ? 'background:#F0FDF4;border-left:4px solid #059669;' : rowStyle) + '">'
               + '<td style="min-width:175px;max-width:210px"><div class="row-w" style="gap:4px">' + shopPill + carrierTag(sh.carrier)
               + '<b style="font-family:monospace;font-size:12px;' + (isRed ? 'color:#B91C1C' : '') + '">' + esc(sh.id) + '</b>'
-              + '<span class="tag tag-n" style="font-size:10px;padding:1px 4px">' + esc(sh.site) + '</span></div>'
+              + '<span class="tag tag-n" style="font-size:10px;padding:1px 4px">' + esc(sh.site) + '</span>'
+              + (isRec24Fr ? '<span class="tag tag-ok" style="font-size:10px;padding:1px 5px">24h到仓</span>' : '') + '</div>'
               + '<div class="sub" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(sh.name) + '">' + esc(sh.name) + '</div>'
-              + '<div class="sub">' + esc('建单 ' + sh.cr + ' · ' + sh.st) + '</div></td>'
+              + '<div class="sub">' + esc('建单 ' + sh.cr + ' · ' + sh.st + (sh.receivingAt ? (' · 到仓 ' + sh.receivingAt.slice(5)) : '')) + '</div></td>'
               + '<td style="min-width:140px;max-width:170px">' + chanBadge
               + '<div class="b" style="font-family:monospace;font-size:11.5px;word-break:break-all">' + esc(sh.waybillNo || '未同步运单号') + '</div>'
               + (sh.cabinetNo ? ('<div class="sub">柜：<b style="font-family:monospace">' + esc(sh.cabinetNo) + '</b></div>') : '')
               + '<div class="sub">仓：<b>' + esc(sh.destWh || '—') + '</b>' + (sh.destCity ? (' (' + esc(sh.destCity) + ')') : '') + '</div></td>'
-              + '<td style="min-width:145px;max-width:190px;white-space:normal"><div class="b tnum tt" style="margin-bottom:3px">' + sh.totalQty + ' 件' + (sh.isHistory && sh.totalRecv !== undefined ? (' <span class="sub">(已收' + sh.totalRecv + ')</span>') : '') + ' <span class="sub">(' + (sh.skus || []).length + '款)</span></div><div>' + skuChips + '</div></td>'
+              + '<td style="min-width:175px;max-width:280px;white-space:normal"><div class="b tnum tt" style="margin-bottom:3px">' + sh.totalQty + ' 件' + (sh.isHistory && sh.totalRecv !== undefined ? (' <span class="sub">(已收' + sh.totalRecv + ')</span>') : '') + ' <span class="sub">(' + (sh.skus || []).length + '款)</span></div><div>' + skuChips + '</div><div style="margin-top:3px">' + renderShipSkuExpand(sh, 'fr') + '</div></td>'
               + '<td style="min-width:230px;max-width:340px;white-space:normal">'
               + (sh.hasFreightTrack
                 ? ('<div class="row-w" style="gap:5px;flex-wrap:wrap"><span class="tag ' + (sh.isDeliveredByCarrier ? 'tag-ok' : 'tag-ac') + '" style="font-size:10.5px">' + esc(sh.fStatus || '转运中') + '</span>'

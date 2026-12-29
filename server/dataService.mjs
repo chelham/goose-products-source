@@ -1982,6 +1982,15 @@ export class GooseDataService {
         .sort((a, b) => a.dEta - b.dEta);
 
       // Separate read-only history shipments (RECEIVING / DELIVERED / recent 150d CLOSED) ONLY for Logistics Tracking tab (never enters 50d pacing!)
+      const parseBjTimeMs = (str) => {
+        const s = String(str || '').trim();
+        if (!s) return 0;
+        const m = s.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2})(?::(\d{2}))?)?/);
+        if (!m) return 0;
+        const iso = `${m[1]}T${m[2] || '00:00'}:${m[3] || '00'}+08:00`;
+        const ms = Date.parse(iso);
+        return Number.isFinite(ms) ? ms : 0;
+      };
       const histCutoff = new Date(today.getTime() - 150 * 86400000).toISOString().slice(0, 10);
       const historyShipments = [];
       for (const sh of allShipments) {
@@ -2006,11 +2015,22 @@ export class GooseDataService {
           totSh += qs; totRc += qr;
           if (it.msku || it.asin) skus.push({ msku: it.msku || '', model: extractModelCode(it.msku || ''), qty: qs, rc: qr, asin: it.asin || '' });
         }
+        const dateInfo = Array.isArray(sh.date_info) ? sh.date_info : [];
+        const findDi = (nm) => {
+          const hit = dateInfo.find((x) => String(x?.status_name || '').toUpperCase() === nm && String(x?.status_time || '').trim());
+          return hit ? String(hit.status_time).trim() : '';
+        };
+        const receivingAt = findDi('RECEIVING') || findDi('CHECKED_IN') || findDi('DELIVERED') || (stU === 'CLOSED' ? findDi('CLOSED') : '');
+        const closedAt = findDi('CLOSED');
+        const gmtModified = String(sh.gmt_modified || sh.sync_time || '').trim();
         historyShipments.push({
           id, store: sidMatch, name: name.slice(0, 48), site, carrier,
           destWh: String(fr?.destWh || sh.destination_fulfillment_center_id || '').trim().toUpperCase(),
           st: stU, mode: String(sh.sta_transportation_mode || fr?.service || '海运'), cr,
           totalQty: totSh, totalRecv: totRc, skus, isHistory: true,
+          receivingAt, receivingAtMs: parseBjTimeMs(receivingAt),
+          closedAt, closedAtMs: parseBjTimeMs(closedAt),
+          gmtModified, gmtModifiedMs: parseBjTimeMs(gmtModified),
           hasFreightTrack: Boolean(fr),
           waybillNo: fr?.waybillNo || '', fService: fr?.service || '', cabinetNo: fr?.cabinetNo || '', destCity: fr?.destCity || '',
           fStatus: fr?.status || (stU === 'RECEIVING' ? '亚马逊接收中' : (stU === 'DELIVERED' ? '已送达' : '已关闭')),
@@ -2021,7 +2041,7 @@ export class GooseDataService {
           isDeliveredByCarrier: true, isTodayEta: false, isOverdue: false, isArriving3: false, dEta: 999,
         });
       }
-      historyShipments.sort((a, b) => (b.cr || '').localeCompare(a.cr || '') || a.id.localeCompare(b.id));
+      historyShipments.sort((a, b) => (b.receivingAtMs || 0) - (a.receivingAtMs || 0) || (b.cr || '').localeCompare(a.cr || '') || a.id.localeCompare(b.id));
 
       // Merge InGozen live ad campaigns & search terms if present!
       const igProdLookup = products
