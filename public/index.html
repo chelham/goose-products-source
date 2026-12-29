@@ -2163,9 +2163,20 @@
             + (skuLogs.length ? ('<div class="q-list">' + skuLogs.map(function (t) {
               const it = taskItemForSku(t, p);
               const b = (it && it.base) || t.base;
+              const isEdS = S.editTaskId === ('sd_' + t.id);
               return '<div class="q-item" style="padding:10px 14px"><div style="min-width:0;flex:1">'
-                + '<div class="row-w" style="gap:6px"><span class="tag tag-n">' + esc(t.date) + '</span><span class="tag tag-ac">' + esc(t.cat || '复盘') + '</span><b>' + esc(t.title) + '</b></div>'
+                + (isEdS
+                  ? ('<div class="row-w" style="gap:6px">'
+                    + '<select id="editTaskCat_' + esc(t.id) + '" class="ctl" style="padding:3px 6px;font-size:11.5px">'
+                    + TASK_CATS.map(function (c) { return '<option value="' + c + '"' + (t.cat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('')
+                    + '</select>'
+                    + '<input id="editTaskTitle_' + esc(t.id) + '" class="ctl" style="flex:1;padding:4px 7px;font-size:12px" value="' + esc(t.title) + '" onkeydown="if(event.key===\'Enter\') saveTaskEdit(\'' + jsq(t.id) + '\'); if(event.key===\'Escape\') cancelEditTask();" />'
+                    + '<button class="btn btn-sm btn-p" onclick="saveTaskEdit(\'' + jsq(t.id) + '\')">保存</button>'
+                    + '<button class="btn btn-sm btn-ghost" onclick="cancelEditTask()">取消</button></div>')
+                  : ('<div class="row-b" style="gap:6px"><div class="row-w" style="gap:6px"><span class="tag tag-n">' + esc(t.date) + '</span><span class="tag tag-ac">' + esc(t.cat || '复盘') + '</span><b>' + esc(t.title) + '</b></div>'
+                    + '<button class="btn btn-sm btn-soft" style="padding:2px 7px;font-size:11px;flex-shrink:0" onclick="S.editTaskId=\'sd_' + jsq(t.id) + '\';render();setTimeout(function(){var el=document.getElementById(\'editTaskTitle_' + jsq(t.id) + '\');if(el)el.focus();},20)">改措施</button></div>'))
                 + (b ? ('<div class="sub tnum" style="margin-top:4px">操作基线：日销 ' + b.vel + ' · CVR ' + b.cvr + '% · 毛利 ' + b.om + '% · 可售 ' + b.avail + '  →  当前：日销 <b>' + p.vel + '</b> · CVR <b>' + (p.w.d7.cvr || p.cvr) + '%</b> · 毛利 <b>' + sel.adj7.om + '%</b></div>') : '')
+                + '<input class="ctl" style="width:100%;margin-top:6px;padding:4px 8px;font-size:12px" value="' + esc(t.rev || '') + '" placeholder="填写复盘结果..." onchange="updTaskRev(\'' + jsq(t.id) + '\',this.value)" />'
                 + '</div></div>';
             }).join('') + '</div>') : '<div class="c-pad empty"><b>暂无历史调优记录</b>在上方输入一句操作内容，即可开始追踪该品调整前后的数据变化。</div>')
             + '</div>';
@@ -2427,10 +2438,25 @@
               const rk = it.key || ((it.store || 'Giga') + ':' + it.site + ':' + it.asin);
               return '<a href="javascript:void(0)" class="tag tag-ac" style="text-decoration:none" onclick="S.revKey=\'' + rk + '\';render()">' + esc(it.msku || it.asin) + ' →</a>';
             }).join('') + '</div>') : '';
+          const isEd = S.editTaskId === t.id;
+          if (isEd) {
+            return '<div class="q-item" style="background:#F8FAFC">'
+              + '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">'
+              + '<div class="row-w" style="gap:6px">'
+              + '<select id="editTaskCat_' + esc(t.id) + '" class="ctl" style="padding:4px 7px;font-size:12px">'
+              + TASK_CATS.map(function (c) { return '<option value="' + c + '"' + (t.cat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('')
+              + '</select>'
+              + '<input id="editTaskTitle_' + esc(t.id) + '" class="ctl" style="flex:1;min-width:180px;padding:4px 8px;font-size:12.5px" value="' + esc(t.title) + '" placeholder="修改具体执行措施（如：提价至$20.99、降bid 20%...）" onkeydown="if(event.key===\'Enter\') saveTaskEdit(\'' + jsq(t.id) + '\'); if(event.key===\'Escape\') cancelEditTask();" />'
+              + '</div>'
+              + '<div class="row-b" style="gap:6px">'
+              + '<span class="sub">' + esc(t.date) + ' · 回车保存</span>'
+              + '<div class="row-w" style="gap:5px"><button class="btn btn-sm btn-p" onclick="saveTaskEdit(\'' + jsq(t.id) + '\')">保存措施</button><button class="btn btn-sm btn-ghost" onclick="cancelEditTask()">取消</button></div>'
+              + '</div>' + chips + '</div></div>';
+          }
           return '<div class="q-item ' + (t.status === 'done' ? 'done' : '') + '">'
             + '<div class="q-main"><input type="checkbox" ' + (t.status === 'done' ? 'checked' : '') + ' onchange="togTask(\'' + t.id + '\',this.checked)" style="width:16px;height:16px;cursor:pointer;margin-top:2px" />'
-            + '<div style="min-width:0"><div class="q-title">' + esc(t.title) + '</div><div class="q-meta">' + esc(t.date + ' · ' + t.cat) + '</div>' + chips + '</div></div>'
-            + '<button class="btn btn-sm btn-ghost" onclick="delTask(\'' + t.id + '\')">删</button></div>';
+            + '<div style="min-width:0;flex:1"><div class="q-title" style="cursor:pointer" title="点击修改具体措施" onclick="startEditTask(\'' + jsq(t.id) + '\')">' + esc(t.title) + '</div><div class="q-meta">' + esc(t.date + ' · ' + t.cat) + '</div>' + chips + '</div></div>'
+            + '<div class="row-w" style="gap:4px;flex-shrink:0"><button class="btn btn-sm btn-soft" onclick="startEditTask(\'' + jsq(t.id) + '\')">改措施</button><button class="btn btn-sm btn-ghost" onclick="delTask(\'' + t.id + '\')">删</button></div></div>';
         }).join('') || '<div class="empty"><b>暂无待办</b>在上方多选 SKU + 输一句话回车即可同步建档</div>') + '</div></div>';
 
       // Right: Visual SKU Review Selector (Zero <select>!) + Timeline
@@ -2447,7 +2473,7 @@
       const sel = revCandidates.find(function (x) { return x.k === S.revKey; }) || revCandidates[0];
       if (sel) S.revKey = sel.k;
 
-      const rightPane = '<div class="card"><div class="c-head"><h2>📊 单品复盘对比（自动汇总所有联动举动）</h2><div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.revOnlyLogged ? 'checked' : '') + ' onchange="S.revOnlyLogged=this.checked;render()"/> 仅看有记录</label><input data-fk="rev_q" class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.revQ) + '" oninput="onSearchInp(function(){S.revQ=event.target.value})" oncompositionend="window._ime=false;S.revQ=this.value;render()" placeholder="搜编号如 032..." /></div></div>'
+      const rightPane = '<div class="card"><div class="c-head"><h2>单品复盘对比（自动汇总所有联动举动）</h2><div class="row-w"><label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.revOnlyLogged ? 'checked' : '') + ' onchange="S.revOnlyLogged=this.checked;render()"/> 仅看有记录</label><input data-fk="rev_q" class="ctl" style="width:140px;padding:4px 8px" value="' + esc(S.revQ) + '" oninput="onSearchInp(function(){S.revQ=event.target.value})" oncompositionend="window._ime=false;S.revQ=this.value;render()" placeholder="搜编号如 032..." /></div></div>'
         + '<div class="c-pad stack">'
         + '<div class="picker-grid" style="max-height:120px">' + revCandidates.slice(0, 24).map(function (x) {
           return '<button class="pk-card ' + (sel && sel.k === x.k ? 'on' : '') + '" onclick="S.revKey=\'' + x.k + '\';render()">' + imgT(x.p.asin, 30, !x.p.hasMainImg)
@@ -2459,7 +2485,17 @@
             const it = taskItemForSku(t, sel.p);
             const base = (it && it.base) ? it.base : t.base;
             const multiCnt = (t.items && t.items.length > 1) ? t.items.length : 0;
-            return '<div style="padding:11px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px"><div class="row-b"><span class="b">' + esc(t.title) + (multiCnt ? (' <span class="tag tag-in">联动' + multiCnt + '款</span>') : '') + '</span><span class="sub">' + esc(t.date + ' · ' + t.cat) + '</span></div>'
+            const isEdR = S.editTaskId === ('r_' + t.id);
+            const headRow = isEdR
+              ? ('<div class="row-w" style="gap:6px;margin-bottom:6px">'
+                + '<select id="editTaskCat_' + esc(t.id) + '" class="ctl" style="padding:3px 6px;font-size:11.5px">'
+                + TASK_CATS.map(function (c) { return '<option value="' + c + '"' + (t.cat === c ? ' selected' : '') + '>' + c + '</option>'; }).join('')
+                + '</select>'
+                + '<input id="editTaskTitle_' + esc(t.id) + '" class="ctl" style="flex:1;padding:4px 7px;font-size:12px" value="' + esc(t.title) + '" onkeydown="if(event.key===\'Enter\') saveTaskEdit(\'' + jsq(t.id) + '\'); if(event.key===\'Escape\') cancelEditTask();" />'
+                + '<button class="btn btn-sm btn-p" onclick="saveTaskEdit(\'' + jsq(t.id) + '\')">保存</button>'
+                + '<button class="btn btn-sm btn-ghost" onclick="cancelEditTask()">取消</button></div>')
+              : ('<div class="row-b" style="gap:6px"><span class="b">' + esc(t.title) + (multiCnt ? (' <span class="tag tag-in">联动' + multiCnt + '款</span>') : '') + '</span><div class="row-w" style="gap:6px;flex-shrink:0"><span class="sub">' + esc(t.date + ' · ' + t.cat) + '</span><button class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:11px" onclick="S.editTaskId=\'r_' + jsq(t.id) + '\';render();setTimeout(function(){var el=document.getElementById(\'editTaskTitle_' + jsq(t.id) + '\');if(el)el.focus();},20)">改措施</button></div></div>');
+            return '<div style="padding:11px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px">' + headRow
               + (base ? '<div class="g4" style="margin-top:8px"><div class="stat-box"><div class="l">日销</div><div class="v tnum">' + base.vel + '→' + sel.p.vel + '</div></div><div class="stat-box"><div class="l">CVR</div><div class="v tnum">' + base.cvr + '%→' + sel.p.w.d7.cvr + '%</div></div><div class="stat-box"><div class="l">7d订单毛利</div><div class="v tnum">' + base.om + '%→' + sel.p.w.d7.om + '%</div></div><div class="stat-box"><div class="l">可售</div><div class="v tnum">' + base.avail + '→' + sel.p.avail + '</div></div></div>' : '')
               + '<input class="ctl" style="width:100%;margin-top:8px" value="' + esc(t.rev || '') + '" placeholder="填写复盘结果..." onchange="updTaskRev(\'' + t.id + '\',this.value)" /></div>';
           }).join('') : '<div class="empty" style="padding:20px"><b>该 SKU 暂无操作日志</b>点上方「多选绑定 SKU」勾选它（可同时多选其他款）即可记录</div>') + '</div>') : '<div class="empty">无匹配 SKU</div>')
@@ -9726,7 +9762,30 @@
     }
     function togTask(id, ck) { const t = S.ops.tasks.find(function (x) { return x.id === id; }); if (t) { t.status = ck ? 'done' : 'todo'; saveOps(); render(); } }
     function updTaskRev(id, v) { const t = S.ops.tasks.find(function (x) { return x.id === id; }); if (t) { t.rev = v; saveOps(); toast('已保存复盘结论'); } }
-    function delTask(id) { S.ops.tasks = S.ops.tasks.filter(function (x) { return x.id !== id; }); saveOps(); render(); }
+    function startEditTask(id) {
+      S.editTaskId = id;
+      render();
+      setTimeout(function () {
+        const inp = document.getElementById('editTaskTitle_' + id);
+        if (inp) { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {} }
+      }, 20);
+    }
+    function cancelEditTask() { S.editTaskId = ''; render(); }
+    function saveTaskEdit(id) {
+      const t = S.ops.tasks.find(function (x) { return x.id === id; });
+      if (!t) return;
+      const inp = document.getElementById('editTaskTitle_' + id);
+      const sel = document.getElementById('editTaskCat_' + id);
+      const nextTitle = inp ? inp.value.trim() : '';
+      if (!nextTitle) { toast('具体措施不能为空'); return; }
+      t.title = nextTitle;
+      if (sel && sel.value) t.cat = sel.value;
+      S.editTaskId = '';
+      saveOps();
+      render();
+      toast('已更新具体措施');
+    }
+    function delTask(id) { S.ops.tasks = S.ops.tasks.filter(function (x) { return x.id !== id; }); if (S.editTaskId === id) S.editTaskId = ''; saveOps(); render(); }
     function updLP(k, patch) { S.ops.lp[k] = Object.assign({ stage: 'not_started', mainImgOk: false, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' }, S.ops.lp[k] || {}, patch); saveOps(); render(); toast('已保存进度'); }
     function setShipTd(id, v) { S.ops.shipTd[id] = Math.max(1, Math.min(120, Number(v) || 30)); saveOps(); render(); toast('已更新到仓天数并重算每日库存'); }
     function togRoot(sid, root) { if (!S.rootPicked[sid]) S.rootPicked[sid] = {}; S.rootPicked[sid][root] = !S.rootPicked[sid][root]; render(); }
