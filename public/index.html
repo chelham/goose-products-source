@@ -11,16 +11,16 @@
   <meta name="description" content="美加双站门廊鹅服运营工作台：工作台、单品决策台、广告中心、供应链与物流、新品与备货、年度目标。" />
   <style>
     :root {
-      --bg: #F6F7F9;
+      --bg: #F7F8FA;
       --surface: #FFFFFF;
-      --sidebar: #FFFFFF;
-      --subtle: #F3F4F6;
-      --hover: #F3F4F6;
-      --line: #E5E7EB;
-      --line-s: #D1D5DB;
-      --ink: #111827;
-      --ink2: #4B5563;
-      --ink3: #6B7280;
+      --sidebar: #FAFAFB;
+      --subtle: #F1F3F6;
+      --hover: #F1F3F6;
+      --line: #E8ECF0;
+      --line-s: #D5DCE4;
+      --ink: #0F172A;
+      --ink2: #475569;
+      --ink3: #8592A6;
       --ac: #0F766E;
       --ac-h: #115E59;
       --ac-bg: #F0FDFA;
@@ -28,13 +28,13 @@
       --dg-bg: #FEF2F2;
       --wn: #B45309;
       --wn-bg: #FFFBEB;
-      --ok: #047857;
+      --ok: #059669;
       --ok-bg: #ECFDF5;
-      --in: #1D4ED8;
+      --in: #2563EB;
       --in-bg: #EFF6FF;
-      --r: 8px;
-      --sh: 0 1px 2px rgba(15, 23, 42, .04);
-      --shm: 0 10px 28px rgba(15, 23, 42, .12);
+      --r: 11px;
+      --sh: 0 1px 2px rgba(15, 23, 42, .035), 0 4px 12px rgba(15, 23, 42, .025);
+      --shm: 0 12px 32px rgba(15, 23, 42, .12);
     }
     * { box-sizing: border-box; }
     html, body {
@@ -49,60 +49,66 @@
     /* SHELL */
     .shell { display: flex; min-height: 100vh; width: 100%; }
     .side {
-      width: 196px; flex-shrink: 0;
+      width: 204px; flex-shrink: 0;
       background: var(--sidebar); border-right: 1px solid var(--line);
       position: sticky; top: 0; height: 100vh;
-      display: flex; flex-direction: column; padding: 12px 10px; gap: 10px;
+      display: flex; flex-direction: column; padding: 14px 11px; gap: 11px;
       overflow-y: auto;
     }
-    .brand { display: flex; align-items: center; gap: 8px; padding: 2px 4px; flex-shrink: 0; }
+    .brand { display: flex; align-items: center; gap: 9px; padding: 2px 4px; flex-shrink: 0; }
     .logo {
-      width: 26px; height: 26px; border-radius: 6px; flex-shrink: 0;
-      background: #111827; color: #fff !important; font-weight: 700; font-size: 13px;
-      display: flex; align-items: center; justify-content: center; letter-spacing: -.3px;
+      width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+      background: #0F172A; color: #fff !important; font-weight: 800; font-size: 13.5px;
+      display: flex; align-items: center; justify-content: center; letter-spacing: -.4px;
+      box-shadow: 0 2px 6px rgba(15,23,42,.18);
     }
-    .brand-t { font-size: 13.5px; font-weight: 700; letter-spacing: -.2px; color: var(--ink); line-height: 1.2; }
+    .brand-t { font-size: 14px; font-weight: 700; letter-spacing: -.3px; color: var(--ink); line-height: 1.2; }
     .brand-s { font-size: 10.5px; color: var(--ink3); line-height: 1.25; }
 
     .scope-box {
-      background: var(--bg); border: 1px solid var(--line); flex-shrink: 0;
-      border-radius: 7px; padding: 4px; display: flex; flex-direction: column; gap: 3px;
+      background: #F1F4F8; border: 1px solid var(--line); flex-shrink: 0;
+      border-radius: 9px; padding: 4px; display: flex; flex-direction: column; gap: 3px;
     }
     .seg {
       display: inline-flex; align-items: center; gap: 2px;
-      background: var(--subtle); padding: 2px; border-radius: 6px;
+      background: var(--subtle); padding: 2px; border-radius: 7px;
     }
     .scope-box .seg {
-      display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; background: transparent; padding: 0;
+      display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; background: transparent; padding: 0; gap: 2px;
     }
     .seg-b {
       border: 0; background: transparent; color: var(--ink2);
-      padding: 4px 8px; border-radius: 5px; font-size: 11.5px; font-weight: 500;
-      cursor: pointer; transition: all .12s; white-space: nowrap; flex: 1; text-align: center;
+      padding: 4px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 500;
+      cursor: pointer; transition: all .14s ease; white-space: nowrap; flex: 1; text-align: center;
     }
-    .scope-box .seg-b { padding: 4px 2px; }
+    .scope-box .seg-b { padding: 4px 2px; font-size: 11px; }
     .seg-b:hover { color: var(--ink); }
-    .seg-b.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+    .seg-b.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(15,23,42,.08); }
 
-    .nav { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; }
-    .nav-grp { font-size: 10.5px; font-weight: 600; color: var(--ink3); padding: 8px 8px 3px; letter-spacing: .02em; }
+    .nav { display: flex; flex-direction: column; gap: 3px; flex: 1; min-height: 0; }
+    .nav-grp { font-size: 10.5px; font-weight: 600; color: var(--ink3); padding: 10px 8px 3px; letter-spacing: .03em; }
     .nav-i {
       border: 0; background: transparent; color: var(--ink2);
       display: flex; align-items: center; justify-content: space-between;
-      padding: 7px 8px; border-radius: 6px; font-size: 12.5px; font-weight: 500;
-      cursor: pointer; text-align: left; transition: background .12s, color .12s; width: 100%;
+      padding: 6px 8px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
+      cursor: pointer; text-align: left; transition: background .14s ease, color .14s ease, transform .1s ease; width: 100%;
     }
     .nav-i:hover { background: var(--hover); color: var(--ink); }
-    .nav-i.on { background: var(--ac-bg); color: var(--ac); font-weight: 600; }
-    .nav-l { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-    .nav-ic { width: 15px; height: 15px; flex-shrink: 0; opacity: .78; }
-    .nav-i.on .nav-ic { opacity: 1; color: var(--ac); }
+    .nav-i.on { background: #EEF2F6; color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(15,23,42,.05); }
+    .nav-l { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+    .nav-badge {
+      width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      color: #fff; box-shadow: 0 1px 2px rgba(15,23,42,.12);
+    }
+    .nav-ic { width: 13px; height: 13px; flex-shrink: 0; }
     .cnt {
-      font-size: 10.5px; font-weight: 600; padding: 0 6px; line-height: 17px; border-radius: 999px;
-      background: var(--subtle); color: var(--ink2); min-width: 18px; text-align: center;
+      font-size: 10.5px; font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: 999px;
+      background: #E8ECF2; color: var(--ink2); min-width: 20px; text-align: center;
     }
     .cnt.urg { background: var(--dg-bg); color: var(--dg); }
-    .nav-i.on .cnt { background: var(--ac); color: #fff !important; }
+    .nav-i.on .cnt { background: #0F172A; color: #fff !important; }
+    .nav-i.on .cnt.urg { background: var(--dg); color: #fff !important; }
 
     .side-foot { border-top: 1px solid var(--line); padding: 8px 4px 0; font-size: 10.5px; color: var(--ink3); line-height: 1.4; flex-shrink: 0; }
 
@@ -220,6 +226,23 @@
     .sku-thumb-card:hover { border-color: var(--ac); }
     .sku-thumb-card .st-m { font-size: 11px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sku-thumb-card .st-q { font-size: 10.5px; color: var(--ink3); }
+
+    /* Ad Center seasonal product thumbnail + SKU grid */
+    .ad-sku-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 7px; padding-top: 2px;
+    }
+    .ad-sku-tile {
+      display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
+      cursor: pointer; text-align: left; transition: border-color .14s, box-shadow .14s, transform .1s, background .14s;
+      min-width: 0;
+    }
+    .ad-sku-tile:hover { border-color: var(--line-s); box-shadow: 0 3px 10px rgba(15,23,42,.05); transform: translateY(-1px); }
+    .ad-sku-tile.on { border-color: var(--ac); background: var(--ac-bg); box-shadow: 0 0 0 2px rgba(15,118,110,.14); }
+    .ad-sku-tile > img, .ad-sku-tile > .img-ph, .ad-sku-tile > div:first-child { flex-shrink: 0; overflow: hidden; }
+    .ad-sku-tile .at-m { font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ad-sku-tile .at-s { font-size: 10.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     @media (max-width: 1120px) {
       .cockpit { grid-template-columns: 1fr; }
@@ -601,6 +624,11 @@
           <button data-site="CA" class="seg-b">CA 加拿大</button>
           <button data-site="ALL" class="seg-b">美加合并</button>
         </div>
+        <div class="seg" id="shopSw">
+          <button data-shop="all" class="seg-b on">全部店铺</button>
+          <button data-shop="Giga" class="seg-b">Giga</button>
+          <button data-shop="InGozen" class="seg-b">InGozen</button>
+        </div>
         <div class="seg" id="ownerSw">
           <button data-owner="all" class="seg-b on">全部</button>
           <button data-owner="车翠婷" class="seg-b">车翠婷</button>
@@ -716,7 +744,7 @@
     ];
 
     const S = {
-      site: 'US', owner: 'all', tab: 'today',
+      site: 'US', shop: 'all', owner: 'all', tab: 'today',
       ops: sGet('goose_v4_ops', { tasks: [], lp: {}, shipTd: {}, done: {}, poTrack: {}, adSnaps: [] }),
       // Live linkage with standalone 采购物流跟进看板 (goose-procurement-board)
       pb: { status: null, trackByKey: {}, cfgOpen: false, syncing: false },
@@ -727,6 +755,7 @@
       adView: 'desk', // desk | exact_neg | structure | cloud | product | asin | roots | expand | campaigns | track
       adDeskTab: 'bleed', // bleed | stock | scale
       adShop: 'all', // all | Giga | InGozen
+      adSkuSea: 'all', adSkuGridAll: false,
       adSku: '', adSkuQ: '', // upfront SKU selector across all 10 Ads views
       adShowPaused: false, adShowNegged: false,
       adBulkPick: {},
@@ -1184,13 +1213,46 @@
         const cList = (src.convTerms || []).filter(function (t) { return okO(t.owner); });
         return {
           actionTerms: (src.actionTerms || []).filter(function (t) { return okO(t.owner); }),
-          asinTerms: (src.asinTerms || []).filter(function (t) { return okO(t.owner); }),
+          asinTerms: (src.asinTerms || []).filter(function (t) { return okO(t.owner) && okShop(t.store); }),
           convTerms: cList,
-          exactNegPool: (src.exactNegPool || []).filter(function (t) { return okO(t.owner); }),
-          wordCloud: (S.owner === 'all' && src.wordCloud) ? src.wordCloud : buildWcFromConvTerms(cList),
+          exactNegPool: (src.exactNegPool || []).filter(function (t) { return okO(t.owner) && okShop(t.store); }),
+          wordCloud: (S.owner === 'all' && S.shop === 'all' && src.wordCloud) ? src.wordCloud : buildWcFromConvTerms(cList),
           alreadyNegHiddenCnt: src.alreadyNegHiddenCnt || 0,
         };
       };
+      const okShop = function (st) {
+        if (S.shop === 'all') return true;
+        const norm = String(st || 'Giga').toLowerCase().indexOf('ingozen') !== -1 || String(st || '').toUpperCase() === 'IG' ? 'InGozen' : 'Giga';
+        return norm === S.shop;
+      };
+      // Build owner lookup by ASIN / model for strict SKU-level owner filtering in shared shipments
+      const ownerByAsin = {};
+      const ownerByModel = {};
+      (base.products || []).forEach(function (p) {
+        if (p.principal) {
+          if (p.asin) ownerByAsin[p.asin] = p.principal;
+          const mk = extractModelKey(p.model || p.msku);
+          if (mk && !ownerByModel[mk]) ownerByModel[mk] = p.principal;
+        }
+      });
+      ((DATA && DATA.inventoryLedger) || []).forEach(function (x) {
+        if (x.principal) {
+          const mk = extractModelKey(x.code || x.msku || x.pickSku);
+          if (mk && !ownerByModel[mk]) ownerByModel[mk] = x.principal;
+          if (x.asin && !ownerByAsin[x.asin]) ownerByAsin[x.asin] = x.principal;
+        }
+      });
+      const resolveSkuOwner = function (k) {
+        if (k.owner && k.owner !== '未分配') return k.owner;
+        if (k.asin && ownerByAsin[k.asin]) return ownerByAsin[k.asin];
+        const mk = extractModelKey(k.model || k.msku || k.sku || '');
+        if (mk && ownerByModel[mk]) return ownerByModel[mk];
+        const mUp = String(k.msku || '').toUpperCase();
+        if (mUp.indexOf('CCT_') === 0 || mUp.indexOf('CCT-') === 0) return '车翠婷';
+        if (mUp.indexOf('GKY_') === 0 || mUp.indexOf('GKY-') === 0) return '郭可盈';
+        return k.owner || '';
+      };
+
       const rawTbw = base.ads.termsByWin || {};
       const termsByWin = {
         d7: filterTermWin(rawTbw.d7 || base.ads),
@@ -1198,27 +1260,44 @@
         d30: filterTermWin(rawTbw.d30 || base.ads),
       };
 
+      const filtProducts = base.products.filter(function (p) { return okO(p.principal) && okShop(p.store); });
+      const filtShipments = (base.shipments || []).filter(function (sh) {
+        if (!okShop(sh.store)) return false;
+        if (S.owner === 'all') return true;
+        return resolveSkuOwner(sh) === S.owner;
+      });
+      const filtHistoryShipments = (base.historyShipments || []).reduce(function (acc, sh) {
+        if (!okShop(sh.store)) return acc;
+        if (S.owner === 'all') { acc.push(sh); return acc; }
+        const keptSkus = (sh.skus || []).filter(function (k) { return resolveSkuOwner(k) === S.owner; });
+        if (!keptSkus.length) return acc;
+        const totQ = keptSkus.reduce(function (s, k) { return s + Number(k.qty || 0); }, 0);
+        const totR = keptSkus.reduce(function (s, k) { return s + Number(k.rc || 0); }, 0);
+        acc.push(Object.assign({}, sh, { skus: keptSkus, totalQty: totQ, totalRecv: totR }));
+        return acc;
+      }, []);
+
       // Chronological upcoming holiday/season ordering relative to today (evergreen always last)
       const sortedSeasons = sortSeasonsUpcoming(base.seasons || []);
 
       return {
         shop: base.shop, sym: base.sym, dr: base.dr, seasons: sortedSeasons,
-        products: base.products.filter(function (p) { return okO(p.principal); }),
-        shipments: (base.shipments || []).filter(function (sh) { return S.owner === 'all' || !sh.owner || okO(sh.owner); }),
-        historyShipments: base.historyShipments || [],
+        products: filtProducts,
+        shipments: filtShipments,
+        historyShipments: filtHistoryShipments,
         costByLetter: base.costByLetter || [],
         ads: {
-          campaigns: base.ads.campaigns.filter(function (c) { return okO(c.owner); }),
-          byAsin: base.ads.byAsin.filter(function (a) { return okO(a.owner); }),
+          campaigns: base.ads.campaigns.filter(function (c) { return okO(c.owner) && okShop(c.store); }),
+          byAsin: base.ads.byAsin.filter(function (a) { return okO(a.owner) && okShop(a.store); }),
           roots: base.ads.roots,
           exp: { head: base.ads.exp.head.filter(function (t) { return okO(t.principal); }), lt: base.ads.exp.lt.filter(function (t) { return okO(t.principal); }) },
-          actionTerms: (base.ads.actionTerms || []).filter(function (t) { return okO(t.owner); }),
-          asinTerms: (base.ads.asinTerms || []).filter(function (t) { return okO(t.owner); }),
-          convTerms: filtConvTerms,
-          exactNegPool: (base.ads.exactNegPool || []).filter(function (t) { return okO(t.owner); }),
+          actionTerms: (base.ads.actionTerms || []).filter(function (t) { return okO(t.owner) && okShop(t.store); }),
+          asinTerms: (base.ads.asinTerms || []).filter(function (t) { return okO(t.owner) && okShop(t.store); }),
+          convTerms: filtConvTerms.filter(function (t) { return okShop(t.store); }),
+          exactNegPool: (base.ads.exactNegPool || []).filter(function (t) { return okO(t.owner) && okShop(t.store); }),
           seasonNegPresets: base.ads.seasonNegPresets || {},
           wordCloud: finalWordCloud,
-          stockBrake: (base.ads.stockBrake || []).filter(function (x) { return okO(x.owner); }),
+          stockBrake: (base.ads.stockBrake || []).filter(function (x) { return okO(x.owner) && okShop(x.store); }),
           structureAudit: filteredSa,
           alreadyNegHiddenCnt: base.ads.alreadyNegHiddenCnt || 0,
           termsByWin: termsByWin
@@ -1516,6 +1595,15 @@
       goals: 'goals'
     };
 
+    const NAV_BADGE_BG = {
+      home: '#0F172A',
+      sku_desk: '#2563EB',
+      ads: '#EA580C',
+      supply: '#059669',
+      launch: '#7C3AED',
+      goals: '#0F766E'
+    };
+
     function renderSide(d, sig) {
       const pAn7 = sig.profAbn.d7.length;
       const fbmNeedCnt = getFbmNeedActionCount();
@@ -1536,7 +1624,9 @@
       document.getElementById('sideNav').innerHTML = items.map(function (it) {
         if (it.grp) return '<div class="nav-grp">' + it.grp + '</div>';
         const isOn = curHub === it.hub;
-        return '<button class="nav-i ' + (isOn ? 'on' : '') + '" onclick="goTab(\'' + it.id + '\')"><span class="nav-l">' + (NAV_SVGS[it.hub] || '') + '<span>' + it.t + '</span></span>' + (it.c > 0 ? '<span class="cnt tnum ' + (it.u ? 'urg' : '') + '">' + it.c + '</span>' : '') + '</button>';
+        const bg = NAV_BADGE_BG[it.hub] || '#475569';
+        const badge = '<span class="nav-badge" style="background:' + bg + '">' + (NAV_SVGS[it.hub] || '') + '</span>';
+        return '<button class="nav-i ' + (isOn ? 'on' : '') + '" onclick="goTab(\'' + it.id + '\')"><span class="nav-l">' + badge + '<span>' + it.t + '</span></span>' + (it.c > 0 ? '<span class="cnt tnum ' + (it.u ? 'urg' : '') + '">' + it.c + '</span>' : '') + '</button>';
       }).join('');
       const igCnt = d.products.filter(function (p) { return p.store === 'InGozen'; }).length;
       document.getElementById('snapMeta').textContent = d.shop.alias + ' · Giga ' + (d.products.length - igCnt) + ' · InGozen ' + igCnt;
@@ -1626,6 +1716,7 @@
         const sig = computeSignals(d);
         renderSide(d, sig);
         document.querySelectorAll('#siteSw button').forEach(function (b) { b.classList.toggle('on', b.dataset.site === S.site); });
+        document.querySelectorAll('#shopSw button').forEach(function (b) { b.classList.toggle('on', b.dataset.shop === S.shop); });
         document.querySelectorAll('#ownerSw button').forEach(function (b) { b.classList.toggle('on', b.dataset.owner === S.owner); });
         const pm = PAGE_META[S.tab] || PAGE_META.today;
         document.getElementById('pTitle').textContent = pm[0];
@@ -1971,21 +2062,30 @@
         let bodyHtml = '';
         if (sd.tab === 'overview') {
           const g = p.grade || {};
+          const sal7 = Number(p.w.d7 && p.w.d7.amt || 0) || (Number(p.w.d7 && p.w.d7.vol || 0) * Number(p.price || 0));
+          const bud20d7 = Math.round(((sal7 * 0.20) / 7) * 100) / 100;
+          const spnDay7 = Math.round((Number(p.w.d7 && p.w.d7.spn || 0) / 7) * 100) / 100;
           bodyHtml = '<div class="card c-pad">'
             + '<div class="row-b" style="margin-bottom:8px"><b style="font-size:13px">7 / 14 / 30 天核心经营（已扣真实 FBM 运费）</b>'
             + (g.score != null ? ('<span class="tag ' + gradeToneCls(g.tone) + '">' + esc(g.label || '') + ' · ' + g.score + '分</span>') : '')
             + '</div>'
-            + '<div class="tw"><table class="ct"><thead><tr><th>窗口</th><th style="text-align:right">销量</th><th style="text-align:right">Sessions</th><th style="text-align:right">CVR</th><th style="text-align:right">自然占比</th><th style="text-align:right">广告费 / TACoS</th><th style="text-align:right">净毛利 / 毛利率</th></tr></thead><tbody>'
-            + [['d7', '近 7 天'], ['d14', '近 14 天'], ['d30', '近 30 天']].map(function (wn) {
+            + '<div class="tw"><table class="ct"><thead><tr><th>窗口</th><th style="text-align:right">销量</th><th style="text-align:right">Sessions</th><th style="text-align:right">CVR</th><th style="text-align:right">自然占比</th><th style="text-align:right">广告费 / TACoS · 20%日预算</th><th style="text-align:right">净毛利 / 毛利率</th></tr></thead><tbody>'
+            + [['d7', '近 7 天', 7], ['d14', '近 14 天', 14], ['d30', '近 30 天', 30]].map(function (wn) {
               const w = p.w[wn[0]] || {};
+              const days = wn[2];
               const adj = getAdjOrderProfit(p, wn[0]);
               const omCls = adj.om >= 20 ? 'tok b' : (adj.om < 0 ? 'td b' : 'tw b');
+              const sal = Number(w.amt || 0) || (Number(w.vol || 0) * Number(p.price || 0));
+              const bud20 = Math.round(((sal * 0.20) / days) * 100) / 100;
+              const curDay = Math.round((Number(w.spn || 0) / days) * 100) / 100;
+              const over20 = curDay > bud20 && bud20 > 0;
               return '<tr><td><b>' + wn[1] + '</b>' + (adj.hasFbm ? ' <span class="tag tag-wn" style="font-size:10px">FBM ' + adj.mfnV + '</span>' : '') + '</td>'
                 + '<td class="tnum" style="text-align:right"><b>' + (w.vol || 0) + '</b></td>'
                 + '<td class="tnum" style="text-align:right">' + (w.sess || 0) + '</td>'
                 + '<td class="tnum" style="text-align:right">' + (w.cvr || 0) + '%</td>'
                 + '<td class="tnum" style="text-align:right">' + (w.nat || 0) + '%</td>'
-                + '<td class="tnum" style="text-align:right">' + fM0(w.spn || 0, p.sym) + ' <span class="sub">(' + (w.tacos || 0) + '%)</span></td>'
+                + '<td class="tnum" style="text-align:right"><div>' + fM0(w.spn || 0, p.sym) + ' <span class="' + ((w.tacos || 0) > 20 ? 'td' : 'sub') + '">(' + (w.tacos || 0) + '%)</span></div>'
+                + '<div class="sub" style="font-size:10.5px">20%建议 <b class="' + (over20 ? 'td' : 'tok') + '">' + fM(bud20, p.sym) + '/天</b>' + (curDay > 0 ? (' · 实' + fM(curDay, p.sym)) : '') + '</div></td>'
                 + '<td class="tnum" style="text-align:right"><span class="' + omCls + '">' + adj.om + '%</span> <span class="sub">' + fM0(adj.op, p.sym) + '</span></td></tr>';
             }).join('')
             + '</tbody></table></div>'
@@ -1994,8 +2094,8 @@
             + '<div class="g2">'
             + '<div class="card c-pad"><div class="sub">库存与控速状态</div><div class="row-b" style="margin-top:4px"><b style="font-size:16px" class="tnum ' + (pc.gap ? 'td' : '') + '">' + esc(pc.plbl) + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'stock\';render()">看28天明细 →</button></div>'
             + '<div class="sub" style="margin-top:4px">FBA可售 <b>' + p.avail + '</b> · 调拨 ' + (p.fcRes || 0) + ' · 在途 <b>' + p.inb + '</b>' + (pc.gap ? (' · <b class="td">建议控速 ≤ ' + pc.safeV + '/天</b>') : '') + '</div></div>'
-            + '<div class="card c-pad"><div class="sub">广告效率（近30d ACoS / 7d 花费）</div><div class="row-b" style="margin-top:4px"><b style="font-size:16px" class="tnum ' + (sel.isAd ? 'td' : 'tok') + '">ACoS ' + (ao && ao.acos > 0 ? (ao.acos + '%') : '—') + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'ads\';render()">看 ' + skuAgs.length + ' 个广告组 →</button></div>'
-            + '<div class="sub" style="margin-top:4px">7d 花费 <b>' + fM(p.w.d7.spn || 0, p.sym) + '</b> · 盈亏红线 ' + beAcos + '% · 待否 ' + ((ao && ao.negs ? ao.negs.length : 0)) + ' 词 / 可拓 ' + ((ao && ao.harvs ? ao.harvs.length : 0)) + ' 词</div></div>'
+            + '<div class="card c-pad"><div class="sub">广告效率（20% TACoS 每日建议预算）</div><div class="row-b" style="margin-top:4px"><b style="font-size:16px" class="tnum ' + (sel.isAd ? 'td' : 'tok') + '">ACoS ' + (ao && ao.acos > 0 ? (ao.acos + '%') : '—') + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'ads\';render()">看 ' + skuAgs.length + ' 个广告组 →</button></div>'
+            + '<div class="sub" style="margin-top:4px">20% TACoS 建议日花 <b class="' + (spnDay7 > bud20d7 && bud20d7 > 0 ? 'td' : 'tok') + '">' + fM(bud20d7, p.sym) + '/天</b>（近7d日均 ' + fM(spnDay7, p.sym) + '）· 盈亏线 ' + beAcos + '%</div></div>'
             + '</div>';
         } else if (sd.tab === 'stock') {
           const days28 = (pc.tl || []).slice(0, 28);
@@ -2721,7 +2821,7 @@
         addUniq(it.mskus, p.msku || p.model, 6);
         addUniq(it.stores, p.store || 'Giga', 3);
         addUniq(it.sites, p.site || 'US', 3);
-        if (!it.sName && p.sName) { it.sName = p.sName; it.sid = p.sid || ''; }
+        if (!it.sName && (p.seasonName || p.sName)) { it.sName = p.seasonName || p.sName; it.sid = p.seasonId || p.sid || ''; }
         if (!it.img && p.img) it.img = p.img;
         if (!it.primaryStore && p.store) it.primaryStore = p.store;
         if (p.site) it.primarySite = p.site;
@@ -2904,45 +3004,77 @@
       });
       const saMissingCoreCnt = saSkuGapsAll.filter(function (x) { return !x.hasExact || !x.hasAsinPt || !x.hasSb; }).length;
 
-      // Upfront SKU Selector Bar UI
+      // Upfront Visual Season -> Product Thumbnail + SKU Selector Bar
       const skuQ = (S.adSkuQ || '').trim().toLowerCase();
+      const adSeaCnt = {};
+      const adSeaName = {};
+      adSkuList.forEach(function (it) {
+        const sid = it.sid || 'evergreen';
+        adSeaCnt[sid] = (adSeaCnt[sid] || 0) + 1;
+        if (!adSeaName[sid]) adSeaName[sid] = it.sName || (sid === 'evergreen' ? '四季常青' : sid);
+      });
+      const adSeaList = sortSeasonsUpcoming(
+        Object.keys(adSeaCnt).map(function (sid) { return { id: sid, name: adSeaName[sid], cnt: adSeaCnt[sid] }; })
+      );
+      if (S.adSkuSea !== 'all' && !adSeaCnt[S.adSkuSea]) S.adSkuSea = 'all';
+
       const filteredSkuOpts = adSkuList.filter(function (it) {
+        if (S.adSkuSea !== 'all' && (it.sid || 'evergreen') !== S.adSkuSea) return false;
         if (!skuQ) return true;
         return (it.key + ' ' + it.mskus.join(' ') + ' ' + it.asins.join(' ') + ' ' + it.sName + ' ' + it.stores.join(' ')).toLowerCase().indexOf(skuQ) !== -1;
       });
-      const quickSkuChips = filteredSkuOpts.slice(0, 8);
-      const skuSelectHtml = '<div class="card" style="padding:9px 12px;border-color:' + (selSkuObj ? '#0D7A6F' : 'var(--line)') + ';background:' + (selSkuObj ? '#F3FBF9' : '#fff') + ';display:flex;flex-direction:column;gap:7px">'
+      const showLimit = (S.adSkuSea === 'all' && !skuQ && !S.adSkuGridAll) ? 12 : filteredSkuOpts.length;
+      const shownSkuTiles = filteredSkuOpts.slice(0, showLimit);
+
+      const skuSelectHtml = '<div class="card" style="padding:11px 14px;border-color:' + (selSkuObj ? 'var(--ac)' : 'var(--line)') + ';background:' + (selSkuObj ? '#F5FCFA' : 'var(--surface)') + ';display:flex;flex-direction:column;gap:9px">'
         + '<div class="row-b" style="gap:8px;flex-wrap:wrap">'
-        + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex:1;min-width:340px">'
-        + '<span class="b" style="font-size:12px;color:#0D7A6F;white-space:nowrap">🎯 选SKU</span>'
-        + '<input data-fk="ad_sku_q" class="ctl" style="width:120px;padding:4px 7px;font-size:12px;flex-shrink:0" value="' + esc(S.adSkuQ) + '" oninput="onSearchInp(function(){S.adSkuQ=event.target.value})" oncompositionend="window._ime=false;S.adSkuQ=this.value;render()" placeholder="搜款号/ASIN..." />'
-        + '<select class="ctl" style="flex:1;min-width:165px;max-width:320px;padding:4px 7px;font-size:12px;font-weight:600" onchange="S.adSku=this.value;if(this.value){S.adOnlyAbn=false;}render()">'
-        + '<option value="">全部 SKU（' + adSkuList.length + ' 款 · 双店全盘）</option>'
-        + filteredSkuOpts.map(function (it) {
-          const stTxt = it.stores.length > 1 ? '双店' : (it.stores[0] || '');
-          const optTxt = it.label + (it.sName ? (' · ' + it.sName) : '') + ' [' + stTxt + ' · ' + it.enabledCampCnt + '开 · ' + wLbl + fM0(it.spendW, d.sym) + ']';
-          return '<option value="' + esc(it.key) + '"' + (selSkuKey === it.key ? ' selected' : '') + '>' + esc(optTxt) + '</option>';
-        }).join('')
-        + '</select>'
-        + (selSkuObj ? '<button class="btn btn-sm btn-dg" style="white-space:nowrap;flex-shrink:0" onclick="S.adSku=\'\';S.adSkuQ=\'\';render()">✕ 清除</button>' : '')
+        + '<div class="row-w" style="gap:7px;flex:1;min-width:260px">'
+        + '<span class="b" style="font-size:12.5px;color:var(--ink);white-space:nowrap">按节日选款</span>'
+        + '<input data-fk="ad_sku_q" class="ctl" style="width:155px;padding:4px 8px;font-size:12px" value="' + esc(S.adSkuQ) + '" oninput="onSearchInp(function(){S.adSkuQ=event.target.value})" oncompositionend="window._ime=false;S.adSkuQ=this.value;render()" placeholder="搜款号 / ASIN..." />'
+        + (selSkuObj ? '<button class="btn btn-sm btn-dg" style="white-space:nowrap" onclick="S.adSku=\'\';render()">✕ 清除锁定 (' + esc(selSkuObj.key) + ')</button>' : '<span class="sub">点下方任意产品略缩图，立即聚焦该款全部广告</span>')
         + '</div>'
         + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex-shrink:0">'
-        + (S.owner !== 'all' ? ('<span class="tag tag-ac" style="font-size:11px;padding:3px 7px;white-space:nowrap">👤 ' + esc(S.owner) + '</span>') : '')
         + '<div class="seg" title="同步切换活动与搜索词的近7天 / 近14天 / 近30天实测数据">'
         + '<button class="seg-b ' + (w === 'd7' ? 'on' : '') + '" onclick="S.adWin=\'d7\';render()">近7天</button>'
         + '<button class="seg-b ' + (w === 'd14' ? 'on' : '') + '" onclick="S.adWin=\'d14\';render()">近14天</button>'
         + '<button class="seg-b ' + (w === 'd30' ? 'on' : '') + '" onclick="S.adWin=\'d30\';render()">近30天</button>'
         + '</div>'
         + '<div class="seg">'
-        + '<button class="seg-b ' + (S.adShop === 'all' ? 'on' : '') + '" onclick="S.adShop=\'all\';render()">双店</button>'
-        + '<button class="seg-b ' + (S.adShop === 'Giga' ? 'on' : '') + '" onclick="S.adShop=\'Giga\';render()">Giga</button>'
-        + '<button class="seg-b ' + (S.adShop === 'InGozen' ? 'on' : '') + '" onclick="S.adShop=\'InGozen\';render()">InGozen(' + igCampCnt + ')</button>'
+        + '<button class="seg-b ' + (S.adShop === 'all' ? 'on' : '') + '" onclick="S.adShop=\'all\';S.shop=\'all\';render()">双店</button>'
+        + '<button class="seg-b ' + (S.adShop === 'Giga' ? 'on' : '') + '" onclick="S.adShop=\'Giga\';S.shop=\'Giga\';render()">Giga</button>'
+        + '<button class="seg-b ' + (S.adShop === 'InGozen' ? 'on' : '') + '" onclick="S.adShop=\'InGozen\';S.shop=\'InGozen\';render()">InGozen(' + igCampCnt + ')</button>'
         + '</div></div></div>'
+        + '<div class="pills" style="gap:5px">'
+        + '<button class="pill ' + (S.adSkuSea === 'all' ? 'on-ac' : '') + '" onclick="S.adSkuSea=\'all\';render()">全部季节 <span class="pcnt">' + adSkuList.length + '</span></button>'
+        + adSeaList.map(function (s) {
+          return '<button class="pill ' + (S.adSkuSea === s.id ? 'on-ac' : '') + '" onclick="S.adSkuSea=\'' + jsq(s.id) + '\';render()">' + esc(s.name) + ' <span class="pcnt">' + s.cnt + '</span></button>';
+        }).join('')
+        + '</div>'
+        + (shownSkuTiles.length
+          ? ('<div class="ad-sku-grid">'
+            + shownSkuTiles.map(function (it) {
+              const isOn = selSkuKey === it.key;
+              const thumb = it.primaryAsin ? skuImgT(it.primaryAsin, it.img, 36, it.model, it.mskus[0] || it.key) : imgT('', 36);
+              const acosTxt = it.acosW > 0 ? (' · ' + it.acosW + '%') : '';
+              return '<button type="button" class="ad-sku-tile ' + (isOn ? 'on' : '') + '" onclick="S.adSku=(S.adSku===\'' + jsq(it.key) + '\'?\'\':\'' + jsq(it.key) + '\');if(S.adSku){S.adOnlyAbn=false;}render()" title="' + esc(it.label + ' · ' + it.sName + ' · ' + it.enabledCampCnt + '开') + '">'
+                + thumb
+                + '<div style="min-width:0;flex:1">'
+                + '<div class="at-m">' + esc(it.key) + (it.stores.indexOf('InGozen') !== -1 && it.stores.length === 1 ? ' <span class="tag tag-n" style="font-size:9px;padding:0 3px">IG</span>' : '') + '</div>'
+                + '<div class="at-s tnum">' + fM0(it.spendW, d.sym) + ' · ' + it.ordW + '单' + acosTxt + '</div>'
+                + '</div></button>';
+            }).join('')
+            + '</div>'
+            + (filteredSkuOpts.length > shownSkuTiles.length
+              ? ('<div style="display:flex;justify-content:center"><button class="btn btn-sm btn-ghost" onclick="S.adSkuGridAll=true;render()">展开全部 ' + filteredSkuOpts.length + ' 款产品 ▾</button></div>')
+              : (S.adSkuSea === 'all' && !skuQ && S.adSkuGridAll && filteredSkuOpts.length > 12
+                ? '<div style="display:flex;justify-content:center"><button class="btn btn-sm btn-ghost" onclick="S.adSkuGridAll=false;render()">收起至前 12 款 ▴</button></div>'
+                : '')))
+          : '<div class="sub" style="padding:6px 0">当前筛选下无匹配 SKU</div>')
         + (selSkuObj
-          ? ('<div class="row-b" style="padding:7px 10px;border-radius:8px;background:#fff;border:1px solid #B2E2DA;gap:10px;flex-wrap:wrap">'
+          ? ('<div class="row-b" style="padding:8px 11px;border-radius:8px;background:#fff;border:1px solid #B2E2DA;gap:10px;flex-wrap:wrap">'
             + '<div class="row-w" style="gap:9px">'
             + (selSkuObj.primaryAsin ? skuImgT(selSkuObj.primaryAsin, selSkuObj.img, 36, selSkuObj.model, selSkuObj.mskus[0] || selSkuObj.key) : '')
-            + '<div><div class="b" style="font-size:13px">🔒 已锁定 SKU：' + esc(selSkuObj.label)
+            + '<div><div class="b" style="font-size:13px">已锁定 SKU：' + esc(selSkuObj.label)
             + (selSkuObj.sName ? (' <span class="tag tag-ac" style="font-size:10.5px">' + esc(selSkuObj.sName) + '</span>') : '')
             + (selSkuObj.stores.length ? (' <span class="tag tag-n" style="font-size:10.5px">' + esc(selSkuObj.stores.join(' + ')) + '</span>') : '')
             + '</div><div class="sub" style="margin-top:2px">'
@@ -2955,10 +3087,7 @@
             + '<span>ACoS <b class="' + (selSkuObj.acosW > 35 ? 'td' : 'tok') + '">' + fP(selSkuObj.acosW) + '</b></span>'
             + (selSkuObj.primaryAsin ? ('<button class="btn btn-sm btn-soft" onclick="openDrawer(\'' + (selSkuObj.primaryStore || 'Giga') + ':' + (selSkuObj.primarySite || 'US') + ':' + selSkuObj.primaryAsin + '\')">360°详情</button>') : '')
             + '</div></div>')
-          : (quickSkuChips.length ? ('<div style="display:flex;align-items:center;gap:5px;overflow-x:auto;padding-bottom:2px"><span class="sub" style="font-size:11px;white-space:nowrap;flex-shrink:0">⚡ ' + wLbl + '活跃SKU：</span>'
-            + quickSkuChips.map(function (it) {
-              return '<button class="btn btn-sm btn-ghost" style="padding:2px 7px;font-size:11px;border:1px solid var(--line);border-radius:999px;background:#FAFAF8;white-space:nowrap;flex-shrink:0" title="' + esc(it.label + ' | ' + it.sName + ' | ' + it.enabledCampCnt + '个开启活动 | ' + wLbl + '花费 ' + fM(it.spendW, d.sym)) + '" onclick="S.adSku=\'' + jsq(it.key) + '\';S.adOnlyAbn=false;render()"><b>' + esc(it.key) + '</b> <span class="sub">' + fM0(it.spendW, d.sym) + '·' + it.ordW + '单</span></button>';
-            }).join('') + '</div>') : ''))
+          : '')
         + '</div>';
 
       const subBar = skuSelectHtml + '<div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills" style="gap:4px">'
@@ -9704,6 +9833,7 @@
     }
 
     document.querySelectorAll('#siteSw button').forEach(function (b) { b.addEventListener('click', function () { S.site = b.dataset.site; S.selAsin = ''; render(); }); });
+    document.querySelectorAll('#shopSw button').forEach(function (b) { b.addEventListener('click', function () { S.shop = b.dataset.shop; S.adShop = b.dataset.shop; S.skuDesk.shop = b.dataset.shop; S.selAsin = ''; render(); }); });
     document.querySelectorAll('#ownerSw button').forEach(function (b) { b.addEventListener('click', function () { S.owner = b.dataset.owner; S.selAsin = ''; render(); }); });
     const gs = document.getElementById('gSearch');
     if (gs) { gs.addEventListener('input', function (e) { renderGSearch(e.target.value); }); gs.addEventListener('focus', function (e) { if (e.target.value.trim()) renderGSearch(e.target.value); }); }
