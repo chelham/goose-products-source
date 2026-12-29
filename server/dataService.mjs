@@ -585,9 +585,47 @@ export class GooseDataService {
         if (!list || !list.length) break;
         for (const po of list) {
           if (!po || !po.order_sn || Number(po.status) === -1) continue;
-          if (!bySn.has(po.order_sn)) bySn.set(po.order_sn, po);
+          const items = Array.isArray(po.item_list) ? po.item_list : [];
+          if (!bySn.has(po.order_sn)) {
+            bySn.set(po.order_sn, { ...po, item_list: [...items] });
+          } else {
+            const existingPo = bySn.get(po.order_sn);
+            const seenSkus = new Set((existingPo.item_list || []).map((it) => String(it?.sku || '').trim().toUpperCase()));
+            for (const it of items) {
+              const su = String(it?.sku || '').trim().toUpperCase();
+              if (su && !seenSkus.has(su)) {
+                seenSkus.add(su);
+                existingPo.item_list.push(it);
+              }
+            }
+          }
         }
         if (list.length < 200) break;
+      }
+    }
+    // Lingxing purchase_order_page_list hard-truncates item_list to 5 items per PO,
+    // and purchase_order_detail silently drops payloads under concurrency — expand sequentially with retry.
+    const truncatedPos = [...bySn.values()].filter((po) => {
+      const len = Array.isArray(po.item_list) ? po.item_list.length : 0;
+      const itemNum = Number(po.item_num || 0);
+      return (itemNum > len) || (itemNum === 0 && len >= 5);
+    });
+    for (const po of truncatedPos) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await wait(attempt === 0 ? 120 : 500);
+          const det = await this.client.action('purchase_order_detail', { order_sn: po.order_sn });
+          const detItems = Array.isArray(det?.item_list)
+            ? det.item_list
+            : (Array.isArray(det?.list) ? det.list : (Array.isArray(det?.items) ? det.items : []));
+          if (detItems.length > (po.item_list?.length || 0)) {
+            po.item_list = detItems;
+            break;
+          }
+          if (detItems.length > 0 && detItems.length >= Number(po.item_num || 0)) break;
+        } catch (err) {
+          if (attempt === 1) console.warn(`[fetchPurchaseOrders:detail] ${po.order_sn} failed:`, err.message);
+        }
       }
     }
     const all = [...bySn.values()];

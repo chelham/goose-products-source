@@ -17,6 +17,7 @@ const READ_ONLY_TOOL_ALLOWLIST = new Set([
   'analytics_show_product_list',
   'inventory_detail_list',
   'purchase_order_page_list',
+  'purchase_order_detail',
   'logistics_tracking_dashboard_status_total',
   'logistics_tracking_dashboard_list',
   'logistics_tracking_record_detail',
