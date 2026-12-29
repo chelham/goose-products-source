@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="theme-color" content="#0D7A6F" />
+  <meta name="theme-color" content="#f5f7fb" />
   <title>GooseOps 6.0 · 门廊鹅服运营工作台</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F766E'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='19' font-weight='800' fill='%23fff' font-family='sans-serif'%3EG%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2040%2040%22%20width%3D%2238%22%20height%3D%2238%22%20aria-hidden%3D%22true%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22gooseBlue%22%20x2%3D%22.85%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%2370ceff%22%2F%3E%3Cstop%20offset%3D%22.54%22%20stop-color%3D%22%232680fc%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23315bea%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%2240%22%20height%3D%2240%22%20rx%3D%2212%22%20fill%3D%22url(%23gooseBlue)%22%2F%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M6%2019c4.7%203.1%207-1.3%2012.4.6%201-3.9-2-8.7%201.7-11.3%203.3-2.4%208.6-1%208.8%203.4l-.7%202.1c-6.1.4-.8%206.3-1%2010.3-.2%205-4.6%207.7-10.2%207.1C10.7%2030.5%207%2026%206%2019Z%22%2F%3E%3Cpath%20d%3D%22M28.6%2011.2c1.9%201.1%204.3.7%205.2%202.4-1%201-3.6%201-5.8.4Z%22%20fill%3D%22%23ffd483%22%2F%3E%3Ccircle%20cx%3D%2225%22%20cy%3D%2210.8%22%20r%3D%221.1%22%20fill%3D%22%23113e83%22%2F%3E%3Cpath%20d%3D%22M11.4%2023.6c1.8%203%206.2%203.7%209%201.3%22%20stroke%3D%22%2386caff%22%20stroke-linecap%3D%22round%22%20stroke-width%3D%221.7%22%20fill%3D%22none%22%2F%3E%3C%2Fsvg%3E" />
   <meta name="description" content="美加双站门廊鹅服运营工作台：工作台、单品决策台、广告中心、供应链与物流、新品与备货、年度目标。" />
   <style>
     :root {
@@ -604,13 +604,15 @@
     .desk-kpi.on-wn { border-color: #FEDF89; background: #FFFCF5; box-shadow: 0 0 0 2px rgba(181,71,8,.1); }
     .desk-kpi.on-ok { border-color: #A6F4C5; background: #F6FEF9; box-shadow: 0 0 0 2px rgba(6,118,71,.1); }
   </style>
+  <link rel="stylesheet" href="./goose-ui.css" />
+  <script defer src="./goose-ui.js"></script>
 </head>
 <body>
   <div id="sideMask" class="side-mask" onclick="closeMobNav()"></div>
   <div class="shell">
     <aside id="sideBar" class="side">
       <div class="brand">
-        <div class="logo">G</div>
+        <div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true"><defs><linearGradient id="gooseBlue" x2=".85" y2="1"><stop stop-color="#70ceff"/><stop offset=".54" stop-color="#2680fc"/><stop offset="1" stop-color="#315bea"/></linearGradient></defs><rect width="40" height="40" rx="12" fill="url(#gooseBlue)"/><path fill="#fff" d="M6 19c4.7 3.1 7-1.3 12.4.6 1-3.9-2-8.7 1.7-11.3 3.3-2.4 8.6-1 8.8 3.4l-.7 2.1c-6.1.4-.8 6.3-1 10.3-.2 5-4.6 7.7-10.2 7.1C10.7 30.5 7 26 6 19Z"/><path d="M28.6 11.2c1.9 1.1 4.3.7 5.2 2.4-1 1-3.6 1-5.8.4Z" fill="#ffd483"/><circle cx="25" cy="10.8" r="1.1" fill="#113e83"/><path d="M11.4 23.6c1.8 3 6.2 3.7 9 1.3" stroke="#86caff" stroke-linecap="round" stroke-width="1.7" fill="none"/></svg></div>
         <div>
           <div class="brand-t">GooseOps 6.0</div>
           <div class="brand-s">Giga · InGozen</div>
@@ -656,7 +658,7 @@
         </div>
         <div class="topbar-r">
           <span id="syncBadge" class="tag tag-n" style="font-size:11px;padding:3px 8px;white-space:nowrap" title="后台自动拉取领星数据，不阻塞页面操作">准备同步...</span>
-          <select id="autoSyncSel" class="ctl" style="padding:3px 6px;font-size:11px;height:27px" title="设置后台自动拉取领星频率" onchange="setAutoSyncOption(this.value)">
+          <select id="autoSyncSel" aria-label="自动同步频率" class="ctl" style="padding:3px 6px;font-size:11px;height:27px" title="设置后台自动拉取领星频率" onchange="setAutoSyncOption(this.value)">
             <option value="30">自动每30分</option>
             <option value="15">自动每15分</option>
             <option value="60">自动每60分</option>
@@ -665,7 +667,8 @@
           <button id="btnRefresh" class="btn btn-p btn-sm" style="white-space:nowrap;padding:4px 10px" onclick="triggerManualSync()">立即同步</button>
           <div class="gsearch-wrap">
             <span class="gsearch-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-            <input id="gSearch" class="gsearch" placeholder="搜索款号 / 中文 / PO / FBA (/)" autocomplete="off" />
+            <input id="gSearch" class="gsearch" aria-label="搜索款号、中文、PO 或 FBA" placeholder="搜索款号、中文、PO、FBA" autocomplete="off" />
+            <kbd class="search-key" aria-hidden="true">/</kbd>
             <div id="gSearchDD" class="gsearch-dd"></div>
           </div>
         </div>
@@ -2202,21 +2205,21 @@
       // 2-tier Focal Hierarchy: 3 primary urgent focus cards + 1 quiet secondary bar
       const brief = '<div class="focal-wrap">'
         + '<div class="focal-pri">'
-        + '<div class="fcard ' + (todayArrCnt > 0 ? 'urg-dg' : (recent24.length > 0 ? 'urg-ok' : 'urg-wn')) + '" onclick="S.pMode=\'freight\';S.frFil=\'' + (arriving3.length ? 'arriving3' : 'all') + '\';goTab(\'pacing\')">'
-        + '<div class="fcard-k"><span>FBA 实际入库 &amp; 近3天到货</span>' + (recent24.length > 0 ? ('<span class="tag tag-ok">24h入库 ' + recent24.length + ' 票</span>') : '<span class="tag tag-n">24h入库 0</span>') + '</div>'
-        + '<div class="fcard-v tnum">' + arriving3.length + '<span class="sub" style="font-size:13px;font-weight:500;margin-left:5px">票待到仓' + (todayArrCnt > 0 ? (' · <b class="td">今日 ' + todayArrCnt + '</b>') : '') + '</span></div>'
-        + '<div class="fcard-s">' + (arrived24Cnt > 0 ? ('领星前24h实际到仓 ' + arrived24Cnt + ' 票，请核对上架') : (recvUpd24Cnt > 0 ? ('前24h有 ' + recvUpd24Cnt + ' 票持续接收上架中') : '点击查看 YT/NZ 物流轨迹与入库状态')) + '</div>'
-        + '</div>'
-        + '<div class="fcard ' + ((sig.paceUrg.length > 0 || sig.profAbn.d7.length > 0) ? 'urg-dg' : 'urg-ok') + '" onclick="S.skuDesk.fil=\'urgent\';S.skuDesk.sort=\'urg\';goTab(\'sku_desk\')">'
-        + '<div class="fcard-k"><span>急需干预 SKU（控速 / 利润异常）</span><span class="tag ' + ((sig.paceUrg.length + sig.profAbn.d7.length) > 0 ? 'tag-dg' : 'tag-ok') + '">优先处理</span></div>'
-        + '<div class="fcard-v tnum"><span class="' + (sig.paceUrg.length > 0 ? 'td' : '') + '">' + sig.paceUrg.length + '</span><span class="sub" style="font-size:13px;font-weight:500;margin:0 8px">需控速 ·</span><span class="' + (sig.profAbn.d7.length > 0 ? 'td' : '') + '">' + sig.profAbn.d7.length + '</span><span class="sub" style="font-size:13px;font-weight:500;margin-left:4px">利润异常</span></div>'
-        + '<div class="fcard-s">点击进入单品决策台，按异常优先逐个止血与控速</div>'
-        + '</div>'
-        + '<div class="fcard ' + (fbmNeedCnt > 0 ? 'urg-dg' : 'urg-ok') + '" onclick="goTab(\'fbm_anomaly\')">'
-        + '<div class="fcard-k"><span>FBM 尾程异常待售后</span>' + (fbmNeedCnt > 0 ? '<span class="tag tag-dg">需联系买家</span>' : '<span class="tag tag-ok">无异常</span>') + '</div>'
-        + '<div class="fcard-v tnum ' + (fbmNeedCnt > 0 ? 'td' : 'tok') + '">' + fbmNeedCnt + '<span class="sub" style="font-size:13px;font-weight:500;margin-left:5px">单待处理</span></div>'
-        + '<div class="fcard-s">' + (fbmNeedCnt > 0 ? '含投递失败 / 到达待取 / 地址异常，内置缓和邮件模板' : '当前 FBM 尾程投递正常') + '</div>'
-        + '</div>'
+        + '<button type="button" class="fcard ' + (todayArrCnt > 0 ? 'urg-dg' : (recent24.length > 0 ? 'urg-ok' : 'urg-wn')) + '" onclick="S.pMode=\'freight\';S.frFil=\'' + (arriving3.length ? 'arriving3' : 'all') + '\';goTab(\'pacing\')">'
+        + '<span class="fcard-k"><span><svg class="metric-icon" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7 12 2l10 5v10l-10 5-10-5ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5"/></svg>FBA 近 3 天到货</span>' + (recent24.length > 0 ? ('<span class="tag tag-ok">24h 入库 ' + recent24.length + ' 票</span>') : '<span class="tag tag-n">24h 入库 0 票</span>') + '</span>'
+        + '<span class="fcard-v tnum">' + arriving3.length + '<span class="sub" style="font-size:13px;font-weight:500;margin-left:5px">票待到仓' + (todayArrCnt > 0 ? (' · <b class="td">今日 ' + todayArrCnt + '</b>') : '') + '</span></span>'
+        + '<span class="fcard-s">' + (arrived24Cnt > 0 ? ('领星前24h实际到仓 ' + arrived24Cnt + ' 票，请核对上架') : (recvUpd24Cnt > 0 ? ('前24h有 ' + recvUpd24Cnt + ' 票持续接收上架中') : '查看 YT / NZ 物流轨迹与入库状态')) + '</span>'
+        + '</button>'
+        + '<button type="button" class="fcard ' + ((sig.paceUrg.length > 0 || sig.profAbn.d7.length > 0) ? 'urg-dg' : 'urg-ok') + '" onclick="S.skuDesk.fil=\'urgent\';S.skuDesk.sort=\'urg\';goTab(\'sku_desk\')">'
+        + '<span class="fcard-k"><span><svg class="metric-icon" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 13h5l3-10 4 18 3-8h5"/></svg>待干预 SKU</span><span class="tag ' + ((sig.paceUrg.length + sig.profAbn.d7.length) > 0 ? 'tag-dg' : 'tag-ok') + '">' + ((sig.paceUrg.length + sig.profAbn.d7.length) > 0 ? '优先处理' : '无异常') + '</span></span>'
+        + '<span class="fcard-v tnum"><span class="' + (sig.paceUrg.length > 0 ? 'td' : '') + '">' + sig.paceUrg.length + '</span><span class="sub" style="font-size:13px;font-weight:500;margin:0 8px">需控速</span><span class="' + (sig.profAbn.d7.length > 0 ? 'td' : '') + '">' + sig.profAbn.d7.length + '</span><span class="sub" style="font-size:13px;font-weight:500;margin-left:4px">利润异常</span></span>'
+        + '<span class="fcard-s">前往单品决策台，按异常优先级处理</span>'
+        + '</button>'
+        + '<button type="button" class="fcard ' + (fbmNeedCnt > 0 ? 'urg-dg' : 'urg-ok') + '" onclick="goTab(\'fbm_anomaly\')">'
+        + '<span class="fcard-k"><span><svg class="metric-icon" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13v-2a9 9 0 0 1 18 0v6a4 4 0 0 1-4 4h-4M6 11H5a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1a1 1 0 0 0 1-1v-5Zm12 0h1a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-1a1 1 0 0 1-1-1v-5Z"/></svg>FBM 尾程售后</span>' + (fbmNeedCnt > 0 ? '<span class="tag tag-dg">需联系买家</span>' : '<span class="tag tag-ok">无异常</span>') + '</span>'
+        + '<span class="fcard-v tnum ' + (fbmNeedCnt > 0 ? 'td' : 'tok') + '">' + fbmNeedCnt + '<span class="sub" style="font-size:13px;font-weight:500;margin-left:5px">单待处理</span></span>'
+        + '<span class="fcard-s">' + (fbmNeedCnt > 0 ? '查看投递、待取及地址异常与邮件模板' : '当前 FBM 尾程投递正常') + '</span>'
+        + '</button>'
         + '</div>'
         + '<div class="focal-sec">'
         + '<div class="fsec-items">'
@@ -2274,7 +2277,7 @@
       }).join('');
 
       const sArr3 = '<div class="card" style="' + cardBorder + 'overflow:hidden"><div class="c-head" style="' + headBg + '">'
-        + '<h2>FBA 到货提醒 &amp; 24h 实际入库警示 <span class="sub">(点「包含款号」展开产品略缩图 · 24h实际入库 <b class="tok">' + recent24.length + '</b> 票 · 近3天待到 ' + arriving3.length + ' 票' + (todayArrCnt > 0 ? (' · <b class="td">今日到货 ' + todayArrCnt + ' 票</b>') : '') + ')</span></h2>'
+        + '<h2>FBA 到货与入库 <span class="sub">24h 实际入库 <b class="tok">' + recent24.length + '</b> 票 · 近3天待到 ' + arriving3.length + ' 票' + (todayArrCnt > 0 ? (' · <b class="td">今日到货 ' + todayArrCnt + ' 票</b>') : '') + '</span></h2>'
         + '<div class="row-w">'
         + '<button class="btn btn-sm btn-soft" onclick="S.pMode=\'freight\';S.frFil=\'arriving3\';goTab(\'pacing\')">物流信息跟进 →</button>'
         + '</div></div>'
@@ -3064,12 +3067,12 @@
 
       const skuSelectHtml = '<div class="card" style="padding:11px 14px;border-color:' + (selSkuObj ? 'var(--ac)' : 'var(--line)') + ';background:' + (selSkuObj ? '#F5FCFA' : 'var(--surface)') + ';display:flex;flex-direction:column;gap:9px">'
         + '<div class="row-b" style="gap:8px;flex-wrap:wrap">'
-        + '<div class="row-w" style="gap:7px;flex:1;min-width:260px">'
+        + '<div class="row-w" style="gap:7px;flex:1;min-width:min(100%,260px)">'
         + '<span class="b" style="font-size:12.5px;color:var(--ink);white-space:nowrap">按节日选款</span>'
         + '<input data-fk="ad_sku_q" class="ctl" style="width:155px;padding:4px 8px;font-size:12px" value="' + esc(S.adSkuQ) + '" oninput="onSearchInp(function(){S.adSkuQ=event.target.value})" oncompositionend="window._ime=false;S.adSkuQ=this.value;render()" placeholder="搜款号 / ASIN..." />'
         + (selSkuObj ? '<button class="btn btn-sm btn-dg" style="white-space:nowrap" onclick="S.adSku=\'\';render()">✕ 清除锁定 (' + esc(selSkuObj.key) + ')</button>' : '<span class="sub">点下方任意产品略缩图，立即聚焦该款全部广告</span>')
         + '</div>'
-        + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex-shrink:0">'
+        + '<div class="row-w" style="gap:6px;max-width:100%">'
         + '<div class="seg" title="同步切换活动与搜索词的近7天 / 近14天 / 近30天实测数据">'
         + '<button class="seg-b ' + (w === 'd7' ? 'on' : '') + '" onclick="S.adWin=\'d7\';render()">近7天</button>'
         + '<button class="seg-b ' + (w === 'd14' ? 'on' : '') + '" onclick="S.adWin=\'d14\';render()">近14天</button>'
@@ -3126,17 +3129,17 @@
           : '')
         + '</div>';
 
-      const subBar = skuSelectHtml + '<div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills" style="gap:4px">'
-        + '<button class="pill ' + (S.adView === 'desk' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'desk\';render()">⚡ 今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'exact_neg' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'exact_neg\';render()">🎯 精准否词 <span class="pcnt">' + enDataHitCnt + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'structure\';render()">🏗️ 结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'cloud' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'cloud\';render()">☁️ 出单词云 <span class="pcnt">' + (wc.queries || []).length + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'product' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'product\';render()">🔍 按产品调优 <span class="pcnt">' + abnAsinCnt + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'asin' ? 'on' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'asin\';render()">⚔️ 竞品ASIN <span class="pcnt">' + asinTerms.length + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'roots' ? 'on-dg' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'roots\';render()">✂️ 词根否词 <span class="pcnt">' + (selSkuObj ? byAsinList.reduce(function (s, a) { return s + (a.negRoots || []).length; }, 0) : sig.wasteRoots.length) + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'expand' ? 'on' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'expand\';render()">🚀 高转化拓词</button>'
-        + '<button class="pill ' + (S.adView === 'campaigns' ? 'on' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'campaigns\';render()">📊 全部活动 <span class="pcnt">' + activeCamps.length + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'track' ? 'on-ac' : '') + '" style="padding:4px 8px;font-size:11.5px" onclick="S.adView=\'track\';render()">📈 7天追踪 <span class="pcnt">' + snaps.length + '</span></button>'
+      const subBar = skuSelectHtml + '<div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills ad-views">'
+        + '<button class="pill ' + (S.adView === 'desk' ? 'on-ac' : '') + '" onclick="S.adView=\'desk\';render()">今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'exact_neg' ? 'on-ac' : '') + '" onclick="S.adView=\'exact_neg\';render()">精准否词 <span class="pcnt">' + enDataHitCnt + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" onclick="S.adView=\'structure\';render()">结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'cloud' ? 'on-ac' : '') + '" onclick="S.adView=\'cloud\';render()">出单词云 <span class="pcnt">' + (wc.queries || []).length + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'product' ? 'on-ac' : '') + '" onclick="S.adView=\'product\';render()">按产品调优 <span class="pcnt">' + abnAsinCnt + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'asin' ? 'on-ac' : '') + '" onclick="S.adView=\'asin\';render()">竞品 ASIN <span class="pcnt">' + asinTerms.length + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'roots' ? 'on-ac' : '') + '" onclick="S.adView=\'roots\';render()">词根否词 <span class="pcnt">' + (selSkuObj ? byAsinList.reduce(function (s, a) { return s + (a.negRoots || []).length; }, 0) : sig.wasteRoots.length) + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'expand' ? 'on-ac' : '') + '" onclick="S.adView=\'expand\';render()">高转化拓词</button>'
+        + '<button class="pill ' + (S.adView === 'campaigns' ? 'on-ac' : '') + '" onclick="S.adView=\'campaigns\';render()">全部活动 <span class="pcnt">' + activeCamps.length + '</span></button>'
+        + '<button class="pill ' + (S.adView === 'track' ? 'on-ac' : '') + '" onclick="S.adView=\'track\';render()">7 天追踪 <span class="pcnt">' + snaps.length + '</span></button>'
         + '</div></div>';
 
       // ==================== VIEW 0C: EXACT NEGATION MODULE (DATA-DRIVEN + SEASON/THEME PRESETS) ====================
@@ -4364,7 +4367,7 @@
         });
         const frSkuBar = '<div class="card" style="padding:9px 12px;border-color:' + (selFrSkuObj ? '#0D7A6F' : 'var(--line)') + ';background:' + (selFrSkuObj ? '#F3FBF9' : '#fff') + ';display:flex;flex-direction:column;gap:8px">'
           + '<div class="row-b" style="gap:8px;flex-wrap:wrap">'
-          + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex:1;min-width:340px">'
+          + '<div class="row-w" style="gap:6px;flex:1;min-width:min(100%,340px)">'
           + '<span class="b" style="font-size:12px;color:#0D7A6F;white-space:nowrap">🎯 定位 SKU 查库存物流</span>'
           + '<input data-fk="fr_sku_q" class="ctl" style="width:125px;padding:4px 7px;font-size:12px;flex-shrink:0" value="' + esc(S.frSkuQ) + '" oninput="onSearchInp(function(){S.frSkuQ=event.target.value})" oncompositionend="window._ime=false;S.frSkuQ=this.value;render()" placeholder="搜款号/MSKU/品名..." />'
           + '<select class="ctl" style="flex:1;min-width:170px;max-width:340px;padding:4px 7px;font-size:12px;font-weight:600" onchange="S.frSku=this.value;render()">'
@@ -4376,7 +4379,7 @@
           + '</select>'
           + (selFrSkuObj ? '<button class="btn btn-sm btn-dg" style="white-space:nowrap;flex-shrink:0" onclick="S.frSku=\'\';S.frSkuQ=\'\';render()">✕ 清除定位</button>' : '')
           + '</div>'
-          + '<div class="row-w" style="gap:6px;flex-wrap:nowrap;flex-shrink:0">'
+          + '<div class="row-w" style="gap:6px;max-width:100%">'
           + '<span class="sub b" style="font-size:11.5px;white-space:nowrap">🏪 店铺：</span>'
           + '<div class="seg">'
           + '<button class="seg-b ' + (S.frShop === 'all' ? 'on' : '') + '" onclick="S.frShop=\'all\';render()">双店(' + groupedShips.length + ')</button>'
@@ -5935,8 +5938,8 @@
 
       const subSwitch = '<div class="row-b" style="flex-wrap:wrap;gap:8px">'
         + '<div class="seg" style="width:auto">'
-        + '<button class="seg-b ' + (S.anTab !== 'fbm' ? 'on' : '') + '" style="padding:6px 14px" onclick="S.anTab=\'all\';render()">⚠️ 利润异常总览 (已扣真实FBM运费)</button>'
-        + '<button class="seg-b ' + (S.anTab === 'fbm' ? 'on' : '') + '" style="padding:6px 14px" onclick="S.anTab=\'fbm\';render()">✈️ FBM 售卖产品利润细化 (扣配送费 · ' + fbmAllCur.length + '款' + (fbmRiskCnt > 0 ? (' / ' + fbmRiskCnt + '异常') : '') + ')</button>'
+        + '<button class="seg-b ' + (S.anTab !== 'fbm' ? 'on' : '') + '" style="padding:6px 14px" onclick="S.anTab=\'all\';render()">利润异常总览（已扣实际 FBM 运费）</button>'
+        + '<button class="seg-b ' + (S.anTab === 'fbm' ? 'on' : '') + '" style="padding:6px 14px" onclick="S.anTab=\'fbm\';render()">FBM 利润明细 (扣配送费 · ' + fbmAllCur.length + '款' + (fbmRiskCnt > 0 ? (' / ' + fbmRiskCnt + '异常') : '') + ')</button>'
         + '</div>'
         + (S.anTab !== 'fbm' && fbmAllCur.length > 0
           ? ('<button class="pill on-ac" onclick="S.anTab=\'fbm\';render()">✈️ ' + (S.site === 'CA' ? 'CA' : S.site === 'ALL' ? '美+加' : 'US') + '近' + fbmWin.slice(1) + '天有 ' + fbmAllCur.length + ' 款 FBM 出单' + (fbmRiskCnt > 0 ? ('（' + fbmRiskCnt + '款扣运费后亏损/薄利）') : '') + ' → 去优广告</button>')
@@ -9954,7 +9957,7 @@
           badge.className = 'tag tag-ok';
           const lastClk = fmtSyncClock(st.lastSyncAtMs || (DATA && DATA.generatedAt));
           const leftMin = st.nextSyncAtMs ? Math.max(1, Math.ceil((st.nextSyncAtMs - Date.now()) / 60000)) : (st.intervalMinutes || 30);
-          badge.textContent = '🟢 ' + (lastClk ? (lastClk + ' 已同步 · ') : '') + '距下次 ' + leftMin + '分';
+          badge.textContent = (lastClk ? (lastClk + ' 已同步 · ') : '') + '距下次 ' + leftMin + '分';
           badge.title = '每 ' + (st.intervalMinutes || 30) + ' 分钟后台自动拉取领星最新数据' + (st.lastSyncDurationSec ? ('（上次耗时 ' + st.lastSyncDurationSec + ' 秒）') : '');
         }
       }
@@ -10133,7 +10136,7 @@
     async function loadLive(forceRefresh) {
       const btn = document.getElementById('btnRefresh');
       const badge = document.getElementById('syncBadge');
-      if (btn) { btn.disabled = true; btn.textContent = forceRefresh ? '⏳ 正在拉取4店铺...' : '⏳ 更新中...'; }
+      if (btn) { btn.disabled = true; btn.textContent = forceRefresh ? '正在拉取 4 家店铺' : '更新中…'; }
       if (!DATA && !forceRefresh) {
         const cached = await idbGetBundle();
         if (cached && cached.us) {
@@ -10172,7 +10175,7 @@
       } finally {
         if (btn && !(window._syncMeta && window._syncMeta.syncing)) {
           btn.disabled = false;
-          btn.textContent = '🔄 立即同步';
+          btn.textContent = '立即同步';
         }
       }
     }
