@@ -51,7 +51,7 @@ export const DEFAULT_SEASONS = [
     id: 'valentine',
     name: '情人节',
     lingxingCategories: ['鹅服\\情人节鹅服'],
-    titleKeywords: ['valentine', 'valentines', 'heart', 'cupid', 'rose', 'pink heart', 'galentine'],
+    titleKeywords: ['valentine', 'valentines', 'cupid', 'pink heart', 'red heart', 'be mine', 'galentine'],
     crossSeasonRoots: ['valentine', 'valentines', 'cupid', 'galentine'],
     compatibleSeasons: [],
     startMonthDay: '01-05',
