@@ -266,7 +266,11 @@ export function loadConfig() {
       restockRules: { ...DEFAULT_CONFIG.restockRules, ...(raw.restockRules || {}) },
       autoSync: { ...DEFAULT_CONFIG.autoSync, ...(raw.autoSync || {}) },
       procurementBoard: { ...DEFAULT_CONFIG.procurementBoard, ...(raw.procurementBoard || {}) },
-      seasons: Array.isArray(raw.seasons) && raw.seasons.length ? raw.seasons : structuredClone(DEFAULT_SEASONS),
+      seasons: (Array.isArray(raw.seasons) && raw.seasons.length ? raw.seasons : structuredClone(DEFAULT_SEASONS)).map((s) => (
+        s && s.id === 'valentine' && Array.isArray(s.titleKeywords)
+          ? { ...s, titleKeywords: s.titleKeywords.filter((kw) => kw !== 'heart' && kw !== 'rose') }
+          : s
+      )),
       negativeRoots: Array.isArray(raw.negativeRoots) ? raw.negativeRoots : structuredClone(DEFAULT_NEGATIVE_ROOTS),
       skuOverrides: raw.skuOverrides || {},
       keywordDecisions: raw.keywordDecisions || {},
