@@ -10,8 +10,50 @@
   let previousTab;
   let previousSection;
   let previousRow;
+  function updateTableTrack(box) {
+    const width = box.scrollWidth;
+    const visible = box.clientWidth;
+    const wide = visible > 0 && width > visible + 1;
+    box.classList.toggle('table-pan',wide);
+    if (!wide) {
+      if (box.dataset.panFocus) {
+        box.removeAttribute('tabindex');
+        delete box.dataset.panFocus;
+      }
+      return;
+    }
+    if (!box.hasAttribute('tabindex')) {
+      box.tabIndex = 0;
+      box.dataset.panFocus = '1';
+    }
+    const left = Math.max(0,Math.min(width-visible,box.scrollLeft));
+    box.style.setProperty('--pan-start',100*left/width+'%');
+    box.style.setProperty('--pan-end',100*(left+visible)/width+'%');
+  }
+
+  const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+    const boxes = new Set(entries.map(({target}) =>
+      target.tagName === 'TABLE' ? target.parentElement : target));
+    for (const box of boxes) if (box?.isConnected) updateTableTrack(box);
+  });
+  function watchTables() {
+    sizes?.disconnect();
+    if (!app.classList.contains('ops-view')) return;
+    for (const table of app.querySelectorAll('div.tw > table.ct,div.tw > table.mx')) {
+      const box = table.parentElement;
+      if (sizes) {
+        sizes.observe(box);
+        sizes.observe(table);
+      } else updateTableTrack(box);
+    }
+  }
+  app.addEventListener('scroll',({target}) => {
+    if (target.classList?.contains('table-pan')) updateTableTrack(target);
+  },{capture:true,passive:true});
+
 
   function updateNavigation() {
+    watchTables();
     const section = side.querySelector('.nav-i.on');
     const sectionLabel = section?.querySelector('.nav-l')?.textContent;
     if (section) {

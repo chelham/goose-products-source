@@ -298,7 +298,7 @@
             return '<option value="' + esc(it.key) + '"' + (selFrSkuKey === it.key ? ' selected' : '') + '>' + esc(it.key + (it.sName ? (' · ' + it.sName) : '') + ' [' + stTag + ' · 在途' + it.activeShips + '票/' + it.activeQty + '件 · 可售' + it.avail + ']') + '</option>';
           }).join('')
           + '</select>'
-          + (selFrSkuObj ? '<button class="btn btn-sm btn-dg" style="white-space:nowrap;flex-shrink:0" onclick="S.frSku=\'\';S.frSkuQ=\'\';render()">✕ 清除定位</button>' : '')
+          + (selFrSkuObj ? '<button class="btn btn-sm btn-ghost" style="white-space:nowrap;flex-shrink:0" onclick="S.frSku=\'\';S.frSkuQ=\'\';render()">✕ 清除定位</button>' : '')
           + '</div>'
           + '<div class="row-w" style="gap:6px;max-width:100%">'
           + '<span class="sub b" style="font-size:11.5px;white-space:nowrap">🏪 店铺：</span>'

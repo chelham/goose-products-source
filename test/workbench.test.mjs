@@ -82,6 +82,7 @@ for(const site of ['US','CA','ALL']) {
     assert.deepEqual(requests.map(x=>x.src),files);
     await finish();
     assert.ok(nodes.app.innerHTML?.length>20);
+    assert.equal(nodes.app.classList.contains("ops-view"), !["today","sku_desk"].includes(tab));
     assert.doesNotMatch(nodes.app.innerHTML,/渲染异常|正在加载页面|页面加载失败/);
     run("goTab('today'); goTab('"+tab+"')");
     assert.equal(requests.length,0);
@@ -160,4 +161,33 @@ test('同步进度使用服务端数值，完成后收起',()=>{
   assert.ok(nodes.syncLine.classList.contains('running'));
   run('updateSyncUi({syncing:false})');
   assert.ok(!nodes.syncLine.classList.contains('running'));
+});
+
+test('宽表提示支持键盘、左右滚动和触控回弹，恢复宽度后撤销焦点',()=>{
+  const {nodes,run}=boot();
+  const app=nodes.app;
+  const track={};
+  const box={
+    classList:new Set(),dataset:{},clientWidth:200,scrollWidth:800,scrollLeft:0,
+    hasAttribute(){return this.tabIndex!==undefined;},
+    removeAttribute(){delete this.tabIndex;},
+    style:{setProperty(k,v){track[k]=v;}}
+  };
+  box.classList.contains=box.classList.has;
+  box.classList.toggle=(k,on)=>on?box.classList.add(k):box.classList.delete(k);
+  app.classList.add('ops-view');
+  app.querySelectorAll=()=>[{parentElement:box}];
+  run(read('goose-ui.js'));
+  assert.equal(box.tabIndex,0);
+  assert.equal(track['--pan-end'],'25%');
+  for(const [pos,start,end] of [[200,'25%','50%'],[-10,'0%','25%'],[700,'75%','100%']]){
+    box.scrollLeft=pos;
+    app.events.scroll({target:box});
+    assert.equal(track['--pan-start'],start);
+    assert.equal(track['--pan-end'],end);
+  }
+  box.clientWidth=800;
+  app.events.scroll({target:box});
+  assert.equal(box.tabIndex,undefined);
+  assert.ok(!box.classList.has('table-pan'));
 });

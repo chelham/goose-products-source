@@ -1,0 +1,78 @@
+/* Limit data-surface changes to operational pages. Keep warning cells intact. */
+#app.ops-view {
+  --sheet-edge:#e6e9ef;
+  --sheet-head:#f8f9fb;
+  --sheet-quiet:#536172;
+  --sheet-filter:#eaf3ff;
+  --sheet-active:#075cbd;
+}
+#app.ops-view .filter-panel {
+  border-color:var(--sheet-edge);box-shadow:0 1px 3px #19202e06;
+}
+#app.ops-view :is(.filter-row,.fp-row) .pill:is(.on,.on-ac) {
+  background:var(--sheet-filter);color:var(--sheet-active);border-color:#cfe4ff;
+}
+#app.ops-view .ct thead th {
+  background:var(--sheet-head);color:var(--sheet-quiet);font-weight:600;
+  box-shadow:inset 0 -1px var(--sheet-edge);
+}
+#app.ops-view .ct tbody tr:focus-within {
+  outline:2px solid #4f9bfd80;outline-offset:-2px;
+}
+
+/* Reserve solid fills for primary actions and urgent filters. */
+#app.ops-view .btn {
+  border-radius:9px;
+  transition:background-color .15s,border-color .15s,box-shadow .15s;
+}
+#app.ops-view .btn-sm { border-radius:7px; }
+#app.ops-view .btn-ghost { color:#465466; }
+#app.ops-view .btn-soft {
+  background:var(--sheet-filter);border-color:#d2e5ff;color:var(--sheet-active);
+}
+#app.ops-view .btn-p { background:#0965d3;border-color:#0965d3;color:white; }
+#app.ops-view :is(.btn-dg,.pill.on-dg) { background:#bc2941;border-color:#bc2941;color:white; }
+#app.ops-view .btn:disabled { opacity:.52;cursor:not-allowed;box-shadow:none; }
+#app.ops-view .pill { border-radius:999px; }
+#app.ops-view .pill .pcnt { font-variant-numeric:tabular-nums;opacity:.9; }
+#app.ops-view :is(.btn,.pill,div.table-pan):focus-visible {
+  outline:2px solid #1875e2;outline-offset:2px;
+}
+#app.ops-view div.table-pan:focus-visible { outline-offset:-2px; }
+#app.ops-view .tag { border-radius:6px;font-weight:600; }
+#app.ops-view .tag-dg { background:#ffebee;color:#ad1933; }
+#app.ops-view .tag-wn { background:#fff3d9;color:#894600; }
+#app.ops-view .tag-ok { background:#e5f8ee;color:#0b6846; }
+#app.ops-view .tag-ac { background:#eaf3ff;color:#075cbd; }
+#app.ops-view .tag-in { background:#e6f6fb;color:#086080; }
+#app.ops-view .tag-n { background:#eff1f5;color:#4c586b; }
+#app.ops-view .tag-trap { background:#f3efff;color:#6030ac; }
+
+#app.ops-view :is(table.ct,table.mx) { font-variant-numeric:tabular-nums; }
+#app.ops-view table.ct tbody td { border-bottom-color:#edf0f4; }
+#app.ops-view table.ct tbody tr:focus-within > td:first-child {
+  box-shadow:inset 3px 0 #2581ef;
+}
+/* The track stays on the viewport edge, outside the sticky header. */
+#app.ops-view div.tw.table-pan {
+  border-top:3px solid transparent;
+  border-image:linear-gradient(to right,#e6ecf5 var(--pan-start),#5089db var(--pan-start),
+    #5089db var(--pan-end),#e6ecf5 var(--pan-end)) 1 0 0 0;
+}
+#app.ops-view[data-view="ads"] .ad-sku-tile.on {
+  background:#eef6ff;border-color:#3786ec;box-shadow:0 0 0 2px #2787ff20;
+}
+#app.ops-view[data-view="ads"] .bulk-bar {
+  background:#192c46;color:white;border-radius:14px;box-shadow:0 5px 18px #0f25421f;
+}
+#app.ops-view .bulk-count { color:#a8d7ff;font-variant-numeric:tabular-nums; }
+#app.ops-view .bulk-bar .btn:not(.btn-p) { background:white;color:#193654;border-color:white; }
+@media (hover:hover) {
+  #app.ops-view .btn-p:enabled:hover { background:#0554b3;border-color:#0554b3;color:white; }
+  #app.ops-view .btn-dg:enabled:hover { background:#a11c35;border-color:#a11c35;color:white; }
+  #app.ops-view table.ct tbody tr:hover > td:first-child { box-shadow:inset 3px 0 #2581ef; }
+}
+@media (max-width:960px) and (pointer:coarse) {
+  #app.ops-view :is(.filter-panel,.bulk-bar) :is(.btn,.pill,.row-w label) { min-height:38px; }
+  #app.ops-view .filter-panel :is(input[type="text"],input[type="search"],select) { font-size:16px; }
+}

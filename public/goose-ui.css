@@ -610,25 +610,3 @@ table.ct tbody tr:hover td, .q-item:hover, .ai:hover { background: #f5f9ff; }
   .gs-item { padding:10px 9px;gap:6px; }
   .gs-acts { gap:7px; }
 }
-
-/* Limit data-surface changes to operational pages. Keep warning cells intact. */
-#app[data-view]:not([data-view="today"]):not([data-view="sku_desk"]) {
-  --sheet-edge:#e6e9ef;
-  --sheet-head:#f8f9fb;
-  --sheet-quiet:#536172;
-  --sheet-filter:#eaf3ff;
-  --sheet-active:#075cbd;
-}
-#app[data-view]:not([data-view="today"]):not([data-view="sku_desk"]) .filter-panel {
-  border-color:var(--sheet-edge);box-shadow:0 1px 3px #19202e06;
-}
-#app[data-view]:not([data-view="today"]):not([data-view="sku_desk"]) :is(.filter-row,.fp-row) .pill:is(.on,.on-ac) {
-  background:var(--sheet-filter);color:var(--sheet-active);border-color:#cfe4ff;
-}
-#app[data-view]:not([data-view="today"]):not([data-view="sku_desk"]) .ct thead th {
-  background:var(--sheet-head);color:var(--sheet-quiet);font-weight:600;
-  box-shadow:inset 0 -1px var(--sheet-edge);
-}
-#app[data-view]:not([data-view="today"]):not([data-view="sku_desk"]) .ct tbody tr:focus-within {
-  outline:2px solid #4f9bfd80;outline-offset:-2px;
-}

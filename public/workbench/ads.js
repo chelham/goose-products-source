@@ -249,7 +249,7 @@
         + '<div class="row-w" style="gap:7px;flex:1;min-width:min(100%,260px)">'
         + '<span class="b" style="font-size:12.5px;color:var(--ink);white-space:nowrap">按节日选款</span>'
         + '<input data-fk="ad_sku_q" class="ctl" style="width:155px;padding:4px 8px;font-size:12px" value="' + esc(S.adSkuQ) + '" oninput="onSearchInp(function(){S.adSkuQ=event.target.value})" oncompositionend="window._ime=false;S.adSkuQ=this.value;render()" placeholder="搜款号 / ASIN..." />'
-        + (selSkuObj ? '<button class="btn btn-sm btn-dg" style="white-space:nowrap" onclick="S.adSku=\'\';render()">✕ 清除锁定 (' + esc(selSkuObj.key) + ')</button>' : '<span class="sub">点下方任意产品略缩图，立即聚焦该款全部广告</span>')
+        + (selSkuObj ? '<button class="btn btn-sm btn-ghost" style="white-space:nowrap" onclick="S.adSku=\'\';render()">✕ 清除锁定 (' + esc(selSkuObj.key) + ')</button>' : '<span class="sub">选择商品，查看该款全部广告</span>')
         + '</div>'
         + '<div class="row-w" style="gap:6px;max-width:100%">'
         + '<div class="seg" title="同步切换活动与搜索词的近7天 / 近14天 / 近30天实测数据">'
@@ -477,7 +477,7 @@
           + '<button class="btn btn-sm" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=true});render()">全选</button>'
           + '<button class="btn btn-sm btn-ghost" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=false});render()">清空</button>'
           + '<button class="btn btn-sm btn-soft" onclick="copyExactNegPicked()">复制已选 (' + pickedCnt + ')</button>'
-          + '<button class="btn btn-sm btn-dg" ' + (pickedCnt === 0 ? 'disabled' : '') + ' onclick="exportExactNegBulk()">导出 Bulk (' + pickedCnt + ')</button>'
+          + '<button class="btn btn-sm btn-p" ' + (pickedCnt === 0 ? 'disabled' : '') + ' onclick="exportExactNegBulk()">导出 Bulk (' + pickedCnt + ')</button>'
           + '</div></div>';
 
         let filterBox = '';
@@ -833,13 +833,13 @@
           : '';
 
         const bulkBar = '<div class="bulk-bar">'
-          + '<div><div class="b" style="font-size:13.5px">⚡ 亚马逊 SP Bulk 批量执行台 · 已勾选 <span style="color:#6EE7B7">' + pickedCnt + '</span> 项操作</div>'
-          + '<div class="sub">导出标准 Amazon Sponsored Products Bulk CSV，去亚马逊后台「批量操作」上传即可 10 秒改完</div></div>'
+          + '<div><div class="b" style="font-size:13.5px">SP 广告批量操作 · 已选 <span class="bulk-count">' + pickedCnt + '</span> 项操作</div>'
+          + '<div class="sub">导出 CSV 后，在亚马逊广告后台的「批量操作」中上传。</div></div>'
           + '<div class="row-w">'
           + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.adShowNegged ? 'checked' : '') + ' onchange="S.adShowNegged=this.checked;render()"/> 显示后台已否词(' + curNegHiddenCnt + ')</label>'
           + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.adShowPaused ? 'checked' : '') + ' onchange="S.adShowPaused=this.checked;render()"/> 含已暂停(' + pausedCnt + ')</label>'
-          + '<button class="btn btn-sm" style="background:#fff;color:#102A27;border:0;font-weight:700" onclick="exportDeskBulk(false)">⬇ 导出 SP Bulk (' + pickedCnt + ')</button>'
-          + '<button class="btn btn-sm btn-p" onclick="exportDeskBulk(true)">📸 导出并记7天追踪</button>'
+          + '<button class="btn btn-sm" onclick="exportDeskBulk(false)">导出 SP Bulk (' + pickedCnt + ')</button>'
+          + '<button class="btn btn-sm btn-p" onclick="exportDeskBulk(true)">导出并追踪 7 天</button>'
           + '</div></div>';
 
         let deskBody = '';
@@ -1028,7 +1028,7 @@
           + '<button class="pill ' + (isDef ? 'on-dg' : '') + '" onclick="S.asinTab=\'defend\';render()">🚫 烧钱竞品ASIN·防守否定 <span class="pcnt">' + defend.length + '</span></button>'
           + '<button class="pill ' + (!isDef ? 'on-ac' : '') + '" onclick="S.asinTab=\'attack\';render()">🎯 出单竞品ASIN·进攻定位 <span class="pcnt">' + attack.length + '</span></button>'
           + '</div><div class="row-w">'
-          + '<button class="btn btn-sm ' + (isDef ? 'btn-dg' : 'btn-p') + '" onclick="exportAsinBulk(\'' + (isDef ? 'defend' : 'attack') + '\')">⬇ 一键导出亚马逊 ' + (isDef ? '否定商品' : '精准商品定位') + ' Bulk (' + rows.length + ')</button>'
+          + '<button class="btn btn-sm btn-p" onclick="exportAsinBulk(\'' + (isDef ? 'defend' : 'attack') + '\')">⬇ 一键导出亚马逊 ' + (isDef ? '否定商品' : '精准商品定位') + ' Bulk (' + rows.length + ')</button>'
           + '</div></div>'
           + '<div class="card" style="overflow:hidden"><div class="c-head"><h2>' + (isDef ? '🚫 跑出 0 单 / 高 ACoS 的竞品 ASIN（Bulk 自动生成 Negative Product Targeting）' : '🎯 在竞品详情页高转化的 ASIN（Bulk 自动生成 Product Targeting 精准攻占）') + '</h2></div>'
           + '<div class="tw"><table class="ct"><thead><tr><th>竞品 ASIN（点开看链接）</th><th>我方归属 SKU / 活动</th><th>花费 / 点击</th><th>单量 (直接+连带) / ACoS</th><th>现CPC → 建议竞价</th><th>建议</th></tr></thead><tbody>'
@@ -1074,7 +1074,7 @@
               + '<td class="tnum">' + nowHtml + '</td>'
               + '<td class="tnum">' + deltaHtml + '</td>'
               + '<td><div class="row-w" style="gap:5px"><input class="ctl" style="width:150px;padding:4px 7px;font-size:12px" value="' + esc(sn.note || '') + '" placeholder="记录复盘结论..." oninput="updAdSnapNote(\'' + jsq(sn.id) + '\',this.value)"/><button class="btn btn-sm btn-ghost" onclick="delAdSnap(\'' + jsq(sn.id) + '\')">✕</button></div></td></tr>';
-          }).join('') || '<tr><td colspan="6" class="empty"><b>还没有调优追踪快照</b>去「⚡ 今日行动台」点击「📸 导出并记7天追踪」或任意活动行的「📸 记7天追踪」，系统会自动追踪改后7天 ACoS/CPC 变化！</td></tr>') + '</tbody></table></div></div></div>';
+          }).join('') || '<tr><td colspan="6" class="empty"><b>还没有调优追踪快照</b>去「⚡ 今日行动台」点击「导出并追踪 7 天」或任意活动行的「📸 记7天追踪」，系统会自动追踪改后7天 ACoS/CPC 变化！</td></tr>') + '</tbody></table></div></div></div>';
       }
 
       const viz = renderAdsViz({ sym: d.sym, ads: { campaigns: allCamps, byAsin: byAsinList, roots: d.ads.roots } });
@@ -1158,7 +1158,7 @@
               + '<div class="row-b"><div><div class="b" style="font-size:15px">✂️ 【' + esc(a.msku || a.model) + '】专属否定词根（全属性不符即抓，支持一键 SP Bulk）</div>'
               + '<div class="sub" style="margin-top:3px">自动过滤跨季/节日、主题款式、宠物/人群、尺码(7"/17"/mini/desk)、品类本体不符词根</div></div>'
               + '<div class="row-w">'
-              + '<button class="btn btn-dg btn-sm" onclick="exportSkuBulkNegs(\'' + skuKey + '\')">⬇ 导出SP Bulk否词根 (' + pickedRootArr.length + ')</button>'
+              + '<button class="btn btn-p btn-sm" onclick="exportSkuBulkNegs(\'' + skuKey + '\')">⬇ 导出SP Bulk否词根 (' + pickedRootArr.length + ')</button>'
               + '<button class="btn btn-sm" onclick="copyTxt(window._copySkuNegRoots,\'' + jsq((a.msku || a.model) + ' 否词根(' + pickedRootArr.length + ')') + '\')">📋 复制</button>'
               + '<button class="btn btn-sm btn-soft" onclick="quickLog(\'Giga\',\'' + a.site + '\',\'' + a.asin + '\',\'广告调优\',\'' + jsq((a.msku || a.model) + ' 否定' + pickedRootArr.length + '个词根: ' + pickedRootArr.slice(0, 5).join(', ')) + '\')">+记入复盘</button>'
               + '</div></div>'
@@ -1268,7 +1268,7 @@
         window._curRootSel = sel;
         window._copyPickedRoots = arr.join('\n');
         return '<div class="stack">' + subBar + '<div class="pills">' + list.map(function (r) { return '<button class="pill ' + (r.seasonId === sel.seasonId ? 'on-ac' : '') + '" onclick="S.selRootSea=\'' + r.seasonId + '\';render()">' + esc(r.seasonName) + (r.totalRootWaste > 0 ? (' <span class="pcnt">' + fM0(r.totalRootWaste, d.sym) + '</span>') : '') + '</button>'; }).join('') + '</div>'
-          + '<div class="card c-pad"><div class="row-b" style="margin-bottom:14px"><div><div class="b" style="font-size:15px">✂️ 【' + esc(sel.seasonName) + '】点选词根 → 一键词组否定</div><div class="sub">已默认选中全部实测废根，点芯片即可增删</div></div><div class="row-w"><button class="btn btn-dg" onclick="copyTxt(window._copyPickedRoots,\'' + jsq(sel.seasonName) + ' 否词根(' + arr.length + ')\')">📋 复制已选 (' + arr.length + ')</button><button class="btn" onclick="expRootsCsv(\'' + sel.seasonId + '\')">⬇ CSV</button></div></div>'
+          + '<div class="card c-pad"><div class="row-b" style="margin-bottom:14px"><div><div class="b" style="font-size:15px">✂️ 【' + esc(sel.seasonName) + '】点选词根 → 一键词组否定</div><div class="sub">已默认选中全部实测废根，点芯片即可增删</div></div><div class="row-w"><button class="btn btn-p" onclick="copyTxt(window._copyPickedRoots,\'' + jsq(sel.seasonName) + ' 否词根(' + arr.length + ')\')">📋 复制已选 (' + arr.length + ')</button><button class="btn" onclick="expRootsCsv(\'' + sel.seasonId + '\')">⬇ CSV</button></div></div>'
           + '<div class="row-w" style="gap:8px">' + (sel.irrelevantRoots.map(function (r) { const on = Boolean(picked[r.root]); return '<span class="rchip ' + (on ? 'sel' : '') + '" title="示例：' + esc((r.sampleQueries || []).join(' / ')) + '" onclick="togRoot(\'' + sel.seasonId + '\',\'' + jsq(r.root) + '\')">' + (on ? '✓ ' : '+ ') + esc(r.root) + ' <span class="rc-s">' + fM0(r.spends, d.sym) + '·' + r.termCount + '词</span></span>'; }).join('') || '<span class="sub">✅ 近期无实测烧钱废根，可直接勾选下方前置互斥词根</span>') + '</div>'
           + (!sel.isEvergreen ? '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)"><div class="row-b" style="margin-bottom:8px"><span class="b">🛡️ 前置互斥季节词根</span><button class="btn btn-sm btn-ghost" onclick="pickAllPre(\'' + sel.seasonId + '\')">全选互斥词根</button></div><div class="row-w" style="gap:7px">' + sel.presetConflictRoots.map(function (r) { const on = Boolean(picked[r.root]); return '<span class="rchip ' + (on ? 'sel-pre' : '') + '" onclick="togRoot(\'' + sel.seasonId + '\',\'' + jsq(r.root) + '\')">' + (on ? '✓ ' : '+ ') + esc(r.root) + ' <span class="rc-s">' + esc(r.fromSeason) + '</span></span>'; }).join('') + '</div></div>' : '') + '</div></div>';
       }
