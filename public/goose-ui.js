@@ -9,11 +9,23 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let previousTab;
   let previousSection;
+  let previousRow;
 
   function updateNavigation() {
     const section = side.querySelector('.nav-i.on');
     const sectionLabel = section?.querySelector('.nav-l')?.textContent;
-    if (section) section.setAttribute('aria-current', 'page');
+    if (section) {
+      section.setAttribute('aria-current', 'page');
+      // The side menu is recreated by render(). Animate only its selection plate.
+      const rows = side.querySelectorAll('.nav-i');
+      const current = Array.prototype.indexOf.call(rows,section);
+      const old = rows[previousRow];
+      if (old && current !== previousRow && !reducedMotion.matches) {
+        section.style.setProperty('--nav-dy',(old.offsetTop-section.offsetTop)+'px');
+        section.classList.add('nav-shift');
+      }
+      previousRow = current;
+    }
     for (const control of side.querySelectorAll('.scope-box .seg-b')) {
       control.setAttribute('aria-pressed', String(control.classList.contains('on')));
     }

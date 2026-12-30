@@ -34,8 +34,13 @@ test('按网页顺序加载脚本，检查重复声明、资源缺失和入口�
 function boot() {
   const nodes={pageAssets:{content:{querySelectorAll:()=>lazy}}};
   const requests=[];
-  const element=()=>({dataset:{},remove(){},style:{},options:[],classList:{add(){},remove(){},toggle(){}},
-    addEventListener(){},setAttribute(){},appendChild(){},querySelector(){return null;},querySelectorAll(){return []}});
+  const element=()=>{
+    const classes=new Set();
+    return {dataset:{},remove(){},style:{},options:[],events:{},attrs:{},children:[],
+      classList:{add:k=>classes.add(k),remove:k=>classes.delete(k),contains:k=>classes.has(k),toggle(k,v){v?classes.add(k):classes.delete(k);}},
+      addEventListener(k,f){this.events[k]=f;},setAttribute(k,v){this.attrs[k]=v;},
+      appendChild(){},querySelector(){return null;},querySelectorAll(){return []}};
+  };
   const context=vm.createContext({
     window:null,localStorage:{getItem(){return null;},setItem(){}},navigator:{onLine:true},
     document:{documentElement:{scrollTop:0},head:{appendChild:item=>requests.push(item)},body:element(),getElementById:id=>nodes[id]??=element(),createElement:element,
@@ -120,4 +125,39 @@ test('控速日历跨年、闰日及快照切换，商品库存互不影响',()=
   assert.equal(run("DATA.baseDate='2028-02-28';calcPacing(pacingItem).tl[0].md"),'02/29');
   assert.equal(run("DATA.baseDate='2027-02-28';calcPacing(pacingItem).tl[0].md"),'03/01');
   assert.equal(run("fM(-12345.6,'$')"),'-$12,345.60');
+});
+
+test('搜索支持上下选择、输入法选词、回车打开、Esc 收起和清空',()=>{
+  const {nodes,run}=boot();
+  const input=nodes.gSearch, list=nodes.gSearchDD;
+  input.focus=()=>{};
+  let clicked=-1;
+  const hits=[0,1].map(i=>({children:[],setAttribute(){},scrollIntoView(){},click(){clicked=i;}}));
+  list.querySelectorAll=()=>hits;
+  run("DATA.inventoryLedger=[{code:'HM102'},{code:'HM106'}]");
+  input.value='HM';
+  input.events.input();
+  assert.match(list.innerHTML,/HM102/);
+  assert.equal(input.attrs['aria-expanded'],'true');
+  const key=(key,isComposing=false)=>input.events.keydown({key,isComposing,preventDefault(){},stopPropagation(){}});
+  key('ArrowUp');
+  assert.equal(input.attrs['aria-activedescendant'],'goose-hit-1');
+  key('Enter',true);
+  assert.equal(clicked,-1);
+  key('ArrowDown');
+  key('Enter');
+  assert.equal(clicked,0);
+  key('Escape');
+  assert.equal(input.attrs['aria-expanded'],'false');
+  assert.equal(input.value,'HM');
+  nodes.gSearchClear.events.click();
+  assert.equal(input.value,'');
+});
+test('同步进度使用服务端数值，完成后收起',()=>{
+  const {nodes,run}=boot();
+  run("updateSyncUi({syncing:true,progressPct:46})");
+  assert.equal(nodes.syncLine.style.transform,'scaleX(0.46)');
+  assert.ok(nodes.syncLine.classList.contains('running'));
+  run('updateSyncUi({syncing:false})');
+  assert.ok(!nodes.syncLine.classList.contains('running'));
 });

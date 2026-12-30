@@ -1549,7 +1549,7 @@ export class GooseDataService {
       if (!this.v4Sync.version) this.v4Sync.version = 1;
     }
     const bundle = {
-      serverVersion: '6.3.5',
+      serverVersion: '6.4.0',
       fx: 0.73,
       baseDate,
       generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),

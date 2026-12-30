@@ -15,6 +15,13 @@
     function updateSyncUi(st) {
       if (!st) return;
       window._syncMeta = st;
+      const line = document.getElementById('syncLine');
+      if (line) {
+        const value = Math.min(100,Math.max(0,Number(st.progressPct)||0));
+        line.style.transform = 'scaleX('+(st.syncing ? value/100 : st.lastSyncError ? 0 : 1)+')';
+        line.classList.toggle('tracking',Boolean(st.syncing && line.classList.contains('running')));
+        line.classList.toggle('running',Boolean(st.syncing));
+      }
       window.updateSystemSync?.(st);
       const notice = document.getElementById('syncNotice');
       if (notice) {

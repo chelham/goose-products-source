@@ -124,6 +124,7 @@
         const d = getData();
         if (!d) { document.getElementById('app').innerHTML = '<div class="card c-pad">数据未加载</div>'; return; }
         const root = document.getElementById('app');
+        root.setAttribute('data-view', S.tab);
         const viewKey = S.tab + '|' + (S.tab === 'pacing' ? (S.pMode + '|' + S.frFil) : (S.tab === 'ads' ? S.adView : (S.tab === 'forecast' ? S.fc.mode : (S.tab === 'goals' ? String(S.goals.year) : (S.tab === 'fbm_anomaly' ? S.fbm.scope : (S.tab === 'sku_desk' ? S.skuDesk.tab : ''))))));
         const sameView = window._lastRenderView === viewKey;
         const prevWinY = sameView ? (window.scrollY || document.documentElement.scrollTop || 0) : 0;

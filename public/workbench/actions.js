@@ -294,7 +294,7 @@
         }
       });
 
-      const closeDD = "document.getElementById('gSearchDD').classList.remove('open');";
+      const closeDD = "closeGlobalSearch();";
       let out = '';
       if (pHits.length) {
         out += '<div class="gs-grp">在售产品 (' + pHits.length + ') · 点行进单品决策台</div>' + pHits.map(function (p) {
@@ -337,13 +337,84 @@
     document.querySelectorAll('#siteSw button').forEach(function (b) { b.addEventListener('click', function () { S.site = b.dataset.site; S.selAsin = ''; render(); }); });
     document.querySelectorAll('#shopSw button').forEach(function (b) { b.addEventListener('click', function () { S.shop = b.dataset.shop; S.adShop = b.dataset.shop; S.skuDesk.shop = b.dataset.shop; S.selAsin = ''; render(); }); });
     document.querySelectorAll('#ownerSw button').forEach(function (b) { b.addEventListener('click', function () { S.owner = b.dataset.owner; S.selAsin = ''; render(); }); });
+    // Keep typing focus in the search field. Rows retain their existing click actions.
     const gs = document.getElementById('gSearch');
-    if (gs) { gs.addEventListener('input', function (e) { renderGSearch(e.target.value); }); gs.addEventListener('focus', function (e) { if (e.target.value.trim()) renderGSearch(e.target.value); }); }
-    document.addEventListener('click', function (e) { if (!e.target || !e.target.closest || !e.target.closest('.gsearch-wrap')) { const dd = document.getElementById('gSearchDD'); if (dd) dd.classList.remove('open'); } });
+    const searchList = document.getElementById('gSearchDD');
+    const searchClear = document.getElementById('gSearchClear');
+    const searchVoice = document.getElementById('gSearchVoice');
+    let searchIndex = -1;
+    function closeGlobalSearch() {
+      searchList.classList.remove('open');
+      gs.setAttribute('aria-expanded','false');
+      gs.setAttribute('aria-activedescendant','');
+      searchVoice.textContent = '';
+      searchIndex = -1;
+    }
+    function updateGlobalSearch() {
+      searchIndex = -1;
+      gs.setAttribute('aria-activedescendant','');
+      renderGSearch(gs.value);
+      const open = searchList.classList.contains('open');
+      gs.setAttribute('aria-expanded',String(open));
+      if (!open) { searchVoice.textContent = ''; return; }
+      searchList.scrollTop = 0;
+      const rows = searchList.querySelectorAll('.gs-item');
+      rows.forEach((row,i)=>{
+        row.id = 'goose-hit-'+i;
+        row.setAttribute('role','row');
+        row.setAttribute('aria-selected','false');
+        for (const cell of row.children) if (!cell.hasAttribute('role')) cell.setAttribute('role','gridcell');
+      });
+      searchVoice.textContent = rows.length ? rows.length+' 条结果，上下键选择，回车打开' : '未找到匹配的记录';
+    }
+    if (gs) {
+      gs.addEventListener('input',updateGlobalSearch);
+      gs.addEventListener('focus',()=>{ if(gs.value.trim()) updateGlobalSearch(); });
+      gs.addEventListener('click',()=>{ if(gs.value.trim() && !searchList.classList.contains('open')) updateGlobalSearch(); });
+      gs.addEventListener('keydown',e=>{
+        if (e.isComposing || window._ime || e.keyCode===229) return;
+        const arrow = e.key==='ArrowDown' || e.key==='ArrowUp';
+        if (!searchList.classList.contains('open') && arrow && gs.value.trim()) updateGlobalSearch();
+        if (!searchList.classList.contains('open')) return;
+        if (e.key==='Escape') {
+          e.stopPropagation();
+          e.preventDefault();
+          closeGlobalSearch();
+          return;
+        }
+        const rows = searchList.querySelectorAll('.gs-item');
+        if (!rows.length) return;
+        if (e.key==='Enter' && searchIndex>=0) {
+          e.preventDefault();
+          rows[searchIndex].click();
+          return;
+        }
+        if (!arrow) return;
+        e.preventDefault();
+        const dir=e.key==='ArrowDown'?1:-1;
+        if (searchIndex>=0) rows[searchIndex].setAttribute('aria-selected','false');
+        searchIndex=searchIndex<0 ? (dir===1?0:rows.length-1) : (searchIndex+dir+rows.length)%rows.length;
+        const active=rows[searchIndex];
+        active.setAttribute('aria-selected','true');
+        gs.setAttribute('aria-activedescendant',active.id);
+        active.scrollIntoView({block:'nearest',inline:'nearest'});
+      });
+      searchClear.addEventListener('click',()=>{
+        gs.value='';
+        closeGlobalSearch();
+        gs.focus();
+      });
+      gs.closest?.('.gsearch-wrap')?.addEventListener('focusout',e=>{
+        if(e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) closeGlobalSearch();
+      });
+    }
+    document.addEventListener('click',e=>{
+      if(!e.target.closest?.('.gsearch-wrap')) closeGlobalSearch();
+    });
     document.addEventListener('compositionstart', function () { window._ime = true; });
     document.addEventListener('compositionend', function () { window._ime = false; });
     document.addEventListener('keydown', function (e) {
-      if (document.getElementById('systemPanel')?.open) return;
-      if (e.key === '/' && document.activeElement && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'SELECT') { e.preventDefault(); if (gs) gs.focus(); }
-      else if (e.key === 'Escape') { closeDrawer(); closePoDrawer(); const lb = document.getElementById('lb'); if (lb) lb.classList.remove('open'); const dd = document.getElementById('gSearchDD'); if (dd) dd.classList.remove('open'); }
+      if (e.isComposing || window._ime || document.getElementById('systemPanel')?.open) return;
+      if (e.key === '/' && document.activeElement && !document.activeElement.isContentEditable && !['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) && !e.metaKey && !e.altKey && !e.ctrlKey) { e.preventDefault(); if (gs) gs.focus(); }
+      else if (e.key === 'Escape') { closeDrawer(); closePoDrawer(); const lb = document.getElementById('lb'); if (lb) lb.classList.remove('open'); closeGlobalSearch(); }
     });
