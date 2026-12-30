@@ -1,3 +1,4 @@
+import { readOps, commitOps, backupAll } from './safeJson.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -283,18 +284,6 @@ const server = http.createServer(async (req, res) => {
     }
 
     const OPS_V4_PATH = path.join(ROOT_DIR, 'data', 'ops-v4.json');
-    const loadOpsV4 = () => {
-      try {
-        if (fs.existsSync(OPS_V4_PATH)) return JSON.parse(fs.readFileSync(OPS_V4_PATH, 'utf-8'));
-      } catch {}
-      return { tasks: [], lp: {}, shipTd: {}, done: {} };
-    };
-    const saveOpsV4 = (obj) => {
-      const dir = path.dirname(OPS_V4_PATH);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(OPS_V4_PATH, JSON.stringify(obj, null, 2), 'utf-8');
-    };
-
     // API Routes
     if (pathname === '/api/status' && req.method === 'GET') {
       return sendJson(res, 200, dataService.getStatus());
@@ -340,7 +329,13 @@ const server = http.createServer(async (req, res) => {
       process.env.LINGXING_MCP_KEY = key;
       dataService.client.url = url;
       dataService.client.apiKey = key;
-      dataService.initAutoSync();
+      const backup = () => {
+    const { errors } = backupAll(path.join(ROOT_DIR, 'data'));
+    if (errors.length) console.error('[GooseOps backup]', errors.join(' | '));
+  };
+  backup();
+  setInterval(backup, 60 * 60 * 1000).unref();
+  dataService.initAutoSync();
       return sendJson(res, 200, { ok: true, status: dataService.getSyncStatus() });
     }
 
@@ -539,7 +534,13 @@ const server = http.createServer(async (req, res) => {
         fetchProcurementBoardSnapshot({ force: refresh }),
       ]);
       const fStore = loadFreightTracks();
-      const opsV4 = loadOpsV4();
+      let currentOps;
+      try { currentOps = readOps(OPS_V4_PATH); }
+      catch (err) {
+        console.error('[GooseOps records]', err.message);
+        return sendJson(res, 503, { code: 'OPS_UNREADABLE', error: '运营记录无法读取，已停止写入。请在电脑上检查文件或打开「数据备份与恢复.bat」。' });
+      }
+      const { ops: opsV4, revision: opsRevision } = currentOps;
       const fbmAnomalySummary = getFbmAnomalySummary();
       const etagSeed = [
         bundle.generatedAt || '',
@@ -548,7 +549,7 @@ const server = http.createServer(async (req, res) => {
         Object.keys(fStore.tracks || {}).length,
         procurementBoard?.fetchedAt || '',
         Object.keys(procurementBoard?.byKey || {}).length,
-        JSON.stringify(opsV4).length,
+        opsRevision,
         fbmAnomalySummary.lastSyncAt || '',
         fbmAnomalySummary.counts?.needsAction || 0,
         fbmAnomalySummary.counts?.activeTotal || 0,
@@ -572,7 +573,7 @@ const server = http.createServer(async (req, res) => {
           ...bundle,
           us: slimSite(bundle.us),
           ca: slimSite(bundle.ca),
-          opsV4,
+          opsV4, opsRevision,
           procurementBoard,
           fbmAnomalySummary,
           fbmAnomalies: buildFbmAnomaliesPayload(),
@@ -643,17 +644,8 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/ops-v4' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const prev = loadOpsV4();
-      const next = {
-        tasks: Array.isArray(body.tasks) ? body.tasks : (prev.tasks || []),
-        lp: body.lp && typeof body.lp === 'object' ? body.lp : (prev.lp || {}),
-        shipTd: body.shipTd && typeof body.shipTd === 'object' ? body.shipTd : (prev.shipTd || {}),
-        done: body.done && typeof body.done === 'object' ? body.done : (prev.done || {}),
-        poTrack: body.poTrack && typeof body.poTrack === 'object' ? body.poTrack : (prev.poTrack || {}),
-        adSnaps: Array.isArray(body.adSnaps) ? body.adSnaps : (prev.adSnaps || []),
-      };
-      saveOpsV4(next);
-      return sendJson(res, 200, { ok: true });
+      const result = commitOps(OPS_V4_PATH, body);
+      return sendJson(res, result.status, result);
     }
 
     if (pathname === '/api/workbench' && req.method === 'GET') {
@@ -921,6 +913,12 @@ server.on('error', (err) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`GooseOps Workbench server running at http://localhost:${PORT}`);
+  const backup = () => {
+    const { errors } = backupAll(path.join(ROOT_DIR, 'data'));
+    if (errors.length) console.error('[GooseOps backup]', errors.join(' | '));
+  };
+  backup();
+  setInterval(backup, 60 * 60 * 1000).unref();
   dataService.initAutoSync();
   const st = dataService.getSyncStatus();
   if (st.configured && st.enabled) {

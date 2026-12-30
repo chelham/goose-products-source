@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#f5f7fb" />
-  <title>GooseOps 6.0 · 门廊鹅服运营工作台</title>
+  <title>GooseOps 6.1.0 · 门廊鹅服运营工作台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2040%2040%22%20width%3D%2238%22%20height%3D%2238%22%20aria-hidden%3D%22true%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22gooseBlue%22%20x2%3D%22.85%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%2370ceff%22%2F%3E%3Cstop%20offset%3D%22.54%22%20stop-color%3D%22%232680fc%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23315bea%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%2240%22%20height%3D%2240%22%20rx%3D%2212%22%20fill%3D%22url(%23gooseBlue)%22%2F%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M6%2019c4.7%203.1%207-1.3%2012.4.6%201-3.9-2-8.7%201.7-11.3%203.3-2.4%208.6-1%208.8%203.4l-.7%202.1c-6.1.4-.8%206.3-1%2010.3-.2%205-4.6%207.7-10.2%207.1C10.7%2030.5%207%2026%206%2019Z%22%2F%3E%3Cpath%20d%3D%22M28.6%2011.2c1.9%201.1%204.3.7%205.2%202.4-1%201-3.6%201-5.8.4Z%22%20fill%3D%22%23ffd483%22%2F%3E%3Ccircle%20cx%3D%2225%22%20cy%3D%2210.8%22%20r%3D%221.1%22%20fill%3D%22%23113e83%22%2F%3E%3Cpath%20d%3D%22M11.4%2023.6c1.8%203%206.2%203.7%209%201.3%22%20stroke%3D%22%2386caff%22%20stroke-linecap%3D%22round%22%20stroke-width%3D%221.7%22%20fill%3D%22none%22%2F%3E%3C%2Fsvg%3E" />
   <meta name="description" content="美加双站门廊鹅服运营工作台：工作台、单品决策台、广告中心、供应链与物流、新品与备货、年度目标。" />
   <style>
@@ -614,7 +614,7 @@
       <div class="brand">
         <div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true"><defs><linearGradient id="gooseBlue" x2=".85" y2="1"><stop stop-color="#70ceff"/><stop offset=".54" stop-color="#2680fc"/><stop offset="1" stop-color="#315bea"/></linearGradient></defs><rect width="40" height="40" rx="12" fill="url(#gooseBlue)"/><path fill="#fff" d="M6 19c4.7 3.1 7-1.3 12.4.6 1-3.9-2-8.7 1.7-11.3 3.3-2.4 8.6-1 8.8 3.4l-.7 2.1c-6.1.4-.8 6.3-1 10.3-.2 5-4.6 7.7-10.2 7.1C10.7 30.5 7 26 6 19Z"/><path d="M28.6 11.2c1.9 1.1 4.3.7 5.2 2.4-1 1-3.6 1-5.8.4Z" fill="#ffd483"/><circle cx="25" cy="10.8" r="1.1" fill="#113e83"/><path d="M11.4 23.6c1.8 3 6.2 3.7 9 1.3" stroke="#86caff" stroke-linecap="round" stroke-width="1.7" fill="none"/></svg></div>
         <div>
-          <div class="brand-t">GooseOps 6.0</div>
+          <div class="brand-t">GooseOps 6.1.0</div>
           <div class="brand-s">Giga · InGozen</div>
         </div>
         <button class="mob-close-btn" onclick="closeMobNav()" aria-label="关闭菜单">✕</button>
@@ -726,6 +726,7 @@
   </div>
   <div id="toast" class="toast"></div>
 
+  <script src="./ops-save.js"></script>
   <script>
     let DATA = null;
     const IMG_MAP = {};
@@ -867,13 +868,15 @@
       const clickAttr = cap ? (' onclick="event.stopPropagation();openLbUrl(\'' + jsq(u) + '\',\'' + jsq(cap) + '\')" style="width:' + sz + 'px;height:' + sz + 'px;cursor:zoom-in"') : (' style="width:' + sz + 'px;height:' + sz + 'px"');
       return '<img src="' + esc(u) + '" class="th"' + clickAttr + ' loading="lazy" decoding="async" alt=""/>';
     }
-    function saveOps() { sSet('goose_v4_ops', S.ops); fetch('/api/ops-v4', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S.ops) }).catch(function(){}); }
+    const opsSaver = createOpsSaver(S, toast);
+    function saveOps(message, delay) { opsSaver.save(message, delay); }
+
     function isDone(k) { return Boolean(S.ops.done && S.ops.done[k]); }
     function toggleDone(k, lbl) {
       if (!S.ops.done) S.ops.done = {};
-      if (S.ops.done[k]) { delete S.ops.done[k]; toast('已恢复'); }
-      else { S.ops.done[k] = todayStr(); toast('✓ 已处理：' + (lbl || '')); }
-      saveOps(); render();
+      if (S.ops.done[k]) { delete S.ops.done[k]; saveOps('已恢复'); }
+      else { S.ops.done[k] = todayStr(); saveOps('✓ 已处理：' + (lbl || '')); }
+      render();
     }
     function toast(m) { const e = document.getElementById('toast'); e.textContent = m; e.classList.add('show'); clearTimeout(window._t); window._t = setTimeout(function () { e.classList.remove('show'); }, 2200); }
     function copyTxt(t, l) {
@@ -1825,9 +1828,7 @@
         id: 't' + Date.now(), date: todayStr(), store: p.store, site: p.site, asin: p.asin, msku: p.msku, owner: p.principal,
         cat: cat, title: txt, status: 'todo', rev: '', base: base, items: [item]
       });
-      saveOps();
-      render();
-      toast('已记录复盘并拍下当前基线');
+      saveOps('已记录复盘并拍下当前基线'); render();
     }
 
     function rSkuDesk(d, sig) {
@@ -2325,7 +2326,7 @@
                   : ('<div class="row-b" style="gap:6px"><div class="row-w" style="gap:6px"><span class="tag tag-n">' + esc(t.date) + '</span><span class="tag tag-ac">' + esc(t.cat || '复盘') + '</span><b>' + esc(t.title) + '</b></div>'
                     + '<button class="btn btn-sm btn-soft" style="padding:2px 7px;font-size:11px;flex-shrink:0" onclick="S.editTaskId=\'sd_' + jsq(t.id) + '\';render();setTimeout(function(){var el=document.getElementById(\'editTaskTitle_' + jsq(t.id) + '\');if(el)el.focus();},20)">改措施</button></div>'))
                 + (b ? ('<div class="sub tnum" style="margin-top:4px">操作基线：日销 ' + b.vel + ' · CVR ' + b.cvr + '% · 毛利 ' + b.om + '% · 可售 ' + b.avail + '  →  当前：日销 <b>' + p.vel + '</b> · CVR <b>' + (p.w.d7.cvr || p.cvr) + '%</b> · 毛利 <b>' + sel.adj7.om + '%</b></div>') : '')
-                + '<input class="ctl" style="width:100%;margin-top:6px;padding:4px 8px;font-size:12px" value="' + esc(t.rev || '') + '" placeholder="填写复盘结果..." onchange="updTaskRev(\'' + jsq(t.id) + '\',this.value)" />'
+                + '<input class="ctl" style="width:100%;margin-top:6px;padding:4px 8px;font-size:12px" value="' + esc(t.rev || '') + '" placeholder="填写复盘结果..." oninput="updTaskRev(\'' + jsq(t.id) + '\',this.value)" />'
                 + '</div></div>';
             }).join('') + '</div>') : '<div class="c-pad empty"><b>暂无历史调优记录</b>在上方输入一句操作内容，即可开始追踪该品调整前后的数据变化。</div>')
             + '</div>';
@@ -2646,7 +2647,7 @@
               : ('<div class="row-b" style="gap:6px"><span class="b">' + esc(t.title) + (multiCnt ? (' <span class="tag tag-in">联动' + multiCnt + '款</span>') : '') + '</span><div class="row-w" style="gap:6px;flex-shrink:0"><span class="sub">' + esc(t.date + ' · ' + t.cat) + '</span><button class="btn btn-sm btn-ghost" style="padding:2px 6px;font-size:11px" onclick="S.editTaskId=\'r_' + jsq(t.id) + '\';render();setTimeout(function(){var el=document.getElementById(\'editTaskTitle_' + jsq(t.id) + '\');if(el)el.focus();},20)">改措施</button></div></div>');
             return '<div style="padding:11px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px">' + headRow
               + (base ? '<div class="g4" style="margin-top:8px"><div class="stat-box"><div class="l">日销</div><div class="v tnum">' + base.vel + '→' + sel.p.vel + '</div></div><div class="stat-box"><div class="l">CVR</div><div class="v tnum">' + base.cvr + '%→' + sel.p.w.d7.cvr + '%</div></div><div class="stat-box"><div class="l">7d订单毛利</div><div class="v tnum">' + base.om + '%→' + sel.p.w.d7.om + '%</div></div><div class="stat-box"><div class="l">可售</div><div class="v tnum">' + base.avail + '→' + sel.p.avail + '</div></div></div>' : '')
-              + '<input class="ctl" style="width:100%;margin-top:8px" value="' + esc(t.rev || '') + '" placeholder="填写复盘结果..." onchange="updTaskRev(\'' + t.id + '\',this.value)" /></div>';
+              + '<input class="ctl" style="width:100%;margin-top:8px" value="' + esc(t.rev || '') + '" placeholder="填写复盘结果..." oninput="updTaskRev(\'' + t.id + '\',this.value)" /></div>';
           }).join('') : '<div class="empty" style="padding:20px"><b>该 SKU 暂无操作日志</b>点上方「多选绑定 SKU」勾选它（可同时多选其他款）即可记录</div>') + '</div>') : '<div class="empty">无匹配 SKU</div>')
         + '</div></div>';
 
@@ -2784,8 +2785,7 @@
       const rec = Object.assign({ id: 'sn_' + Date.now() + '_' + Math.floor(Math.random() * 999), date: todayStr(), site: S.site, note: '' }, meta);
       S.ops.adSnaps.unshift(rec);
       if (S.ops.adSnaps.length > 120) S.ops.adSnaps = S.ops.adSnaps.slice(0, 120);
-      saveOps();
-      toast('📸 已记录广告调优快照，7天后自动对比改前/改后效果');
+      saveOps('📸 已记录广告调优快照，7天后自动对比改前/改后效果');
       render();
     }
     function delAdSnap(id) {
@@ -2794,7 +2794,7 @@
     }
     function updAdSnapNote(id, val) {
       const it = (S.ops.adSnaps || []).find(function (x) { return x.id === id; });
-      if (it) { it.note = val; saveOps(); }
+      if (it) { it.note = val; saveOps(null, 650); }
     }
     function exportDeskBulk(alsoSnap) {
       const map = window._deskBulkMap || {};
@@ -2815,8 +2815,7 @@
           S.ops.adSnaps.unshift(Object.assign({ id: 'sn_' + Date.now() + '_' + Math.floor(Math.random() * 9999), date: todayStr(), site: S.site, note: '' }, snapCamps[sk]));
         });
         if (S.ops.adSnaps.length > 120) S.ops.adSnaps = S.ops.adSnaps.slice(0, 120);
-        saveOps();
-        toast('📸 已导出 ' + n + ' 条 Bulk 并同步记录 ' + Object.keys(snapCamps).length + ' 条7天效果追踪快照');
+        saveOps('📸 已导出 ' + n + ' 条 Bulk 并同步记录 ' + Object.keys(snapCamps).length + ' 条7天效果追踪快照');
         render();
       }
     }
@@ -4040,7 +4039,7 @@
               + '<td class="tnum"><div><b>' + fP(sn.acos7) + '</b> · ' + (sn.ord7 || 0) + '单</div><div class="sub">花 ' + fM(sn.sp7, d.sym) + ' · CPC ' + fM(sn.cpc7, d.sym) + '</div></td>'
               + '<td class="tnum">' + nowHtml + '</td>'
               + '<td class="tnum">' + deltaHtml + '</td>'
-              + '<td><div class="row-w" style="gap:5px"><input class="ctl" style="width:150px;padding:4px 7px;font-size:12px" value="' + esc(sn.note || '') + '" placeholder="记录复盘结论..." onchange="updAdSnapNote(\'' + jsq(sn.id) + '\',this.value)"/><button class="btn btn-sm btn-ghost" onclick="delAdSnap(\'' + jsq(sn.id) + '\')">✕</button></div></td></tr>';
+              + '<td><div class="row-w" style="gap:5px"><input class="ctl" style="width:150px;padding:4px 7px;font-size:12px" value="' + esc(sn.note || '') + '" placeholder="记录复盘结论..." oninput="updAdSnapNote(\'' + jsq(sn.id) + '\',this.value)"/><button class="btn btn-sm btn-ghost" onclick="delAdSnap(\'' + jsq(sn.id) + '\')">✕</button></div></td></tr>';
           }).join('') || '<tr><td colspan="6" class="empty"><b>还没有调优追踪快照</b>去「⚡ 今日行动台」点击「📸 导出并记7天追踪」或任意活动行的「📸 记7天追踪」，系统会自动追踪改后7天 ACoS/CPC 变化！</td></tr>') + '</tbody></table></div></div></div>';
       }
 
@@ -5242,12 +5241,12 @@
           if (json.record) {
             S.pb.trackByKey[k] = Object.assign({}, S.pb.trackByKey[k], json.record, { fromBoard: true });
           }
-          toast('✅ 已双向同步至独立采购看板：' + sn);
+          toast('✅ 独立采购看板已接收：' + sn);
         } else {
-          toast('✓ 已保存本机（独立看板未同步：' + (json.detail || '离线') + '）');
+          toast('独立看板未同步（' + (json.detail || '离线') + '）');
         }
       } catch (e) {
-        toast('✓ 已保存本机（独立采购看板暂未连接）');
+        toast('独立采购看板暂未连接');
       }
     }
     function setPoEtaOffset(sn, sku, days) {
@@ -10127,7 +10126,7 @@
       const base = p ? { vel: p.vel, cvr: p.w.d7.cvr || p.cvr, om: p.w.d7.om || p.gm, avail: p.avail } : null;
       const item = p ? { key: p.store + ':' + p.site + ':' + p.asin, store: p.store, site: p.site, asin: p.asin, msku: p.msku, owner: p.principal, base: base } : null;
       S.ops.tasks.unshift({ id: 't' + Date.now(), date: todayStr(), store: store, site: site, asin: asin, msku: p ? p.msku : '', owner: p ? p.principal : '', cat: cat, title: title, status: 'todo', rev: '', base: base, items: item ? [item] : [] });
-      saveOps(); render(); toast('已记入「每日复盘」并拍下当前基线');
+      saveOps('已记入「每日复盘」并拍下当前基线'); render();
     }
     function addTask() {
       const el = document.getElementById('tTitle');
@@ -10161,11 +10160,10 @@
       if (first) S.revKey = first.key;
       S.dPickKeys = [];
       S.dPickOpen = false;
-      saveOps(); render();
-      toast(items.length > 1 ? ('已保存事项并同步为 ' + items.length + ' 款 SKU 拍下基线') : '已保存事项');
+      saveOps(items.length > 1 ? ('已保存事项并同步为 ' + items.length + ' 款 SKU 拍下基线') : '已保存事项'); render();
     }
     function togTask(id, ck) { const t = S.ops.tasks.find(function (x) { return x.id === id; }); if (t) { t.status = ck ? 'done' : 'todo'; saveOps(); render(); } }
-    function updTaskRev(id, v) { const t = S.ops.tasks.find(function (x) { return x.id === id; }); if (t) { t.rev = v; saveOps(); toast('已保存复盘结论'); } }
+    function updTaskRev(id, v) { const t = S.ops.tasks.find(function (x) { return x.id === id; }); if (t) { t.rev = v; saveOps('已保存复盘结论', 650); } }
     function startEditTask(id) {
       S.editTaskId = id;
       render();
@@ -10185,13 +10183,11 @@
       t.title = nextTitle;
       if (sel && sel.value) t.cat = sel.value;
       S.editTaskId = '';
-      saveOps();
-      render();
-      toast('已更新具体措施');
+      saveOps('已更新具体措施'); render();
     }
     function delTask(id) { S.ops.tasks = S.ops.tasks.filter(function (x) { return x.id !== id; }); if (S.editTaskId === id) S.editTaskId = ''; saveOps(); render(); }
-    function updLP(k, patch) { S.ops.lp[k] = Object.assign({ stage: 'not_started', mainImgOk: false, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' }, S.ops.lp[k] || {}, patch); saveOps(); render(); toast('已保存进度'); }
-    function setShipTd(id, v) { S.ops.shipTd[id] = Math.max(1, Math.min(120, Number(v) || 30)); saveOps(); render(); toast('已更新到仓天数并重算每日库存'); }
+    function updLP(k, patch) { S.ops.lp[k] = Object.assign({ stage: 'not_started', mainImgOk: false, galleryOk: false, aplusOk: false, videoOk: false, seoOk: false, note: '' }, S.ops.lp[k] || {}, patch); saveOps('已保存进度'); render(); }
+    function setShipTd(id, v) { S.ops.shipTd[id] = Math.max(1, Math.min(120, Number(v) || 30)); saveOps('已更新到仓天数并重算每日库存'); render(); }
     function togRoot(sid, root) { if (!S.rootPicked[sid]) S.rootPicked[sid] = {}; S.rootPicked[sid][root] = !S.rootPicked[sid][root]; render(); }
     function pickAllPre(sid) { const sel = (window._curRootSel && window._curRootSel.seasonId === sid) ? window._curRootSel : getData().ads.roots.find(function (r) { return r.seasonId === sid; }); if (!sel) return; if (!S.rootPicked[sid]) S.rootPicked[sid] = {}; (sel.presetConflictRoots || []).forEach(function (r) { S.rootPicked[sid][r.root] = true; }); render(); toast('已全选互斥词根'); }
     function copySeasonRoots(sid, withPre) { const sel = (window._curRootSel && window._curRootSel.seasonId === sid) ? window._curRootSel : getData().ads.roots.find(function (r) { return r.seasonId === sid; }); if (!sel) return; const set = {}; (sel.irrelevantRoots || []).forEach(function (r) { set[r.root] = 1; }); if (withPre) (sel.presetConflictRoots || []).forEach(function (r) { set[r.root] = 1; }); const arr = Object.keys(set); copyTxt(arr.join('\n'), sel.seasonName + ' 否词根(' + arr.length + ')'); }
@@ -10412,7 +10408,7 @@
       } catch (e) {}
     }
 
-    function applyBundlePayload(json, isAutoSwap) {
+    function applyBundlePayload(json, isAutoSwap, cached, startedAt) {
       hydrateDedupAds(json);
       DATA = json;
       [json.us, json.ca].forEach(function (s) {
@@ -10420,9 +10416,7 @@
         (s.products || []).forEach(function (p) { if (p.asin && p.img && !IMG_MAP[p.asin]) IMG_MAP[p.asin] = p.img; });
         (s.ads && s.ads.byAsin || []).forEach(function (a) { if (a.asin && a.img && !IMG_MAP[a.asin]) IMG_MAP[a.asin] = a.img; });
       });
-      if (!isAutoSwap && json.opsV4 && typeof json.opsV4 === 'object') {
-        S.ops = Object.assign({ tasks: [], lp: {}, shipTd: {}, done: {}, poTrack: {} }, json.opsV4);
-      }
+      if (!isAutoSwap) opsSaver.hydrate(json, cached, startedAt);
       if (json.procurementBoard) {
         applyProcurementBoardPayload(json.procurementBoard);
       }
@@ -10535,13 +10529,14 @@
     }
 
     async function loadLive(forceRefresh) {
+      const startedAt = opsSaver.generation;
       const btn = document.getElementById('btnRefresh');
       const badge = document.getElementById('syncBadge');
       if (btn) { btn.disabled = true; btn.textContent = forceRefresh ? '正在拉取 4 家店铺' : '更新中…'; }
       if (!DATA && !forceRefresh) {
         const cached = await idbGetBundle();
         if (cached && cached.us) {
-          applyBundlePayload(cached, false);
+          applyBundlePayload(cached, false, true, startedAt);
           render();
           if (badge) badge.textContent = '⚡ 秒开缓存 · 校对中...';
         }
@@ -10552,15 +10547,22 @@
       try {
         const res = await fetch('/api/workbench-v4' + (forceRefresh ? '?refresh=1' : ''));
         const json = await res.json();
+        if (json.code === 'OPS_UNREADABLE') {
+          if (badge) { badge.className = 'tag tag-dg'; badge.textContent = '运营记录异常'; }
+          if (DATA) toast(json.error);
+          else document.getElementById('app').innerHTML = '<div class="card c-pad td">' + esc(json.error) + '</div>';
+          return;
+        }
         if (!res.ok || json.error) throw new Error(json.error || ('HTTP ' + res.status));
         const prevGen = DATA && DATA.generatedAt;
-        applyBundlePayload(json, false);
+        const previousOpsRevision = DATA && DATA.opsRevision;
+        applyBundlePayload(json, false, false, startedAt);
         idbSetBundle(json);
         if (!json.syncMeta && badge) {
           const ts = json.generatedAt ? fmtSyncClock(json.generatedAt) : '';
           badge.textContent = (json.fromCache ? '本地缓存 · ' : '实时同步 · ') + ts;
         }
-        if (!prevGen || prevGen !== json.generatedAt || forceRefresh) {
+        if (!prevGen || prevGen !== json.generatedAt || forceRefresh || json.opsRevision !== previousOpsRevision) {
           render();
         }
         if (forceRefresh) toast('✅ 已实时刷新领星 4 店铺最新数据');

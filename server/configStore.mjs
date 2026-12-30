@@ -1,3 +1,4 @@
+import { writeStore } from './safeJson.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT_DIR } from './env.mjs';
@@ -282,6 +283,6 @@ export function loadConfig() {
 
 export function saveConfig(nextConfig) {
   ensureDir();
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(nextConfig, null, 2), 'utf-8');
+  writeStore(CONFIG_PATH, nextConfig);
   return nextConfig;
 }

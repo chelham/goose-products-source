@@ -1,3 +1,4 @@
+import { writeStore } from './safeJson.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT_DIR } from './env.mjs';
@@ -168,7 +169,7 @@ export function loadGoalsStore() {
 
 export function saveGoalsStore(store) {
   ensureDir();
-  fs.writeFileSync(GOALS_FILE, JSON.stringify(store, null, 2), 'utf-8');
+  writeStore(GOALS_FILE, store);
 }
 
 const DEFAULT_FBM_HIST = {

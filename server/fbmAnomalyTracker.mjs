@@ -1,3 +1,4 @@
+import { writeStore } from './safeJson.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT_DIR } from './env.mjs';
@@ -239,7 +240,7 @@ export function loadFbmAnomalies() {
 export function saveFbmAnomalies(store) {
   const dir = path.dirname(STORE_PATH);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf-8');
+  writeStore(STORE_PATH, store);
 }
 
 function unixToDateStr(ts, withTime = false) {

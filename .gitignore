@@ -10,3 +10,6 @@ data/freight-config.json
 data/cct-goals.json
 .DS_Store
 *.log
+/data/backups-v1/
+/data/*.tmp
+/data/fbm-anomalies.json

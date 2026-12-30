@@ -1,3 +1,4 @@
+import { writeStore } from './safeJson.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -39,7 +40,7 @@ export function loadFreightTracks() {
 
 export function saveFreightTracks(store) {
   ensureDataDir();
-  fs.writeFileSync(FREIGHT_PATH, JSON.stringify(store, null, 2), 'utf-8');
+  writeStore(FREIGHT_PATH, store);
 }
 
 const GENERIC_YT_BROKERS = new Set(['捷森美', '森德沃星', '连邦', '游美', '以星/合德(待定船)', '美森/EXX(待定船)', '美线快递']);

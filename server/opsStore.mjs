@@ -1,3 +1,4 @@
+import { writeStore } from './safeJson.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -35,7 +36,7 @@ export function loadOpsStore() {
 
 export function saveOpsStore(store) {
   ensureDir();
-  fs.writeFileSync(OPS_PATH, JSON.stringify(store, null, 2), 'utf-8');
+  writeStore(OPS_PATH, store);
   return store;
 }
 
