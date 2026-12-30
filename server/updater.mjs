@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {ROOT_DIR} from './env.mjs';
 import {startServer,stopServer,origin} from './runtime.mjs';
 import {replace} from './safeJson.mjs';
@@ -71,6 +71,23 @@ export function copyChanges(root,src,changes,undo=false) {
     const dst=target(root,rel);
     if(undo && !had) fs.rmSync(dst,{force:true});
     else replace(dst,fs.readFileSync(target(src,rel)));
+  }
+}
+
+// Run the candidate's local tests in its extracted directory, before stopping
+// the live service. Do not forward ERP credentials or preload scripts.
+export function checkCandidate(root,list) {
+  const suites=list.filter(name=>/^test\/[a-zA-Z0-9._-]+\.test\.mjs$/.test(name));
+  if(!suites.length) throw Error('更新包缺少自动化测试');
+  const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>
+    /^(systemroot|windir|comspec|path|pathext|temp|tmp|tmpdir|lang|tz)$/i.test(name)));
+  console.log('Testing candidate before stopping GooseOps...');
+  const check=spawnSync(process.execPath,['--test',...suites],{
+    cwd:root,env,windowsHide:true,timeout:120000,encoding:'utf8',maxBuffer:4*1024*1024
+  });
+  if(check.status!==0) {
+    console.error((check.stderr || check.stdout || '').slice(-1500));
+    throw Error('更新包未通过自动化测试，当前服务未停止');
   }
 }
 
@@ -171,6 +188,7 @@ async function run() {
     tmp=fs.mkdtempSync(path.join(os.tmpdir(),'gooseops-'));
     console.log('Checking main before stopping GooseOps...');
     const plan=await stage(tmp);
+    checkCandidate(plan.src,plan.list);
     if(dry) return console.log('Verified',plan.version);
     if(!plan.revision) {
       fs.rmSync(backup,{recursive:true,force:true});

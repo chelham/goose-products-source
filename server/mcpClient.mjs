@@ -1,3 +1,4 @@
+import { ReadQueue } from './readQueue.mjs';
 // Strict read-only Lingxing OpenMCP client
 const READ_ONLY_TOOL_ALLOWLIST = new Set([
   'ad_auth_shops',
@@ -31,6 +32,15 @@ export class LingxingMcpClient {
     this.url = url || process.env.LINGXING_MCP_URL || 'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp';
     this.apiKey = apiKey || process.env.LINGXING_MCP_KEY || '';
     this.timeoutMs = timeoutMs;
+    this.generation = 0;
+    this.reads = new ReadQueue();
+  }
+
+  configure(url,apiKey) {
+    if (this.url===url && this.apiKey===apiKey) return;
+    this.url=url;
+    this.apiKey=apiKey;
+    this.generation++;
   }
 
   isConfigured() {
@@ -90,11 +100,19 @@ export class LingxingMcpClient {
     if (!READ_ONLY_TOOL_ALLOWLIST.has(toolId)) {
       throw new Error(`Blocked non-allowlisted or write MCP tool: ${toolId}`);
     }
+    const generation=this.generation;
+    const key=JSON.stringify([generation,toolId,params]);
+    return this.reads.run(key,()=>this.#read(toolId,params,generation));
+  }
+
+  async #read(toolId,params,generation) {
     const retryDelays = [900, 2000, 3500];
     let lastErr = null;
     for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
       try {
+        if (generation!==this.generation) throw Error('领星配置已变化');
         const resp = await this.callTool('action', { toolId, params });
+        if (generation!==this.generation) throw Error('领星配置已变化');
         if (resp && typeof resp === 'object' && resp.success === false) {
           throw new Error(`Lingxing action ${toolId} failed: ${resp.msg || JSON.stringify(resp)}`);
         }

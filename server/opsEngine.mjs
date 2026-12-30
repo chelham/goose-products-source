@@ -1,3 +1,4 @@
+import {num, round, adCostPercent, ratePercent} from './metrics.mjs';
 // GooseOps 2.0 Extended Analytical Engine:
 // 1. MSKU prefix (CCT/GKY) filtering + Principal (车翠婷/郭可盈) attribution
 // 2. Future holiday/seasonal window detection (e.g. Dec -> Feb..Jul/Aug next year)
@@ -16,17 +17,6 @@ const CORE_GOOSE_WORDS = new Set([
   'dress', 'dresses', 'lawn', 'yard', 'outdoor', 'garden', '23', '23in', '23inch', 'inch', 'inches',
   'large', 'funny', 'cute', 'decor', 'decoration', 'accessories', 'hat', 'collar', 'bow', 'scarf',
 ]);
-
-function num(v, fallback = 0) {
-  if (v === null || v === undefined || v === '' || v === '--') return fallback;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function round(v, d = 2) {
-  const f = 10 ** d;
-  return Math.round((num(v) + Number.EPSILON) * f) / f;
-}
 
 function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -952,9 +942,9 @@ export function analyzeCampaignsMultiWindow({
     const indirectOrders = num(r.indirect_orders);
     const clicks = num(r.clicks);
     const impressions = num(r.impressions);
-    const acos = sales > 0 ? round((spends / sales) * 100, 1) : (spends > 0 ? 999 : 0);
+    const acos = adCostPercent(spends, sales);
     const cvr = clicks > 0 ? round((orders / clicks) * 100, 1) : num(r.cvr);
-    const ctr = impressions > 0 ? round((clicks / impressions) * 100, 2) : num(r.ctr);
+    const ctr = ratePercent(clicks, impressions, num(r.ctr));
     const cpc = clicks > 0 ? round(spends / clicks, 2) : num(r.cpc);
     return { spends, sales, orders, directOrders, indirectOrders, clicks, impressions, acos, cvr, ctr, cpc };
   };

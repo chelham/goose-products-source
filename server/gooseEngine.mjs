@@ -1,3 +1,4 @@
+import {num, round, adCostPercent, ratePercent} from './metrics.mjs';
 // Core analytical engine for Seasonal Porch Goose Outfits:
 // 1. Product profiling (Profit x CVR x Seasonal Window x Reorder Decision)
 // 2. Ad Search Term triage (Negate / Harvest / Cross-Season Route / N-gram Roots)
@@ -5,17 +6,6 @@
 const STOP_WORDS = new Set([
   'for', 'the', 'and', 'with', 'a', 'an', 'of', 'in', 'on', 'to', 'by', 'is', 'at', 'or', 'as', 'from', 'set',
 ]);
-
-function num(v, fallback = 0) {
-  if (v === null || v === undefined || v === '' || v === '--') return fallback;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function round(v, d = 2) {
-  const f = 10 ** d;
-  return Math.round((num(v) + Number.EPSILON) * f) / f;
-}
 
 function parseMonthDay(mmdd, refDate) {
   const [m, d] = String(mmdd).split('-').map(Number);
@@ -801,9 +791,9 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
     const sales = round(num(r.sales), 2);
     const orders = num(r.orders);
     const cpc = clicks > 0 ? round(spends / clicks, 2) : num(r.cpc);
-    const ctr = impressions > 0 ? round((clicks / impressions) * 100, 2) : num(r.ctr);
-    const cvr = clicks > 0 ? round((orders / clicks) * 100, 2) : num(r.cvr);
-    const acos = sales > 0 ? round((spends / sales) * 100, 1) : (spends > 0 ? 999 : 0);
+    const ctr = ratePercent(clicks, impressions, num(r.ctr));
+    const cvr = ratePercent(orders, clicks, num(r.cvr));
+    const acos = adCostPercent(spends, sales);
 
     // 1) Exact ASIN attribution: Ad Group Product Report -> Campaign Product Report -> HM model regex
     let linkedProduct = null;
@@ -1120,9 +1110,9 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
     const directOrders = num(r.direct_orders);
     const indirectOrders = num(r.indirect_orders);
     const cpc = clicks > 0 ? round(spends / clicks, 2) : num(r.cpc);
-    const ctr = impressions > 0 ? round((clicks / impressions) * 100, 2) : num(r.ctr);
-    const cvr = clicks > 0 ? round((orders / clicks) * 100, 2) : num(r.cvr);
-    const acos = sales > 0 ? round((spends / sales) * 100, 1) : (spends > 0 ? 999 : 0);
+    const ctr = ratePercent(clicks, impressions, num(r.ctr));
+    const cvr = ratePercent(orders, clicks, num(r.cvr));
+    const acos = adCostPercent(spends, sales);
     const roas = spends > 0 ? round(sales / spends, 2) : 0;
     const servingStatus = String(r.serving_status || '');
     const isOutOfBudget = servingStatus.includes('OUT_OF_BUDGET');
@@ -1206,9 +1196,9 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
       const orders = num(g.orders);
       const sales = round(num(g.sales), 2);
       const cpc = clicks > 0 ? round(spends / clicks, 2) : num(g.cpc);
-      const ctr = impressions > 0 ? round((clicks / impressions) * 100, 2) : num(g.ctr);
-      const cvr = clicks > 0 ? round((orders / clicks) * 100, 2) : num(g.cvr);
-      const acos = sales > 0 ? round((spends / sales) * 100, 1) : (spends > 0 ? 999 : 0);
+      const ctr = ratePercent(clicks, impressions, num(g.ctr));
+      const cvr = ratePercent(orders, clicks, num(g.cvr));
+      const acos = adCostPercent(spends, sales);
       const isOutOfBudget = String(g.serving_status || '').includes('OUT_OF_BUDGET');
       const diag = diagnoseAdGroup({
         spends, clicks, impressions, orders, sales, acos, cvr, ctr, cpc,
@@ -1256,9 +1246,9 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
     const totalOrders = groups.reduce((s, g) => s + g.orders, 0) || prod?.metrics.adOrders || 0;
     const totalClicks = groups.reduce((s, g) => s + g.clicks, 0);
     const totalImpressions = groups.reduce((s, g) => s + g.impressions, 0);
-    const acos = totalSales > 0 ? round((totalSpend / totalSales) * 100, 1) : (totalSpend > 0 ? 999 : 0);
+    const acos = adCostPercent(totalSpend, totalSales);
     const cvr = totalClicks > 0 ? round((totalOrders / totalClicks) * 100, 2) : (prod?.metrics.adCvr || 0);
-    const ctr = totalImpressions > 0 ? round((totalClicks / totalImpressions) * 100, 2) : 0;
+    const ctr = ratePercent(totalClicks, totalImpressions, 0);
     const cpc = totalClicks > 0 ? round(totalSpend / totalClicks, 2) : 0;
     const breakEvenAcos = prod ? prod.metrics.breakEvenAcos : rules.defaultBreakEvenAcos;
 
@@ -1526,7 +1516,7 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
         ...x,
         spends: round(x.spends, 2),
         sales: round(x.sales, 2),
-        acos: x.sales > 0 ? round((x.spends / x.sales) * 100, 1) : (x.spends > 0 ? 999 : 0),
+        acos: adCostPercent(x.spends, x.sales),
         hitModels: [...x.hitModels],
         hitCampaigns: [...x.hitCampaigns],
       }))
@@ -1537,7 +1527,7 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
         ...x,
         spends: round(x.spends, 2),
         sales: round(x.sales, 2),
-        acos: x.sales > 0 ? round((x.spends / x.sales) * 100, 1) : (x.spends > 0 ? 999 : 0),
+        acos: adCostPercent(x.spends, x.sales),
         hitModels: [...x.hitModels],
         hitCampaigns: [...x.hitCampaigns],
       }))
@@ -1585,7 +1575,7 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
       totalSpend,
       totalSales,
       totalOrders,
-      acos: totalSales > 0 ? round((totalSpend / totalSales) * 100, 1) : (totalSpend > 0 ? 999 : 0),
+      acos: adCostPercent(totalSpend, totalSales),
       avgBreakEvenAcos: avgBreakEven,
       crossSeasonWasteSpend: round(crossSeasonNegates.reduce((s, x) => s + x.spends, 0), 2),
       totalNegateWasteSpend: round(unifiedNegatePool.reduce((s, x) => s + x.spends, 0), 2),
@@ -1602,8 +1592,8 @@ export function analyzeSearchTerms({ rawRows = [], adProductRows = [], adGroupRo
   const ngrams = [...ngramMap.values()]
     .filter((g) => g.termCount >= 2 || g.riskInfo || (g.orders === 0 && g.spends >= 5))
     .map((g) => {
-      const cvr = g.clicks > 0 ? round((g.orders / g.clicks) * 100, 2) : 0;
-      const acos = g.sales > 0 ? round((g.spends / g.sales) * 100, 1) : (g.spends > 0 ? 999 : 0);
+      const cvr = ratePercent(g.orders, g.clicks, 0);
+      const acos = adCostPercent(g.spends, g.sales);
       const isWaste = (g.orders === 0 && g.spends >= rules.negateMinSpend) || (g.riskInfo && g.orders === 0 && g.spends >= 2) || (g.orders > 0 && acos > rules.defaultBreakEvenAcos * 1.4 && g.spends >= 20);
       const isGold = g.orders >= 3 && cvr >= rules.harvestMinCvr && acos <= rules.defaultBreakEvenAcos;
       return {

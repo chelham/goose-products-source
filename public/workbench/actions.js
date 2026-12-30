@@ -130,11 +130,9 @@
     function goTab(id) {
       closeMobNav();
       S.tab = id;
-      if (id === 'goals' && !S.goals.data && !S.goals.loading) loadGoalsSummary(S.goals.year);
-      if (id === 'fbm_anomaly') {
-        if (!S.fbm.data && DATA && DATA.fbmAnomalies && DATA.fbmAnomalies.ok) S.fbm.data = DATA.fbmAnomalies;
-        else if (!S.fbm.data && !S.fbm.loading) loadFbmAnomalies(false);
-      }
+      // Allow another read on explicit navigation after a failed request.
+      if (id === 'goals' && !S.goals.data) S.goals.error = '';
+      if (id === 'fbm_anomaly' && !S.fbm.data) S.fbm.error = '';
       render();
     }
     function jumpAsin(key, modelHint) {

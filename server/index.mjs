@@ -1,3 +1,4 @@
+import { AssetCache } from './assetCache.mjs';
 import {createSystemPanel} from './systemPanel.mjs';
 import { readOps, commitOps, backupAll } from './safeJson.mjs';
 import http from 'node:http';
@@ -47,6 +48,7 @@ import {
 } from './fbmAnomalyTracker.mjs';
 
 loadEnv();
+const staticAssets = new AssetCache();
 
 const PORT = Number(process.env.PORT || 3456);
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
@@ -342,8 +344,7 @@ const server = http.createServer(async (req, res) => {
       updateEnv({LINGXING_MCP_URL:url,LINGXING_MCP_KEY:key,PORT,AUTO_SYNC_MINUTES:autoMin});
       process.env.LINGXING_MCP_URL = url;
       process.env.LINGXING_MCP_KEY = key;
-      dataService.client.url = url;
-      dataService.client.apiKey = key;
+      dataService.client.configure(url,key);
       dataService.initAutoSync();
       return sendJson(res, 200, { ok: true, status: dataService.getSyncStatus() });
     }
@@ -572,6 +573,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      let uncompressed;
       if (!server._wbGzipCache || server._wbGzipCache.etag !== etag) {
         const channelStats = computeFreightChannelStats(fStore.tracks || {}, dataService.cache?.shipmentsCache?.list || []);
         // Strip duplicate top-level d30 ad arrays (frontend re-hydrates from termsByWin.d30, saving ~1.7MB raw JSON)
@@ -599,12 +601,13 @@ const server = http.createServer(async (req, res) => {
         };
         const rawBuf = Buffer.from(JSON.stringify(payload), 'utf-8');
         const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
-        server._wbGzipCache = { etag, rawBuf, gzBuf };
+        uncompressed = rawBuf;
+        server._wbGzipCache = { etag, gzBuf };
       }
 
       const acceptEnc = String(req.headers['accept-encoding'] || '');
       const useGz = /\bgzip\b/i.test(acceptEnc);
-      const outBuf = useGz ? server._wbGzipCache.gzBuf : server._wbGzipCache.rawBuf;
+      const outBuf = useGz ? server._wbGzipCache.gzBuf : (uncompressed ?? zlib.gunzipSync(server._wbGzipCache.gzBuf));
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-cache',
@@ -893,15 +896,10 @@ const server = http.createServer(async (req, res) => {
     }
     const acceptEnc = String(req.headers['accept-encoding'] || '');
     if (/\.(html|js|mjs|css|json|svg)$/.test(ext) && /\bgzip\b/i.test(acceptEnc)) {
-      if (!server._staticGzCache) server._staticGzCache = new Map();
-      let cached = server._staticGzCache.get(fullPath);
-      if (!cached || cached.etag !== etag) {
-        const gzBuf = zlib.gzipSync(fs.readFileSync(fullPath), { level: 6 });
-        cached = { etag, gzBuf };
-        server._staticGzCache.set(fullPath, cached);
-      }
-      res.writeHead(200, { ...baseHeaders, 'Content-Encoding': 'gzip', 'Content-Length': cached.gzBuf.length });
-      res.end(cached.gzBuf);
+      const gzBuf = staticAssets.resolve(fullPath,etag,()=>
+        zlib.gzipSync(fs.readFileSync(fullPath), { level: 6 }));
+      res.writeHead(200, { ...baseHeaders, 'Content-Encoding': 'gzip', 'Content-Length': gzBuf.length });
+      res.end(gzBuf);
       return;
     }
     res.writeHead(200, { ...baseHeaders, 'Content-Length': stat.size });

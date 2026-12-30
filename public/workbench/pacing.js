@@ -1,7 +1,4 @@
     // ==================== 3. 50-DAY PACING + YT/NZ FREIGHT LOGISTICS TRACKER (v5.7) ====================
-    function hasSalesOrInbound(p) {
-      return Boolean((p.w && p.w.d30 && p.w.d30.vol > 0) || p.vel > 0 || p.inb > 0 || p.avail > 0);
-    }
     async function submitFreightPaste() {
       const text = String(S.frPasteText || '').trim();
       if (!text) return toast('请先粘贴 YT（云驼跨境）或 NZ（大货运单）表格内容，或上传 CSV 文件');

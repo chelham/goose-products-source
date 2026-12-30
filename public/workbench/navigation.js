@@ -146,6 +146,14 @@
         document.getElementById('pTitle').textContent = pm[0];
         document.getElementById('pSub').textContent = pm[1];
         const hubNav = renderHubTabs(d, sig);
+        if (!workbenchPages.ready(S.tab, root, hubNav)) return;
+        // Start reads only after the matching page is ready and still selected.
+        if (S.tab === 'goals' && !S.goals.data && !S.goals.loading && !S.goals.error)
+          loadGoalsSummary(S.goals.year);
+        if (S.tab === 'fbm_anomaly' && !S.fbm.data && !S.fbm.loading && !S.fbm.error) {
+          if (DATA.fbmAnomalies?.ok) S.fbm.data = DATA.fbmAnomalies;
+          else loadFbmAnomalies(false);
+        }
         let html = '';
         if (S.tab === 'today') html = rToday(d, sig);
         else if (S.tab === 'sku_desk') html = rSkuDesk(d, sig);

@@ -103,7 +103,8 @@
       return m ? m[1] : '';
     }
     function jsq(s) { return esc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")); }
-    function fM(v, sym) { const n = Number(v || 0); return (n < 0 ? '-' : '') + (sym || '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+    const moneyFormat = new Intl.NumberFormat('en-US', {minimumFractionDigits:2,maximumFractionDigits:2});
+    function fM(v, sym) { const n = Number(v || 0); return (n < 0 ? '-' : '') + (sym || '$') + moneyFormat.format(Math.abs(n)); }
     function fM0(v, sym) { const n = Number(v || 0); return (n < 0 ? '-' : '') + (sym || '$') + Math.round(Math.abs(n)).toLocaleString('en-US'); }
     function fP(v) { return (v == null || Number(v) >= 999) ? '0单' : Number(v).toFixed(1) + '%'; }
     function todayStr() { return (DATA && DATA.baseDate) ? DATA.baseDate : new Date().toISOString().slice(0, 10); }
@@ -290,7 +291,14 @@
     function getLP(p) { const k = p.store + '_' + p.site + '_' + p.asin; return S.ops.lp[k] || p.lp; }
     function lpDone(lp) { return (lp.mainImgOk ? 1 : 0) + (lp.galleryOk ? 1 : 0) + (lp.aplusOk ? 1 : 0) + (lp.videoOk ? 1 : 0) + (lp.seoOk ? 1 : 0); }
 
+    // All SKUs share the same 50 calendar labels, but never share stock values.
+    let pacingDate, pacingLabels;
     function calcPacing(p) {
+      const baseDate = todayStr();
+      if (pacingDate !== baseDate) {
+        pacingLabels = Array.from({length:50}, (_, i) => addDaysMD(i+1));
+        pacingDate = baseDate;
+      }
       const vel = S.velMode === 'd7' ? p.w.d7.vel : S.velMode === 'd14' ? p.w.d14.vel : S.velMode === 'd30' ? p.w.d30.vel : p.vel;
       const ships = (p.pc.ships || []).map(function (sh) {
         const td = S.ops.shipTd[sh.id] || sh.td || 30;
@@ -304,7 +312,7 @@
         const inc = inBy[day] || 0;
         st = st + inc - vel;
         if (vel > 0 && st <= 0 && fOut === null) fOut = day;
-        tl.push({ day: day, md: addDaysMD(day), stock: Math.max(0, Math.round(st)), inc: inc });
+        tl.push({ day: day, md: pacingLabels[day-1], stock: Math.max(0, Math.round(st)), inc: inc });
       }
       const nSh = ships[0] || null, etaD = nSh ? nSh.dEta : null, etaQ = nSh ? nSh.qty : 0, etaMD = nSh ? nSh.etaMD : '';
       const gap = Boolean(p.avail > 0 && vel > 0 && fOut !== null && etaD !== null && fOut < etaD);
@@ -853,3 +861,6 @@
       return 0;
     }
 
+    function hasSalesOrInbound(p) {
+      return Boolean((p.w && p.w.d30 && p.w.d30.vol > 0) || p.vel > 0 || p.inb > 0 || p.avail > 0);
+    }
