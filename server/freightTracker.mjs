@@ -32,6 +32,39 @@ export function saveFreightTracks(store) {
   fs.writeFileSync(FREIGHT_PATH, JSON.stringify(store, null, 2), 'utf-8');
 }
 
+const GENERIC_YT_BROKERS = new Set(['捷森美', '森德沃星', '连邦', '游美']);
+function isGenericBrokerName(s) {
+  return GENERIC_YT_BROKERS.has(String(s || '').trim());
+}
+
+export function normalizeChannelName(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s === '--' || s === '-') return '';
+  // Reject raw waybill / tracking numbers accidentally parsed into channel column
+  if (/^(?:999\d{7,}|NZ\d{6,}|\d{8,}|FBA[A-Z0-9]{6,})$/i.test(s)) return '';
+  if (/EXX美西/i.test(s)) return 'EXX美西';
+  if (/EXX美东/i.test(s)) return 'EXX美东';
+  if (/EXX/i.test(s)) return 'EXX快线';
+  if (/以星限时达|以星快船|以星/i.test(s)) return '以星限时达';
+  if (/美森正班快递/i.test(s)) return '美森正班快递';
+  if (/美森正班/i.test(s)) return '美森正班';
+  if (/美森加班/i.test(s)) return '美森加班';
+  if (/美森/i.test(s)) return '美森快船';
+  if (/合德极速达|合德/i.test(s)) return '合德极速达';
+  if (/长荣|EMC/i.test(s)) return '长荣快船';
+  if (/盐田/i.test(s)) return '盐田慢船';
+  if (/快铁/i.test(s)) return '加海快铁';
+  if (/加海|加拿大海运/i.test(s)) return '加海';
+  if (/空派|空运/i.test(s)) return '空派';
+  // Generic Yuntuo prefix/suffix cleanup: strip 华南美国海运卡派/快递 + trailing A1/B1
+  const cleaned = s
+    .replace(/^华[南东]?(?:美国|加拿大|北美)?(?:海运|空运)?(?:卡派|快递|专线)?/, '')
+    .replace(/快线(?=[A-Z]\d|$)/, '')
+    .replace(/[A-Z]\d+$/i, '')
+    .trim();
+  return cleaned || s;
+}
+
 function normalizeDateYmd(raw, refYear = new Date().getFullYear(), refMonth = new Date().getMonth() + 1) {
   const s = String(raw || '').trim();
   if (!s || s === '--' || s === '-') return '';
@@ -273,7 +306,7 @@ export function parseFreightText(rawText, hintCarrier = 'AUTO') {
         ? 'NZ'
         : (/^999/.test(waybillNo) ? 'YT' : (detected !== 'AUTO' ? detected : 'OTHER'));
 
-      const service = iService >= 0 ? String(cols[iService] || '').trim() : '';
+      const service = iService >= 0 ? normalizeChannelName(cols[iService]) : '';
       const destWh = (iWh >= 0 ? cleanWhCode(cols[iWh]) : '') || cleanWhCode(joinedRow);
       const country = iCountry >= 0 ? String(cols[iCountry] || '').trim() : '';
       const latestTrack = iTrack >= 0 ? String(cols[iTrack] || '').trim() : '';
@@ -424,11 +457,18 @@ export function applyFreightRecords(records = [], source = 'manual_paste') {
     const apptDateNorm = normalizeDateYmd(rawApptCand);
     const nextAppt = (!apptDateNorm || isPlausibleEdd(apptDateNorm, orderDate, nextDelivered)) ? rawApptCand : '';
 
+    const normNextSvc = normalizeChannelName(raw.service);
+    const normPrevSvc = normalizeChannelName(prev?.service);
+    // Preserve real Yuntuo 销售产品 short names (EXX美西/以星限时达/美森正班...) over generic broker codes (捷森美/森德沃星/连邦/游美)
+    const finalService = (normNextSvc && (!isGenericBrokerName(normNextSvc) || !normPrevSvc || isGenericBrokerName(normPrevSvc)))
+      ? normNextSvc
+      : (normPrevSvc || normNextSvc || '');
+
     store.tracks[fbaId] = {
       shipmentId: fbaId,
       carrier: String(raw.carrier || prev?.carrier || (/^NZ/i.test(raw.waybillNo || '') ? 'NZ' : 'YT')).toUpperCase(),
       waybillNo: String(raw.waybillNo || '').trim() || prev?.waybillNo || '',
-      service: String(raw.service || '').trim() || (isAuthoritative ? '' : (prev?.service || '')),
+      service: finalService,
       cabinetNo: String(raw.cabinetNo || '').trim() || prev?.cabinetNo || '',
       destWh: cleanWhCode(raw.destWh) || prev?.destWh || '',
       destCity: String(raw.destCity || '').trim() || prev?.destCity || '',
@@ -704,7 +744,7 @@ function parseYtApiItemToTrack(item, fbaId) {
     shipmentId: fbaId,
     carrier: 'YT',
     waybillNo: String(item.jobno || '').trim(),
-    service: String(item.categoryTypeName || '').trim(),
+    service: normalizeChannelName(item.saleProductName || item.salesProductName || item.productName || item.channelName || item.routeName || item.serviceName || item.categoryTypeName || ''),
     cabinetNo: String(item.cabinetNo || '').trim(),
     destCity: String(item.dest || '').trim(),
     status: latestStatus,
@@ -857,7 +897,7 @@ export function computeFreightChannelStats(freightTracks = {}, rawShipments = []
 
   for (const [id, tr] of Object.entries(freightTracks || {})) {
     if (!tr || tr.carrier !== 'YT') continue;
-    const ch = String(tr.service || '').trim() || '未分类渠道';
+    const ch = normalizeChannelName(tr.service) || '未分类渠道';
     const b = getBucket(ch);
     const lx = lxById.get(id) || null;
     const stU = String(lx?.shipment_status || '').toUpperCase();

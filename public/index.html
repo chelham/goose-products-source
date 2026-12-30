@@ -2066,6 +2066,148 @@
 
         // Tab body
         let bodyHtml = '';
+        const holidayEndMd = {
+          new_year: [1, 1], winter: [2, 15], valentine: [2, 14], st_patrick: [3, 17],
+          easter: [4, 5], spring: [5, 15], patriotic: [7, 4], summer: [8, 15],
+          back_to_school: [9, 1], fall: [11, 1], halloween: [10, 31], thanksgiving: [11, 26], christmas: [12, 25]
+        };
+        const buildHolidayAlert = function () {
+          const now = new Date();
+          const y = now.getFullYear();
+          const todayMs = Date.UTC(y, now.getMonth(), now.getDate());
+          const onHand = Number(p.avail || 0) + Number(p.fcRes || 0);
+          const cnTotal = ledRow ? (Number(ledRow.localTotal || 0) + Number(ledRow.waitQty || 0)) : 0;
+          const md = holidayEndMd[p.seasonId];
+          if (!md || p.seasonId === 'evergreen') {
+            const totInb = Number(p.inb || 0);
+            const min60 = Math.round(((onHand + totInb) / 60) * 100) / 100;
+            const tone = p.vel < min60 * 0.7 ? 'tag-wn' : 'tag-ok';
+            const lbl = p.vel < min60 * 0.7 ? '周转偏慢' : '四季周转健康';
+            return {
+              isEvergreen: true, tone: tone, lbl: lbl, minVelFull: min60,
+              shortTxt: '四季常青 · 按60天消化在库+在途需日销 ≥ ' + min60 + '/天（现 ' + p.vel + '/天）',
+              html: '<div class="card c-pad" style="border-left:3px solid var(--ac)">'
+                + '<div class="row-b" style="margin-bottom:6px"><b style="font-size:13px">库存警戒 · 四季常青 60 天周转反推</b><span class="tag ' + tone + '">' + lbl + '</span></div>'
+                + '<div class="g3 tnum">'
+                + '<div class="stat-box"><div class="l">在库 + 在途合计</div><div class="v">' + (onHand + totInb) + ' 件</div><div class="sub">可售' + p.avail + ' + 调拨' + (p.fcRes || 0) + ' + 在途' + totInb + '</div></div>'
+                + '<div class="stat-box"><div class="l">60天清仓最低日销</div><div class="v tt">' + min60 + ' 件/天</div><div class="sub">当前日销 ' + p.vel + ' 件/天</div></div>'
+                + '<div class="stat-box"><div class="l">预计可售天数 (DOS)</div><div class="v">' + (p.vel > 0 ? Math.round((onHand + totInb) / p.vel) + ' 天' : '—') + '</div><div class="sub">含国内/待到共 ' + (onHand + totInb + cnTotal) + ' 件</div></div>'
+                + '</div></div>'
+            };
+          }
+          let endMs = Date.UTC(y, md[0] - 1, md[1]);
+          if (endMs < todayMs - 3 * 86400000) endMs = Date.UTC(y + 1, md[0] - 1, md[1]);
+          const targetMs = endMs - 7 * 86400000; // Perfect state: sell out 7 days BEFORE holiday!
+          const daysToEnd = Math.max(1, Math.round((endMs - todayMs) / 86400000));
+          const daysLeft = Math.max(1, Math.round((targetMs - todayMs) / 86400000));
+          const fmtMD = function (ms) { const dt = new Date(ms); return String(dt.getUTCMonth() + 1).padStart(2, '0') + '/' + String(dt.getUTCDate()).padStart(2, '0'); };
+          const endMD = fmtMD(endMs), targetMD = fmtMD(targetMs);
+
+          // Group skuShips by arrival date relative to target sellout date
+          const sortedSh = skuShips.slice().sort(function (a, b) { return (a.dEta || 30) - (b.dEta || 30); });
+          const inbBeforeArr = [], inbLateArr = [];
+          let inbBefore = 0, inbLate = 0;
+          sortedSh.forEach(function (sh) {
+            const de = Math.max(0, Number(sh.dEta != null ? sh.dEta : 30));
+            const q = Number(sh.qty || sh.rem || 0);
+            if (q <= 0) return;
+            if (de < daysLeft) { inbBefore += q; inbBeforeArr.push({ dEta: de, etaDate: sh.etaDate || addDaysMD(de), qty: q, id: sh.id }); }
+            else { inbLate += q; inbLateArr.push({ dEta: de, etaDate: sh.etaDate || addDaysMD(de), qty: q, id: sh.id }); }
+          });
+
+          const totalBefore = onHand + inbBefore;
+          const minVelOnHand = Math.round((onHand / daysLeft) * 100) / 100;
+          const minVelFull = Math.round((totalBefore / daysLeft) * 100) / 100;
+          const minVelPipe = Math.round(((totalBefore + cnTotal) / daysLeft) * 100) / 100;
+          const estRem = Math.round(totalBefore - (p.vel || 0) * daysLeft);
+
+          // Stage-by-stage breakdown by arrival batches (merge same-week batches for readability)
+          const stages = [];
+          const firstEta = inbBeforeArr.length ? Math.max(0, inbBeforeArr[0].dEta) : daysLeft;
+          if (inbBeforeArr.length) {
+            if (firstEta >= 3) {
+              const s1Need = Math.round((onHand / firstEta) * 100) / 100;
+              stages.push({
+                lbl: '阶段1 · 今→首批到仓 (' + (inbBeforeArr[0].etaDate || '').slice(-5) + ' · ' + firstEta + '天)',
+                qty: onHand + ' 件 (现库)',
+                minV: s1Need,
+                note: p.vel > s1Need && onHand > 0 ? ('现速 ' + p.vel + '/d 会提前断档，可控速或 FBM 衔接') : ('现库够撑至首批入库')
+              });
+            }
+            // Group remaining arrivals by etaDate
+            const byDt = [];
+            inbBeforeArr.forEach(function (b) {
+              const last = byDt[byDt.length - 1];
+              if (last && Math.abs(b.dEta - last.dEta) <= 3) { last.qty += b.qty; }
+              else byDt.push({ dEta: b.dEta, etaDate: b.etaDate, qty: b.qty });
+            });
+            let cumArr = 0;
+            const stageBase = firstEta >= 3 ? 2 : 1;
+            byDt.forEach(function (b, idx) {
+              cumArr += b.qty;
+              const remDays = Math.max(1, daysLeft - Math.max(0, b.dEta));
+              const remStockAtArr = Math.max(0, Math.round(onHand - (p.vel || 0) * Math.max(0, b.dEta))) + cumArr;
+              const needV = Math.round((remStockAtArr / remDays) * 100) / 100;
+              const arrTag = b.dEta <= 2 ? '近期入库' : ((b.etaDate || '').slice(-5) + ' 入库');
+              stages.push({
+                lbl: '阶段' + (idx + stageBase) + ' · ' + arrTag + ' +' + b.qty + ' 件 (距清仓剩 ' + remDays + '天)',
+                qty: '累需清 ' + remStockAtArr + ' 件',
+                minV: needV,
+                note: (p.vel || 0) >= needV ? ('现速达标 ✓') : ('需提速 +' + Math.round((needV - (p.vel || 0)) * 100) / 100 + '/天')
+              });
+            });
+          } else {
+            stages.push({
+              lbl: '单阶段 · 今→节前一周 (' + targetMD + ' · 剩 ' + daysLeft + '天)',
+              qty: onHand + ' 件 (无节前在途)',
+              minV: minVelOnHand,
+              note: (p.vel || 0) >= minVelOnHand ? '现速可按期清完 ✓' : ('需提速 +' + Math.round((minVelOnHand - (p.vel || 0)) * 100) / 100 + '/天')
+            });
+          }
+
+          let tone = 'tag-ok', borderC = '#059669', bgC = '#F0FDF4', lbl = '完美清仓节奏';
+          let actionMsg = '按当前日销 ' + p.vel + ' 件，预计正好在节前 1 周 (' + targetMD + ') 左右售罄。';
+          if (inbLate > 0) {
+            tone = 'tag-dg'; borderC = '#DC2626'; bgC = '#FEF2F2'; lbl = '到仓过晚风险';
+            actionMsg = '有 ' + inbLate + ' 件在途预计晚于节前一周 (' + targetMD + ') 才到仓！节前有效库存 ' + totalBefore + ' 件需日销 ≥ ' + minVelFull + '/天。';
+          } else if ((p.vel || 0) < minVelFull * 0.85 && totalBefore > 0) {
+            tone = 'tag-dg'; borderC = '#DC2626'; bgC = '#FEF2F2'; lbl = '滞销警戒 · 需加速';
+            actionMsg = '当前日销 ' + p.vel + ' < 清仓最低线 ' + minVelFull + '/天，按现速到 ' + targetMD + ' 将积压约 ' + estRem + ' 件！建议加大推广/促销拉升至 ≥ ' + minVelFull + '/天。';
+          } else if ((p.vel || 0) < minVelFull && totalBefore > 0) {
+            tone = 'tag-wn'; borderC = '#D97706'; bgC = '#FFFBEB'; lbl = '略偏慢 · 需盯紧';
+            actionMsg = '距完美清仓差 ' + Math.round((minVelFull - (p.vel || 0)) * 100) / 100 + ' 件/天（预计余 ' + Math.max(0, estRem) + ' 件），小幅加预算即可清完。';
+          } else if ((p.vel || 0) > minVelFull * 1.35 && totalBefore > 0) {
+            const estDays = Math.round(totalBefore / Math.max(0.1, p.vel));
+            tone = 'tag-in'; borderC = '#2563EB'; bgC = '#EFF6FF'; lbl = '偏快 · 可提价保利';
+            actionMsg = '按现速 ' + p.vel + '/天 预计提前 ' + Math.max(1, daysLeft - estDays) + ' 天售罄，可小步提价吃更高毛利！';
+          }
+
+          const html = '<div class="card c-pad" style="border-left:4px solid ' + borderC + '">'
+            + '<div class="row-b" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">'
+            + '<div><b style="font-size:13px">库存警戒 · 节前一周完美清仓反推</b> <span class="sub">(' + esc(p.seasonName) + ' ' + endMD + ' 结束 · 目标清仓日 <b style="color:var(--ink)">' + targetMD + '</b> · 剩 <b>' + daysLeft + '</b> 天)</span></div>'
+            + '<span class="tag ' + tone + '" style="font-weight:700">' + lbl + '</span>'
+            + '</div>'
+            + '<div style="padding:7px 10px;border-radius:7px;background:' + bgC + ';font-size:12px;margin-bottom:9px;color:var(--ink)">' + esc(actionMsg) + '</div>'
+            + '<div class="g4 tnum" style="margin-bottom:9px">'
+            + '<div class="stat-box"><div class="l">仅清当前在库 (' + onHand + '件)</div><div class="v">' + minVelOnHand + '<span class="sub">/天</span></div><div class="sub">可售' + p.avail + ' + 调拨' + (p.fcRes || 0) + '</div></div>'
+            + '<div class="stat-box" style="border:1px solid ' + borderC + '"><div class="l">清在库+节前在途 (' + totalBefore + '件)</div><div class="v ' + ((p.vel || 0) < minVelFull ? 'td' : 'tok') + '">' + minVelFull + '<span class="sub">/天</span></div><div class="sub">当前实销 <b>' + (p.vel || 0) + '</b>/天</div></div>'
+            + '<div class="stat-box"><div class="l">含国内/待到全盘 (' + (totalBefore + cnTotal) + '件)</div><div class="v">' + minVelPipe + '<span class="sub">/天</span></div><div class="sub">国内+采购 +' + cnTotal + '件</div></div>'
+            + '<div class="stat-box"><div class="l">节前一周预计余货</div><div class="v ' + (estRem > 15 ? 'td' : 'tok') + '">' + (estRem > 0 ? ('+' + estRem) : estRem) + '<span class="sub"> 件</span></div><div class="sub">' + (inbLate > 0 ? ('<b class="td">过晚在途 ' + inbLate + ' 件</b>') : ('距节日剩 ' + daysToEnd + '天')) + '</div></div>'
+            + '</div>'
+            + '<div class="tw"><table class="ct"><thead><tr><th>分阶段节点（按货件预计到仓）</th><th style="text-align:right">待消化量</th><th style="text-align:right">最低日销</th><th>与现速对比</th></tr></thead><tbody>'
+            + stages.map(function (st) {
+              return '<tr><td style="font-size:11.5px"><b>' + esc(st.lbl) + '</b></td><td class="tnum" style="text-align:right;font-size:11.5px">' + esc(st.qty) + '</td><td class="tnum" style="text-align:right"><b class="' + ((p.vel || 0) < st.minV ? 'td' : 'tok') + '">' + st.minV + '/天</b></td><td class="sub" style="font-size:11.5px">' + esc(st.note) + '</td></tr>';
+            }).join('')
+            + '</tbody></table></div></div>';
+
+          return {
+            isEvergreen: false, tone: tone, lbl: lbl, minVelFull: minVelFull, daysLeft: daysLeft, targetMD: targetMD,
+            shortTxt: '节前一周(' + targetMD + ')清仓需日销 ≥ ' + minVelFull + '/天（现 ' + (p.vel || 0) + '/天 · ' + lbl + '）',
+            html: html
+          };
+        };
+        const holAlert = buildHolidayAlert();
+
         if (sd.tab === 'overview') {
           const g = p.grade || {};
           const sal7 = Number(p.w.d7 && p.w.d7.amt || 0) || (Number(p.w.d7 && p.w.d7.vol || 0) * Number(p.price || 0));
@@ -2098,16 +2240,17 @@
             + (g.advice ? ('<div class="sub" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);color:var(--ink2)">' + esc(g.advice) + '</div>') : '')
             + '</div>'
             + '<div class="g2">'
-            + '<div class="card c-pad"><div class="sub">库存与控速状态</div><div class="row-b" style="margin-top:4px"><b style="font-size:16px" class="tnum ' + (pc.gap ? 'td' : '') + '">' + esc(pc.plbl) + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'stock\';render()">看28天明细 →</button></div>'
-            + '<div class="sub" style="margin-top:4px">FBA可售 <b>' + p.avail + '</b> · 调拨 ' + (p.fcRes || 0) + ' · 在途 <b>' + p.inb + '</b>' + (pc.gap ? (' · <b class="td">建议控速 ≤ ' + pc.safeV + '/天</b>') : '') + '</div></div>'
-            + '<div class="card c-pad"><div class="sub">广告效率（20% TACoS 每日建议预算）</div><div class="row-b" style="margin-top:4px"><b style="font-size:16px" class="tnum ' + (sel.isAd ? 'td' : 'tok') + '">ACoS ' + (ao && ao.acos > 0 ? (ao.acos + '%') : '—') + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'ads\';render()">看 ' + skuAgs.length + ' 个广告组 →</button></div>'
+            + '<div class="card c-pad"><div class="sub">库存警戒 &amp; 节前清仓反推</div><div class="row-b" style="margin-top:4px"><b style="font-size:15px" class="tnum ' + (pc.gap ? 'td' : '') + '">' + esc(holAlert.lbl) + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'stock\';render()">看分阶段反推 →</button></div>'
+            + '<div class="sub" style="margin-top:4px">' + esc(holAlert.shortTxt) + '</div></div>'
+            + '<div class="card c-pad"><div class="sub">广告效率（20% TACoS 每日建议预算）</div><div class="row-b" style="margin-top:4px"><b style="font-size:15px" class="tnum ' + (sel.isAd ? 'td' : 'tok') + '">ACoS ' + (ao && ao.acos > 0 ? (ao.acos + '%') : '—') + '</b><button class="btn btn-sm btn-ghost" onclick="S.skuDesk.tab=\'ads\';render()">看 ' + skuAgs.length + ' 个广告组 →</button></div>'
             + '<div class="sub" style="margin-top:4px">20% TACoS 建议日花 <b class="' + (spnDay7 > bud20d7 && bud20d7 > 0 ? 'td' : 'tok') + '">' + fM(bud20d7, p.sym) + '/天</b>（近7d日均 ' + fM(spnDay7, p.sym) + '）· 盈亏线 ' + beAcos + '%</div></div>'
             + '</div>';
         } else if (sd.tab === 'stock') {
           const days28 = (pc.tl || []).slice(0, 28);
           const cnVal = ledRow ? ((ledRow.localTotal || 0) + ' / ' + (ledRow.waitQty || 0)) : '—';
           const cnSub = ledRow && ledRow.localLock > 0 ? ('含锁 ' + ledRow.localLock) : (ledRow ? (ledRow.warehouse || '国内仓') : '未匹配台账');
-          bodyHtml = '<div class="card c-pad">'
+          bodyHtml = holAlert.html
+            + '<div class="card c-pad">'
             + '<div class="g4 tnum" style="margin-bottom:10px">'
             + '<div class="stat-box"><div class="l">FBA 可售</div><div class="v">' + p.avail + '</div></div>'
             + '<div class="stat-box"><div class="l">FC 调拨/预留</div><div class="v">' + (p.fcRes || 0) + '</div></div>'
@@ -3132,32 +3275,142 @@
           : '')
         + '</div>';
 
+      if (S.adView === 'asin' || S.adView === 'roots') S.adView = 'desk';
+
       const subBar = skuSelectHtml + '<div class="row-b" style="gap:8px;flex-wrap:wrap"><div class="pills ad-views">'
         + '<button class="pill ' + (S.adView === 'desk' ? 'on-ac' : '') + '" onclick="S.adView=\'desk\';render()">今日行动台 <span class="pcnt">' + (bleedTerms.length + stockBrakes.length + scaleCamps.length) + '</span></button>'
         + '<button class="pill ' + (S.adView === 'exact_neg' ? 'on-ac' : '') + '" onclick="S.adView=\'exact_neg\';render()">精准否词 <span class="pcnt">' + enDataHitCnt + '</span></button>'
         + '<button class="pill ' + (S.adView === 'structure' ? 'on-ac' : '') + '" onclick="S.adView=\'structure\';render()">结构缺口体检 <span class="pcnt">' + (saWinners.length + saMissingCoreCnt) + '</span></button>'
         + '<button class="pill ' + (S.adView === 'cloud' ? 'on-ac' : '') + '" onclick="S.adView=\'cloud\';render()">出单词云 <span class="pcnt">' + (wc.queries || []).length + '</span></button>'
         + '<button class="pill ' + (S.adView === 'product' ? 'on-ac' : '') + '" onclick="S.adView=\'product\';render()">按产品调优 <span class="pcnt">' + abnAsinCnt + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'asin' ? 'on-ac' : '') + '" onclick="S.adView=\'asin\';render()">竞品 ASIN <span class="pcnt">' + asinTerms.length + '</span></button>'
-        + '<button class="pill ' + (S.adView === 'roots' ? 'on-ac' : '') + '" onclick="S.adView=\'roots\';render()">词根否词 <span class="pcnt">' + (selSkuObj ? byAsinList.reduce(function (s, a) { return s + (a.negRoots || []).length; }, 0) : sig.wasteRoots.length) + '</span></button>'
         + '<button class="pill ' + (S.adView === 'expand' ? 'on-ac' : '') + '" onclick="S.adView=\'expand\';render()">高转化拓词</button>'
         + '<button class="pill ' + (S.adView === 'campaigns' ? 'on-ac' : '') + '" onclick="S.adView=\'campaigns\';render()">全部活动 <span class="pcnt">' + activeCamps.length + '</span></button>'
         + '<button class="pill ' + (S.adView === 'track' ? 'on-ac' : '') + '" onclick="S.adView=\'track\';render()">7 天追踪 <span class="pcnt">' + snaps.length + '</span></button>'
         + '</div></div>';
 
-      // ==================== VIEW 0C: EXACT NEGATION MODULE (DATA-DRIVEN + SEASON/THEME PRESETS) ====================
+      // ==================== VIEW 0C: EXACT NEGATION (SKU-ATTRIBUTE AUTO-SCREENER + DATA THRESHOLD) ====================
       if (S.adView === 'exact_neg') {
-        const presets = d.ads.seasonNegPresets || {};
+        if (S.enTab === 'theme' || !S.enTab) S.enTab = 'attr';
         const enQ = (S.enQ || '').trim().toLowerCase();
-        const catMeta = {
-          ip: { lbl: '🎬 IP/卡通品牌', cls: 'tag-dg' },
-          diy: { lbl: '🧵 DIY/缝纫图纸', cls: 'tag-wn' },
-          season: { lbl: '🎄 跨季/宗教节日', cls: 'tag-dg' },
-          mismatch: { lbl: '🚫 品类/尺寸错配', cls: 'tag-in' },
-          custom: { lbl: '✨ 自定义否词', cls: 'tag-ac' },
+
+        // Build product lookup by model/asin for attribute extraction
+        const prodByModel = {};
+        const prodByAsin = {};
+        (d.products || []).forEach(function (p) {
+          const mk = extractModelKey(p.model || p.msku);
+          if (mk && !prodByModel[mk]) prodByModel[mk] = p;
+          if (p.asin && !prodByAsin[p.asin]) prodByAsin[p.asin] = p;
+        });
+        const selProd = selSkuObj
+          ? (prodByAsin[selSkuObj.primaryAsin] || prodByModel[selSkuObj.model || selSkuObj.key] || null)
+          : null;
+
+        // Rule-based SKU attribute screener (replicates Gemini irrelevant term filtering!)
+        const CLOTHING_RE = /\b(outfit|outfits|clothes|clothing|costume|costumes|dress|dresses|hat|hats|raincoat|robe|bathrobe|hoodie|suit|vest|scarf|sweater|shirt|jacket|apron|cape|coat|bow|bonnet|bandana|accessories|accessory|wear|apparel|fashion|bikini|swimsuit|pajama|tuxedo|skirt|pants|shorts|boots|shoes|glasses|sunglasses|umbrella|wig|tutu|poncho|overalls|jersey|uniform)\b/i;
+        const DIY_STORAGE_RE = /\b(sewing\s+patterns?|patterns?|crochet|crocheted|knit|knitting|knitted|storage|suitcase|closet|hanger|hangers|wardrobe|organizer|rack|stand|diy|template|pdf)\b/i;
+        const MINI_SIZE_RE = /\b(mini|miniature|desktop|desk|7\s*inch|8\s*inch|10\s*inch|12\s*inch|14\s*inch|15\s*inch|17\s*inch|small\s+goose|tiny)\b/i;
+        const ANIMALS = ['cow', 'duck', 'frog', 'pig', 'dog', 'cat', 'chicken', 'rooster', 'bunny', 'rabbit', 'gnome', 'skeleton', 'flamingo', 'deer', 'bear', 'turkey', 'bee', 'ladybug', 'butterfly'];
+        const STYLES = ['raincoat', 'bathrobe', 'robe', 'hoodie', 'police', 'cop', 'nurse', 'doctor', 'chef', 'cowboy', 'witch', 'santa', 'elf', 'reindeer', 'birthday', 'graduation', 'wedding', 'bride', 'bikini', 'swimsuit', 'pajama', 'tuxedo', 'baseball', 'football', 'golf', 'soccer', 'pirate', 'vampire', 'ghost', 'pumpkin', 'scarecrow', 'snowman', 'gardener', 'farmer', 'mermaid', 'princess', 'fairy', 'angel'];
+        const SEASONS_MAP = [
+          { id: 'christmas', re: /\b(christmas|xmas|santa|grinch|reindeer|gingerbread|nutcracker|elf)\b/i, lbl: '圣诞' },
+          { id: 'halloween', re: /\b(halloween|witch|spooky|ghost|skeleton|vampire|pumpkin|mummy)\b/i, lbl: '万圣节' },
+          { id: 'thanksgiving', re: /\b(thanksgiving|turkey|pilgrim)\b/i, lbl: '感恩节' },
+          { id: 'valentine', re: /\b(valentine|valentines|cupid|galentine)\b/i, lbl: '情人节' },
+          { id: 'st_patrick', re: /\b(st\.?\s*patrick|patricks|shamrock|leprechaun|irish|clover)\b/i, lbl: '圣帕特里克' },
+          { id: 'easter', re: /\b(easter|bunny|rabbit|easter\s+egg)\b/i, lbl: '复活节' },
+          { id: 'patriotic', re: /\b(4th\s+of\s+july|fourth\s+of\s+july|july\s+4|patriotic|independence\s+day|memorial\s+day|uncle\s+sam)\b/i, lbl: '独立日' },
+          { id: 'winter', re: /\b(winter|snowman|snowflake|puffer|ski)\b/i, lbl: '冬季' },
+          { id: 'fall', re: /\b(fall|autumn|harvest|maple|scarecrow)\b/i, lbl: '秋季' },
+          { id: 'summer', re: /\b(summer|beach|hawaiian|luau|bikini|swimsuit|pool|flamingo)\b/i, lbl: '夏季' },
+          { id: 'spring', re: /\b(spring|floral|tulip|daisy|gardener)\b/i, lbl: '春季' },
+        ];
+        const COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'pink', 'black', 'orange', 'white', 'brown'];
+
+        const evalAttrMismatch = function (t) {
+          const q = String(t.q || '').trim().toLowerCase();
+          if (!q || /^b0[a-z0-9]{8}$/i.test(q)) return null;
+          const p = selProd || prodByAsin[t.asin] || prodByModel[extractModelKey(t.msku || t.cn)] || null;
+          const titleL = String((p && p.title) || '').toLowerCase();
+          const sid = (p && p.seasonId) || t.sid || '';
+          const reasons = [];
+          let tier = 0;
+
+          if (/\b(goose|geese)\b/i.test(q) && !CLOTHING_RE.test(q)) {
+            reasons.push('鹅本体(非衣服)'); tier = 1;
+          }
+          if (!/\b(goose|geese|duck)\b/i.test(q) && /\b(decor|statue|ornament|yard|garden|lawn|figurine)\b/i.test(q)) {
+            reasons.push('泛庭院装饰'); tier = 1;
+          }
+          const diyM = q.match(DIY_STORAGE_RE);
+          if (diyM && titleL.indexOf(diyM[1].toLowerCase()) === -1) {
+            reasons.push('图纸/收纳:' + diyM[1]); tier = 1;
+          }
+          const szM = q.match(MINI_SIZE_RE);
+          if (szM && !/\b(mini|14|15|17|small)\b/i.test(titleL)) {
+            reasons.push('尺寸不符:' + szM[1]); tier = 1;
+          }
+          for (let i = 0; i < ANIMALS.length; i++) {
+            const an = ANIMALS[i];
+            if (new RegExp('\\b' + an + 's?\\b', 'i').test(q) && titleL.indexOf(an) === -1) {
+              reasons.push('错动物/角色:' + an); tier = 1; break;
+            }
+          }
+          if (sid) {
+            for (let i = 0; i < SEASONS_MAP.length; i++) {
+              const sm = SEASONS_MAP[i];
+              if (sm.id === sid) continue;
+              if (sm.re.test(q) && !sm.re.test(titleL)) {
+                reasons.push('节日冲突:' + sm.lbl); tier = 1; break;
+              }
+            }
+          }
+          if (titleL) {
+            for (let i = 0; i < STYLES.length; i++) {
+              const st = STYLES[i];
+              if (new RegExp('\\b' + st + 's?\\b', 'i').test(q) && titleL.indexOf(st) === -1) {
+                reasons.push('款式冲突:' + st); tier = 1; break;
+              }
+            }
+          }
+          if (!tier && titleL) {
+            for (let i = 0; i < COLORS.length; i++) {
+              const cl = COLORS[i];
+              if (new RegExp('\\b' + cl + '\\b', 'i').test(q) && titleL.indexOf(cl) === -1) {
+                reasons.push('颜色不符:' + cl); tier = 2; break;
+              }
+            }
+          }
+          if (!reasons.length) return null;
+          if ((t.ord || 0) >= 1 && tier === 1) tier = 2;
+          return { tier: tier, reasons: reasons };
         };
 
-        // 1) Data-driven Exact Negation list
+        const attrPool = exactNegAll.filter(function (t) {
+          if (!S.enShowNegged && t.alreadyNeg) return false;
+          if (!S.adShowPaused && t.cState && t.cState !== 'enabled') return false;
+          if (enQ && (t.q + ' ' + t.cn + ' ' + t.gn + ' ' + t.msku + ' ' + t.sName).toLowerCase().indexOf(enQ) === -1) return false;
+          return true;
+        });
+        const attrDefinite = [];
+        const attrSuspect = [];
+        attrPool.forEach(function (t, i) {
+          const res = evalAttrMismatch(t);
+          if (!res) return;
+          const row = Object.assign({}, t, { _k: 'ena_' + t.cid + '_' + t.agid + '_' + t.q + '_' + i, _tier: res.tier, _reasons: res.reasons });
+          if (res.tier === 1) attrDefinite.push(row);
+          else attrSuspect.push(row);
+        });
+        attrDefinite.sort(function (a, b) { return (b.spn || 0) - (a.spn || 0) || (b.cl || 0) - (a.cl || 0); });
+        attrSuspect.sort(function (a, b) { return (b.spn || 0) - (a.spn || 0) || (b.cl || 0) - (a.cl || 0); });
+
+        const uniqDefQueries = [];
+        const seenDefQ = {};
+        attrDefinite.forEach(function (r) {
+          const ql = String(r.q || '').trim().toLowerCase();
+          if (ql && !seenDefQ[ql]) { seenDefQ[ql] = 1; uniqDefQueries.push(r.q); }
+        });
+        window._attrDefPlaintext = uniqDefQueries.join('\n');
+
         const dataRows = exactNegAll.filter(function (t) {
           if (!S.enShowNegged && t.alreadyNeg) return false;
           if (!S.adShowPaused && t.cState && t.cState !== 'enabled') return false;
@@ -3171,43 +3424,7 @@
           return (S.enMetric === 'ctr' ? (b.ctr - a.ctr) : (b.cl - a.cl)) || b.spn - a.spn;
         });
 
-        // 2) Season/Holiday Thematic Exact Negation list — STRICTLY scoped to search terms run by SKUs of the selected theme!
-        const matchesThemeSku = function (t, seaId) {
-          if (Array.isArray(t.sids) && t.sids.length) return t.sids.indexOf(seaId) !== -1;
-          return t.sid === seaId;
-        };
-        const seaList = (d.seasons || []).filter(function (s) { return s.id !== 'evergreen'; });
-        const themeBaseTerms = exactNegAll.filter(function (t) {
-          if (!S.enShowNegged && t.alreadyNeg) return false;
-          if (!S.adShowPaused && t.cState && t.cState !== 'enabled') return false;
-          return true;
-        });
-        const themeHitCounts = {};
-        const themeScannedCounts = {};
-        seaList.forEach(function (s) {
-          let sc = 0, hc = 0;
-          themeBaseTerms.forEach(function (t) {
-            if (!matchesThemeSku(t, s.id)) return;
-            sc += 1;
-            if (evalClientThemeConflict(t.q, s.id, presets).conflict) hc += 1;
-          });
-          themeScannedCounts[s.id] = sc;
-          themeHitCounts[s.id] = hc;
-        });
-
-        const selSea = S.enSea || 'spring';
-        const selSeaScannedCnt = themeScannedCounts[selSea] || 0;
-        const themeRows = themeBaseTerms.reduce(function (acc, t, i) {
-          if (!matchesThemeSku(t, selSea)) return acc;
-          const ev = evalClientThemeConflict(t.q, selSea, presets);
-          if (!ev.conflict) return acc;
-          if (S.enCat !== 'all' && ev.cat !== S.enCat) return acc;
-          if (enQ && (t.q + ' ' + t.cn + ' ' + t.msku + ' ' + ev.hits.join(' ')).toLowerCase().indexOf(enQ) === -1) return acc;
-          acc.push(Object.assign({}, t, { _k: 'ent_' + selSea + '_' + t.cid + '_' + t.agid + '_' + t.q + '_' + i, _cat: ev.cat, _hits: ev.hits }));
-          return acc;
-        }, []).sort(function (a, b) { return b.spn - a.spn || b.cl - a.cl || b.impr - a.impr; });
-
-        const curRows = S.enTab === 'theme' ? themeRows : dataRows;
+        const curRows = S.enTab === 'data' ? dataRows : attrDefinite;
         curRows.forEach(function (r) { if (S.enPick[r._k] === undefined && !r.alreadyNeg) S.enPick[r._k] = true; });
         window._enRows = curRows;
         const pickedCnt = curRows.filter(function (r) { return S.enPick[r._k]; }).length;
@@ -3215,26 +3432,26 @@
 
         const enTop = '<div class="card c-pad" style="display:flex;flex-direction:column;gap:10px">'
           + '<div class="row-b" style="flex-wrap:wrap;gap:8px"><div class="row-w" style="gap:8px">'
-          + '<div class="seg" style="width:340px">'
-          + '<button class="seg-b ' + (S.enTab === 'data' ? 'on' : '') + '" onclick="S.enTab=\'data\';render()">📊 数据精准否词 (' + dataRows.length + ')</button>'
-          + '<button class="seg-b ' + (S.enTab === 'theme' ? 'on' : '') + '" onclick="S.enTab=\'theme\';render()">🏷️ 季节主题前置否词 (' + themeRows.length + ')</button>'
+          + '<div class="seg" style="width:360px">'
+          + '<button class="seg-b ' + (S.enTab === 'attr' ? 'on' : '') + '" onclick="S.enTab=\'attr\';render()">按产品属性筛无关词 (' + uniqDefQueries.length + ')</button>'
+          + '<button class="seg-b ' + (S.enTab === 'data' ? 'on' : '') + '" onclick="S.enTab=\'data\';render()">数据阈值精准否词 (' + dataRows.length + ')</button>'
           + '</div>'
-          + '<span class="sub">搜索词基于 <b>' + wLbl + '</b> 实测报表 · 已按负责人(' + esc(S.owner === 'all' ? '全部' : S.owner) + ')' + (selSkuObj ? (' / SKU ' + esc(selSkuObj.key)) : '') + '过滤</span>'
+          + '<span class="sub">基于 <b>' + wLbl + '</b> 实跑搜索词 · ' + (selProd ? ('已按 <b>' + esc(selSkuObj.key) + '</b> 标题属性自动比对') : '在上方点选单个 SKU 可按该品属性精准筛词') + '</span>'
           + '</div>'
           + '<div class="row-w" style="gap:6px">'
           + '<label class="sub row-w" style="cursor:pointer"><input type="checkbox" ' + (S.enShowNegged ? 'checked' : '') + ' onchange="S.enShowNegged=this.checked;render()"/> 含后台已否</label>'
-          + '<input data-fk="en_q" class="ctl" style="width:165px;padding:4px 8px" value="' + esc(S.enQ) + '" oninput="onSearchInp(function(){S.enQ=event.target.value})" oncompositionend="window._ime=false;S.enQ=this.value;render()" placeholder="搜搜索词/活动/款号..." />'
+          + '<input data-fk="en_q" class="ctl" style="width:155px;padding:4px 8px" value="' + esc(S.enQ) + '" oninput="onSearchInp(function(){S.enQ=event.target.value})" oncompositionend="window._ime=false;S.enQ=this.value;render()" placeholder="搜搜索词/活动..." />'
           + '<button class="btn btn-sm" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=true});render()">全选</button>'
           + '<button class="btn btn-sm btn-ghost" onclick="(window._enRows||[]).forEach(function(r){S.enPick[r._k]=false});render()">清空</button>'
-          + '<button class="btn btn-sm btn-soft" onclick="copyExactNegPicked()">📋 复制精准否词 (' + pickedCnt + ')</button>'
-          + '<button class="btn btn-sm btn-dg" ' + (pickedCnt === 0 ? 'disabled' : '') + ' onclick="exportExactNegBulk()">⬇ 导出 Negative Exact Bulk (' + pickedCnt + ')</button>'
+          + '<button class="btn btn-sm btn-soft" onclick="copyExactNegPicked()">复制已选 (' + pickedCnt + ')</button>'
+          + '<button class="btn btn-sm btn-dg" ' + (pickedCnt === 0 ? 'disabled' : '') + ' onclick="exportExactNegBulk()">导出 Bulk (' + pickedCnt + ')</button>'
           + '</div></div>';
 
         let filterBox = '';
         if (S.enTab === 'data') {
           filterBox = '<div class="row-b" style="padding-top:8px;border-top:1px dashed var(--line);flex-wrap:wrap;gap:8px">'
             + '<div class="row-w" style="gap:8px;flex-wrap:wrap">'
-            + '<span class="b" style="font-size:12px">⚙️ 精准否词数据阈值：</span>'
+            + '<span class="b" style="font-size:12px">精准否词数据阈值：</span>'
             + '<div class="seg" style="width:210px">'
             + '<button class="seg-b ' + (S.enMetric === 'clicks' ? 'on' : '') + '" onclick="S.enMetric=\'clicks\';render()">点击量 &gt; 阈值</button>'
             + '<button class="seg-b ' + (S.enMetric === 'ctr' ? 'on' : '') + '" onclick="S.enMetric=\'ctr\';render()">点击率 CTR &gt; %</button>'
@@ -3246,58 +3463,49 @@
             + '</div>'
             + '<div class="sub">命中 <b class="td tnum">' + dataRows.length + '</b> 条高点低转词 · 累计消耗 <b class="td tnum">' + fM(curSpendSum, d.sym) + '</b></div></div>';
         } else {
-          const curPr = presets[selSea] || presets.spring || { ip: [], diy: [], religion: [], crossSeason: [], mismatch: [] };
-          const curCustom = (S.enCustomWords && S.enCustomWords[selSea]) || [];
-          const selSeaName = (seaList.find(function (x) { return x.id === selSea; }) || { name: selSea }).name;
-          const seaPills = '<div class="pills">'
-            + seaList.map(function (s) {
-              const hc = themeHitCounts[s.id] || 0;
-              const sc = themeScannedCounts[s.id] || 0;
-              return '<button class="pill ' + (selSea === s.id ? 'on-ac' : '') + '" onclick="S.enSea=\'' + s.id + '\';render()" title="该主题 SKU 广告共跑出 ' + sc + ' 条搜索词，命中 ' + hc + ' 条待否">' + esc(s.name) + (hc > 0 ? (' <span class="pcnt" style="background:#FEE2E2;color:#B91C1C">' + hc + '</span>') : (sc > 0 ? (' <span class="pcnt">' + sc + '词</span>') : '')) + '</button>';
-            }).join('') + '</div>';
-          const catPills = '<div class="row-b" style="flex-wrap:wrap;gap:8px"><div class="pills">'
-            + '<button class="pill ' + (S.enCat === 'all' ? 'on' : '') + '" onclick="S.enCat=\'all\';render()">全部不相关</button>'
-            + '<button class="pill ' + (S.enCat === 'ip' ? 'on-dg' : '') + '" onclick="S.enCat=\'ip\';render()">🎬 IP/卡通品牌 (disney/dr seuss...)</button>'
-            + '<button class="pill ' + (S.enCat === 'diy' ? 'on-ac' : '') + '" onclick="S.enCat=\'diy\';render()">🧵 DIY/图纸 (sewing patterns...)</button>'
-            + '<button class="pill ' + (S.enCat === 'season' ? 'on-dg' : '') + '" onclick="S.enCat=\'season\';render()">🎄 跨季/宗教节日 (hanukkah/mrs claus...)</button>'
-            + '<button class="pill ' + (S.enCat === 'mismatch' ? 'on' : '') + '" onclick="S.enCat=\'mismatch\';render()">🚫 品类/尺寸错配</button>'
-            + '</div>'
-            + '<span class="tag tag-ac" style="font-size:11.5px;padding:4px 9px">🎯 仅看「' + esc(selSeaName) + '」SKU 广告实跑搜索词（共 ' + selSeaScannedCnt + ' 条 · 命中 ' + themeRows.length + ' 条）</span></div>';
-          const ruleSummary = '<div style="padding:8px 10px;border-radius:8px;background:var(--subtle);border:1px solid var(--line);font-size:11.5px;display:flex;flex-direction:column;gap:6px">'
-            + '<div class="row-b" style="flex-wrap:wrap;gap:6px"><span><b>🛡️ 当前前置规则（' + esc(selSeaName) + ' · 仅匹配本主题 SKU 广告词）：</b>'
-            + 'IP品牌 ' + (curPr.ip || []).length + ' 词 · DIY图纸 ' + (curPr.diy || []).length + ' 词 · 宗教/跨季 ' + ((curPr.religion || []).length + (curPr.crossSeason || []).length) + ' 词 · 品类错配 ' + (curPr.mismatch || []).length + ' 词</span>'
-            + '<div class="row-w" style="gap:4px"><input id="enCustomInp" class="ctl" style="width:220px;padding:3px 7px;font-size:11.5px" placeholder="补充本季否词，逗号隔开如: easter, grinch..." onkeydown="if(event.key===\'Enter\')addCustomNegWords(\'' + selSea + '\')" /><button class="btn btn-sm btn-p" onclick="addCustomNegWords(\'' + selSea + '\')">+ 加入前置词</button></div></div>'
-            + (curCustom.length ? ('<div class="row-w" style="gap:5px;flex-wrap:wrap"><span class="sub">✨ 自定义规则：</span>' + curCustom.map(function (w) { return '<span class="tag tag-ac" style="cursor:pointer" title="点击删除" onclick="removeCustomNegWord(\'' + selSea + '\',\'' + jsq(w) + '\')">' + esc(w) + ' ✕</span>'; }).join('') + '</div>') : '')
+          filterBox = '<div style="padding-top:8px;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:8px">'
+            + (selProd ? ('<div class="sub">当前比对基准：<b>' + esc(selProd.msku) + '</b> · ' + esc(selProd.seasonName) + ' · <span style="color:var(--ink2)">' + esc((selProd.title || '').slice(0, 110)) + '</span></div>') : '')
+            + (uniqDefQueries.length
+              ? ('<div style="background:#0F172A;color:#E2E8F0;border-radius:10px;padding:12px 14px">'
+                + '<div class="row-b" style="margin-bottom:8px"><span style="font-size:12px;font-weight:700;color:#fff">1. 明确无关词（直接复制，领星勾选精确否定 · 去重共 ' + uniqDefQueries.length + ' 词 · 累计浪费 ' + fM(curSpendSum, d.sym) + '）</span>'
+                + '<button class="btn btn-sm" style="background:#1E293B;color:#fff;border-color:#334155" onclick="copyTxt(window._attrDefPlaintext,\'明确无关词(' + uniqDefQueries.length + ')\')">一键复制纯文本</button></div>'
+                + '<pre style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.65;max-height:185px;overflow-y:auto;white-space:pre-wrap;color:#CBD5E1">' + esc(window._attrDefPlaintext) + '</pre></div>')
+              : '<div class="sub">当前筛选下暂未发现明确属性冲突的 0 单无关搜索词（已扫描 ' + attrPool.length + ' 条实跑搜索词）</div>')
             + '</div>';
-          filterBox = '<div style="padding-top:8px;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:8px">' + seaPills + catPills + ruleSummary + '</div>';
         }
 
-        const enTable = '<div class="card" style="overflow:hidden"><div class="c-head">'
-          + '<h2>' + (S.enTab === 'theme' ? '🏷️ 本主题 SKU 广告不相关词 · 精准否词清单（可直接批量加 G 精准否定）' : '📊 高点击低转化 · 精准否词清单') + '（共 ' + curRows.length + ' 条 · 累计花费 ' + fM(curSpendSum, d.sym) + '）</h2>'
-          + '<span class="sub">导出格式严格为 Amazon SP Bulk 「Negative Exact」</span></div>'
-          + '<div class="tw" style="max-height:60vh"><table class="ct"><thead><tr>'
-          + '<th style="width:32px">选</th><th>用户搜索词（精准否定目标）</th>'
-          + (S.enTab === 'theme' ? '<th>命中不相关分类 &amp; 触发词</th>' : '<th>曝光 / 点击 / CTR</th>')
-          + '<th>单量 / 转化率 CVR</th><th>花费 / CPC / ACoS</th><th>所属活动 / 广告组 / 店铺</th><th>快捷操作</th></tr></thead><tbody>'
-          + (curRows.slice(0, 150).map(function (t) {
+        const enTable = '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr>'
+          + '<th style="width:32px">选</th><th>待精准否定搜索词</th><th>' + (S.enTab === 'attr' ? '属性冲突原因' : '点击 / CTR') + '</th><th>转化率 / 订单</th><th>' + wLbl + '花费 / CPC</th><th>来源活动 / 广告组</th><th style="width:68px">操作</th>'
+          + '</tr></thead><tbody>'
+          + (curRows.slice(0, 120).map(function (t) {
             const on = Boolean(S.enPick[t._k]);
             const shB = t.store === 'InGozen' ? '<span class="tag tag-in" style="margin-right:3px">IG</span>' : '';
-            const cm = S.enTab === 'theme' ? (catMeta[t._cat] || { lbl: '不相关', cls: 'tag-dg' }) : null;
             return '<tr style="' + (t.alreadyNeg ? 'opacity:.52' : '') + '">'
               + '<td><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="S.enPick[\'' + jsq(t._k) + '\']=this.checked;render()"/></td>'
-              + '<td><div class="b" style="font-size:12.5px">' + shB + esc(t.q) + (t.alreadyNeg ? ' <span class="tag tag-n">后台已否</span>' : ' <span class="tag" style="background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;font-size:10px">G 精准否定</span>') + '</div>'
+              + '<td><div class="b" style="font-size:12.5px">' + shB + esc(t.q) + (t.alreadyNeg ? ' <span class="tag tag-n">后台已否</span>' : '') + '</div>'
               + '<div class="sub">' + esc((t.msku || t.sName) + (t.owner ? (' · ' + t.owner) : '')) + '</div></td>'
-              + (S.enTab === 'theme'
-                ? ('<td><span class="tag ' + cm.cls + '">' + cm.lbl + '</span><div class="sub" style="margin-top:3px">命中：<b>' + esc((t._hits || []).join(' / ')) + '</b></div></td>')
+              + (S.enTab === 'attr'
+                ? ('<td>' + (t._reasons || []).map(function (rs) { return '<span class="tag tag-dg" style="margin-right:4px">' + esc(rs) + '</span>'; }).join('') + '</td>')
                 : ('<td class="tnum"><b class="' + (S.enMetric === 'clicks' ? 'td' : '') + '">' + t.cl + ' 点击</b> · <b class="' + (S.enMetric === 'ctr' ? 'td' : '') + '">CTR ' + t.ctr + '%</b><div class="sub">曝光 ' + (t.impr || 0).toLocaleString('en-US') + '</div></td>'))
-              + '<td class="tnum"><b class="' + (t.cvr < S.enMaxCvr ? 'td' : 'tok') + '">' + t.cvr + '%</b><div class="sub">' + t.ord + ' 单' + (S.enTab === 'theme' ? (' · ' + t.cl + '点 / CTR ' + t.ctr + '%') : '') + '</div></td>'
-              + '<td class="tnum"><b class="td">' + fM(t.spn, t.sym || d.sym) + '</b><div class="sub">CPC ' + fM(t.cpc, t.sym || d.sym) + ' · ACoS ' + fP(t.acos) + '</div></td>'
+              + '<td class="tnum"><b class="' + (t.cvr < S.enMaxCvr ? 'td' : 'tok') + '">' + t.cvr + '%</b><div class="sub">' + t.ord + ' 单 · ' + t.cl + '点</div></td>'
+              + '<td class="tnum"><b class="td">' + fM(t.spn, t.sym || d.sym) + '</b><div class="sub">CPC ' + fM(t.cpc, t.sym || d.sym) + '</div></td>'
               + '<td style="max-width:210px"><div class="b" style="font-size:11.5px">' + esc(t.cn) + '</div><div class="sub">' + esc(t.gn + ' · ' + t.site) + '</div></td>'
-              + '<td><button class="btn btn-sm btn-ghost" onclick="copyTxt(\'' + jsq(t.q) + '\',\'精准否词\')">📋 复制</button></td></tr>';
-          }).join('') || '<tr><td colspan="7" class="empty"><b>🎉 ' + (S.enTab === 'theme' ? ('本主题 SKU 广告实跑搜索词（共 ' + selSeaScannedCnt + ' 条）暂未命中不相关否词') : '当前条件下暂无需要精准否定的搜索词') + '</b>' + (S.enTab === 'theme' ? '可切到带红色角标的主题，或在上方补充自定义否词规则' : '可放宽上方点击/转化率阈值查看') + '</td></tr>')
+              + '<td><button class="btn btn-sm btn-ghost" onclick="copyTxt(\'' + jsq(t.q) + '\',\'精准否词\')">复制</button></td></tr>';
+          }).join('') || '<tr><td colspan="7" class="empty"><b>当前条件下暂无需要精准否定的搜索词</b>' + (S.enTab === 'attr' ? '可切换近30天或选择其他 SKU 检查' : '可放宽上方点击/转化率阈值查看') + '</td></tr>')
           + '</tbody></table></div></div>';
 
-        return '<div class="stack">' + subBar + enTop + filterBox + '</div>' + enTable + '</div>';
+        const suspectHtml = (S.enTab === 'attr' && attrSuspect.length)
+          ? ('<div class="card" style="overflow:hidden"><div class="c-head"><h2>2. 疑似冲突词 · 人工复核区 (' + attrSuspect.length + ' 条 · 含颜色不符或曾出单冲突词，未混入上方一键否词)</h2></div>'
+            + '<div class="tw"><table class="ct"><thead><tr><th>搜索词</th><th>疑似原因</th><th>点击 / 订单 / 花费</th><th>来源活动</th><th style="width:68px">操作</th></tr></thead><tbody>'
+            + attrSuspect.slice(0, 40).map(function (t) {
+              return '<tr><td><b>' + esc(t.q) + '</b></td><td>' + (t._reasons || []).map(function (rs) { return '<span class="tag tag-wn" style="margin-right:4px">' + esc(rs) + '</span>'; }).join('') + '</td>'
+                + '<td class="tnum">' + t.cl + '点 · <b>' + t.ord + '单</b> · ' + fM(t.spn, t.sym || d.sym) + '</td>'
+                + '<td class="sub">' + esc(t.cn) + '</td>'
+                + '<td><button class="btn btn-sm btn-ghost" onclick="copyTxt(\'' + jsq(t.q) + '\',\'搜索词\')">复制</button></td></tr>';
+            }).join('') + '</tbody></table></div></div>')
+          : '';
+
+        return '<div class="stack">' + subBar + enTop + filterBox + '</div>' + enTable + suspectHtml + '</div>';
       }
 
       // ==================== VIEW 0B: AD STRUCTURE GAP AUDIT & OVER-BUDGET WINNERS ====================
@@ -4032,24 +4240,204 @@
           + (!sel.isEvergreen ? '<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)"><div class="row-b" style="margin-bottom:8px"><span class="b">🛡️ 前置互斥季节词根</span><button class="btn btn-sm btn-ghost" onclick="pickAllPre(\'' + sel.seasonId + '\')">全选互斥词根</button></div><div class="row-w" style="gap:7px">' + sel.presetConflictRoots.map(function (r) { const on = Boolean(picked[r.root]); return '<span class="rchip ' + (on ? 'sel-pre' : '') + '" onclick="togRoot(\'' + sel.seasonId + '\',\'' + jsq(r.root) + '\')">' + (on ? '✓ ' : '+ ') + esc(r.root) + ' <span class="rc-s">' + esc(r.fromSeason) + '</span></span>'; }).join('') + '</div></div>' : '') + '</div></div>';
       }
 
-      // ==================== VIEW 6: HIGH-CVR EXPANSION ====================
+      // ==================== VIEW 6: HIGH-CVR EXPANSION (v6.2 STRATEGY-ALIGNED) ====================
       if (S.adView === 'expand') {
-        const expMatchSku = function (t) {
+        const expBucket = (S.expKind === 'exact' || S.expKind === 'lt') ? 'exact' : (S.expKind === 'asin' ? 'asin' : 'jianlou');
+        const expScope = selSkuObj ? (S.expScope || 'sku') : 'all';
+        const isEvergreenSku = selSkuObj && (selSkuObj.sid === 'evergreen' || /四季/.test(selSkuObj.sName || ''));
+        const isAsinQ = function (q) { return /^b0[a-z0-9]{8}$/i.test(String(q || '').trim()); };
+        const isJianlouHead = function (q) {
+          const s = String(q || '').toLowerCase().trim();
+          const wc = s.split(/\s+/).filter(Boolean).length;
+          if (wc <= 3) return true;
+          return /^(porch|concrete|cement|lawn|yard|outdoor|funny|cute|large|23\s*inch|23in)?\s*(porch\s+)?(goose|geese)\s+(outfit|outfits|clothes|costume|costumes|clothing|accessories|dress|dresses|decor)$/.test(s);
+        };
+        const agg = {};
+        const addExpRow = function (qRaw, patch) {
+          const q = String(qRaw || '').trim();
+          if (!q) return;
+          const ql = q.toLowerCase();
+          if (!agg[ql]) {
+            agg[ql] = {
+              query: q,
+              wordCount: q.split(/\s+/).filter(Boolean).length,
+              orders: 0, sales: 0, spn: 0, cl: 0,
+              alreadyExact: false,
+              hitModels: [],
+              seasonId: patch.seasonId || '',
+              seasonName: patch.seasonName || '通用',
+              site: patch.site || 'US',
+              currency: patch.currency || (patch.site === 'CA' ? 'CAD' : 'USD'),
+              principal: patch.principal || '',
+              fromLive: false,
+            };
+          }
+          const e = agg[ql];
+          if (patch.fromLive) {
+            e.orders += (patch.orders || 0);
+            e.sales += (patch.sales || 0);
+            e.spn += (patch.spn || 0);
+            e.cl += (patch.cl || 0);
+            e.fromLive = true;
+          } else if (!e.fromLive && e.orders === 0) {
+            e.orders = patch.orders || 0;
+            e.sales = patch.sales || 0;
+            e.spn = patch.spn || 0;
+            e.cl = patch.cl || 0;
+          }
+          if (patch.alreadyExact) e.alreadyExact = true;
+          if (patch.seasonName && e.seasonName === '通用') e.seasonName = patch.seasonName;
+          if (patch.seasonId && !e.seasonId) e.seasonId = patch.seasonId;
+          (patch.hitModels || []).forEach(function (m) {
+            const mu = String(m || '').toUpperCase();
+            if (mu && e.hitModels.indexOf(mu) === -1 && e.hitModels.length < 8) e.hitModels.push(mu);
+          });
+        };
+
+        // 1) Live window converting terms (primary source)
+        const liveConv = (curWinTp.convTerms || []).filter(function (t) {
+          if (!shopOk(t.store)) return false;
+          if ((t.ord || 0) < 1) return false;
+          if (!selSkuObj) return true;
+          if (expScope === 'sku') return termOkSku(t);
+          return (t.sid && selSkuObj.sid && t.sid === selSkuObj.sid) || termOkSku(t);
+        });
+        liveConv.forEach(function (t) {
+          addExpRow(t.q, {
+            orders: t.ord || 0, sales: t.sales || 0, spn: t.spn || 0, cl: t.cl || 0,
+            alreadyExact: Boolean(t.alreadyExact),
+            hitModels: t.model ? [t.model] : [],
+            seasonId: t.sid || '', seasonName: t.sName || '通用',
+            site: t.site || (t.currency === 'CAD' ? 'CA' : 'US'),
+            currency: t.currency || (t.site === 'CA' ? 'CAD' : 'USD'),
+            principal: t.owner || '',
+            fromLive: true,
+          });
+        });
+
+        // 2) Live converting ASIN terms (for ASIN detail-page targeting bucket)
+        const liveAsinConv = (curWinTp.asinTerms || []).filter(function (t) {
+          if (!shopOk(t.store)) return false;
+          if ((t.ord || 0) < 1) return false;
+          if (!selSkuObj) return true;
+          if (expScope === 'sku') return termOkSku(t);
+          return (t.sid && selSkuObj.sid && t.sid === selSkuObj.sid) || termOkSku(t);
+        });
+        liveAsinConv.forEach(function (t) {
+          addExpRow(t.q, {
+            orders: t.ord || 0, sales: t.sales || 0, spn: t.spn || 0, cl: t.cl || 0,
+            alreadyExact: Boolean(t.alreadyExact),
+            hitModels: t.model ? [t.model] : [],
+            seasonId: t.sid || '', seasonName: t.sName || '通用',
+            site: t.site || (t.currency === 'CAD' ? 'CA' : 'US'),
+            currency: t.currency || (t.site === 'CA' ? 'CAD' : 'USD'),
+            principal: t.owner || '',
+            fromLive: true,
+          });
+        });
+
+        // 3) Supplement from 30d precomputed d.ads.exp pool if missing in current window
+        const expMatchSkuOrSea = function (t) {
           if (!selSkuObj) return true;
           const hms = (t.hitModels || []).map(function (m) { return String(m || '').toUpperCase(); });
-          if (selSkuObj.model && hms.indexOf(selSkuObj.model) !== -1) return true;
-          if (selSkuObj.key && hms.indexOf(selSkuObj.key) !== -1) return true;
-          return false;
+          const directHit = (selSkuObj.model && hms.indexOf(selSkuObj.model) !== -1) || (selSkuObj.key && hms.indexOf(selSkuObj.key) !== -1);
+          if (expScope === 'sku') return directHit;
+          return directHit || (t.seasonId && selSkuObj.sid && t.seasonId === selSkuObj.sid);
         };
-        const headPool = (d.ads.exp.head || []).filter(expMatchSku);
-        const ltPool = (d.ads.exp.lt || []).filter(expMatchSku);
-        const pool = S.expKind === 'head' ? headPool : ltPool;
-        const fil = pool.filter(function (t) { return (selSkuObj || S.expSea === 'all' || t.seasonId === S.expSea) && (!S.expOnlyNew || !t.alreadyExact); });
+        (d.ads.exp.head || []).concat(d.ads.exp.lt || []).filter(expMatchSkuOrSea).forEach(function (t) {
+          const estSales = (t.orders || 0) * 16;
+          const estSpn = (t.acos && estSales) ? +(estSales * t.acos / 100).toFixed(2) : 0;
+          addExpRow(t.query, {
+            orders: t.orders || 0,
+            sales: estSales,
+            spn: estSpn,
+            cl: (t.cvr > 0 && t.orders > 0) ? Math.round(t.orders * 100 / t.cvr) : 0,
+            alreadyExact: Boolean(t.alreadyExact),
+            hitModels: t.hitModels || [],
+            seasonId: t.seasonId || '', seasonName: t.seasonName || '通用',
+            site: t.site || 'US', currency: t.currency || 'USD',
+            principal: t.principal || '',
+            fromLive: false,
+          });
+        });
+
+        const allExp = Object.keys(agg).map(function (k) {
+          const e = agg[k];
+          const acos = e.sales > 0 ? +(e.spn / e.sales * 100).toFixed(1) : 0;
+          const cvr = e.cl > 0 ? +(e.orders / e.cl * 100).toFixed(1) : 0;
+          const cpc = e.cl > 0 ? +(e.spn / e.cl).toFixed(2) : 0;
+          const bucket = isAsinQ(e.query) ? 'asin' : (isJianlouHead(e.query) ? 'jianlou' : 'exact');
+          let suggestedBid = 0.25;
+          let matchLbl = '精准 EX';
+          let playNote = '';
+          if (bucket === 'jianlou') {
+            suggestedBid = Math.max(0.18, Math.min(0.25, +(cpc > 0 ? Math.min(cpc, 0.25) : 0.22).toFixed(2)));
+            matchLbl = '低价捡漏(广泛/词组)';
+            playNote = cpc > 0.28 ? ('现CPC $' + cpc.toFixed(2) + '偏高，压至≤$0.25捡漏') : '控低价稳吃大词流量';
+          } else if (bucket === 'asin') {
+            suggestedBid = Math.max(0.18, Math.min(0.32, +(cpc > 0 ? Math.min(cpc * 0.9, 0.30) : 0.24).toFixed(2)));
+            matchLbl = '商品定投 PT';
+            playNote = acos > 0 && acos <= 25 ? '低ACoS优质竞品，蹭详情页' : '低价测试竞品详情页流量';
+          } else {
+            suggestedBid = Math.max(0.22, Math.min(0.55, +(cpc > 0 ? cpc * 0.95 : 0.35).toFixed(2)));
+            matchLbl = isEvergreenSku ? '小额精准测试' : '精准收割 EX';
+            playNote = isEvergreenSku
+              ? (e.orders >= 2 && (acos === 0 || acos <= 25) ? '四季款达标词，可小额开精准' : '四季款慎高价开精准，建议先放捡漏')
+              : (e.orders >= 2 ? '旺季核心转化词，建精准组+TOS' : '单量尚少，继续观察或低价精准');
+          }
+          return Object.assign({}, e, {
+            acos: acos, cvr: cvr, cpc: cpc, bucket: bucket,
+            suggestedBid: suggestedBid, matchLbl: matchLbl, playNote: playNote,
+          });
+        }).filter(function (t) {
+          return (selSkuObj || S.expSea === 'all' || t.seasonId === S.expSea);
+        });
+
+        const jianlouPool = allExp.filter(function (t) { return t.bucket === 'jianlou'; }).sort(function (a, b) { return b.orders - a.orders || a.acos - b.acos; });
+        const exactPool = allExp.filter(function (t) { return t.bucket === 'exact'; }).sort(function (a, b) { return b.orders - a.orders || a.acos - b.acos; });
+        const asinPool = allExp.filter(function (t) { return t.bucket === 'asin'; }).sort(function (a, b) { return b.orders - a.orders || a.acos - b.acos; });
+        const curPool = expBucket === 'jianlou' ? jianlouPool : (expBucket === 'asin' ? asinPool : exactPool);
+        const fil = curPool.filter(function (t) { return !S.expOnlyNew || !t.alreadyExact; });
         window._curExpRows = fil;
         window._copyExp = fil.map(function (t) { return t.query; }).join('\n');
-        return '<div class="stack">' + subBar + '<div class="card c-pad row-b"><div class="row-w"><button class="pill ' + (S.expKind === 'head' ? 'on' : '') + '" onclick="S.expKind=\'head\';render()">🔥 高转化大词(≤3词·' + headPool.length + ')</button><button class="pill ' + (S.expKind === 'lt' ? 'on' : '') + '" onclick="S.expKind=\'lt\';render()">🎯 高转化长尾(≥4词·' + ltPool.length + ')</button><label class="row-w sub" style="cursor:pointer"><input type="checkbox" ' + (S.expOnlyNew ? 'checked' : '') + ' onchange="S.expOnlyNew=this.checked;render()"/> 仅看未开精准</label></div><div class="row-w"><button class="btn btn-p" onclick="copyTxt(window._copyExp,\'拓词(' + fil.length + ')\')">📋 复制(' + fil.length + ')</button><button class="btn" onclick="expPoolCsv()">⬇ 建组CSV</button></div></div>'
-          + '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr><th>高转化优质词</th><th>季节 / 已验证款</th><th>订单 / CVR</th><th>ACoS / 建议竞价</th><th>状态</th></tr></thead><tbody>'
-          + (fil.map(function (t) { const sy = t.currency === 'CAD' ? 'CA$' : '$'; return '<tr><td><b>' + esc(t.query) + '</b> <span class="sub">' + t.wordCount + '词</span></td><td>' + esc(t.seasonName) + '<div class="sub">' + esc((t.hitModels || []).join(',')) + '</div></td><td class="tnum"><b>' + t.orders + '单</b> <span class="tok">(' + t.cvr + '%)</span></td><td class="tnum"><b class="tok">' + fP(t.acos) + '</b><div class="sub">建议 <b class="tt">' + fM(t.suggestedBid, sy) + '</b></div></td><td>' + (t.alreadyExact ? '<span class="tag tag-n">已有精准</span>' : '<span class="tag tag-ok">✨ 建精准组</span>') + '</td></tr>'; }).join('') || '<tr><td colspan="5" class="empty">当前筛选下暂无高转化拓词</td></tr>') + '</tbody></table></div></div></div>';
+
+        const stratBanner = selSkuObj
+          ? (isEvergreenSku
+            ? '<div style="padding:10px 12px;border-radius:10px;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.28);font-size:12px;line-height:1.55"><b style="color:#b45309">💡 四季款拓词策略（' + esc(selSkuObj.key) + ' · 逛街发现型）：</b>四季款单打高价精准小词极易亏损，优先从 <b>① 低价捡漏大词（控 CPC ≤ $0.25）</b> 和 <b>③ 高转化竞品 ASIN 详情页定投</b> 拿高毛利单量，并配合 SB 多款组合；精准长尾仅挑 ACoS ≤ 25% 且 ≥2 单的词小额测试。</div>'
+            : '<div style="padding:10px 12px;border-radius:10px;background:rgba(13,148,136,.07);border:1px solid rgba(13,148,136,.24);font-size:12px;line-height:1.55"><b style="color:var(--ac)">💡 季节款拓词策略（' + esc(selSkuObj.key) + ' · ' + esc(selSkuObj.sName || '季节款') + '）：</b>旺季窗口集中，优先将 <b>② 核心精准/长尾词</b> 收割进精准组（EX）配合 10%–20% 顶位（TOS）推自然位；<b>① 低价捡漏大词</b> 单开低价广泛组控 CPC ≤ $0.25 补量，<b>③ 竞品 ASIN</b> 低价蹭头部详情页。</div>')
+          : '<div style="padding:10px 12px;border-radius:10px;background:var(--bg2);border:1px solid var(--line);font-size:12px;line-height:1.55"><b>💡 分层拓词逻辑（' + wLbl + ' 实测融合）：</b>按大鹅服装实战策略自动拆为 <b>① 低价捡漏大词（CPC ≤ $0.25）</b>、<b>② 核心精准/长尾词</b>、<b>③ 高转化竞品 ASIN 定投</b> 三类。上方锁定具体 SKU 后可一键切换「本款实测 / 同季节已验证」并匹配专属打法。</div>';
+
+        const scopeToggle = selSkuObj
+          ? '<div class="pills"><button class="pill ' + (expScope === 'sku' ? 'on' : '') + '" onclick="S.expScope=\'sku\';render()">📌 本款实测</button><button class="pill ' + (expScope === 'season' ? 'on-ac' : '') + '" onclick="S.expScope=\'season\';render()">🌐 同季节已验证(' + esc(selSkuObj.sName || '同季') + ')</button></div>'
+          : '';
+
+        return '<div class="stack">' + subBar + stratBanner
+          + '<div class="card c-pad" style="display:flex;flex-direction:column;gap:10px">'
+          + '<div class="row-b" style="flex-wrap:wrap;gap:8px">'
+          + '<div class="row-w" style="gap:6px">'
+          + '<button class="pill ' + (expBucket === 'jianlou' ? 'on-wn' : '') + '" onclick="S.expKind=\'jianlou\';render()">🧲 低价捡漏大词 (' + jianlouPool.length + ')</button>'
+          + '<button class="pill ' + (expBucket === 'exact' ? 'on-ac' : '') + '" onclick="S.expKind=\'exact\';render()">🎯 核心精准 / 长尾 (' + exactPool.length + ')</button>'
+          + '<button class="pill ' + (expBucket === 'asin' ? 'on' : '') + '" onclick="S.expKind=\'asin\';render()">🏷️ 竞品 ASIN 定投 (' + asinPool.length + ')</button>'
+          + '</div>'
+          + '<div class="row-w" style="gap:8px">' + scopeToggle
+          + '<label class="row-w sub" style="cursor:pointer"><input type="checkbox" ' + (S.expOnlyNew ? 'checked' : '') + ' onchange="S.expOnlyNew=this.checked;render()"/> 仅看未开精准</label>'
+          + '<button class="btn btn-p btn-sm" onclick="copyTxt(window._copyExp,\'拓词(' + fil.length + ')\')">📋 复制(' + fil.length + ')</button>'
+          + '<button class="btn btn-sm" onclick="expPoolCsv()">⬇ 建组CSV</button>'
+          + '</div></div></div>'
+          + '<div class="card" style="overflow:hidden"><div class="tw"><table class="ct"><thead><tr><th>' + (expBucket === 'asin' ? '高转化竞品 ASIN' : '实测高转化词') + '</th><th>季节 / 出单款</th><th>订单 / CVR</th><th>ACoS / 现CPC → 建议价</th><th>推荐打法</th></tr></thead><tbody>'
+          + (fil.slice(0, 120).map(function (t) {
+            const sy = t.currency === 'CAD' ? 'CA$' : '$';
+            const acosCls = t.acos > 0 && t.acos <= 25 ? 'tok' : (t.acos <= 35 ? 'tw' : 'td');
+            const qCell = expBucket === 'asin'
+              ? '<a href="https://www.amazon.com/dp/' + esc(t.query.toUpperCase()) + '" target="_blank" class="b tt">' + esc(t.query.toUpperCase()) + ' ↗</a>'
+              : '<b>' + esc(t.query) + '</b> <span class="sub">' + t.wordCount + '词</span>';
+            return '<tr><td>' + qCell + (t.alreadyExact ? ' <span class="tag tag-n" style="margin-left:4px">已有精准</span>' : '') + '</td>'
+              + '<td>' + esc(t.seasonName) + '<div class="sub">' + esc((t.hitModels || []).join(', ') || '—') + '</div></td>'
+              + '<td class="tnum"><b>' + t.orders + '单</b>' + (t.cvr > 0 ? (' <span class="tok">(' + t.cvr + '%)</span>') : '') + '<div class="sub">' + (t.cl > 0 ? (t.cl + '点 · ' + fM(t.spn, sy)) : '历史30d池') + '</div></td>'
+              + '<td class="tnum"><b class="' + acosCls + '">' + (t.acos > 0 ? fP(t.acos) : '—') + '</b><div class="sub">' + (t.cpc > 0 ? (fM(t.cpc, sy) + ' → ') : '建议 ') + '<b class="tt">' + fM(t.suggestedBid, sy) + '</b></div></td>'
+              + '<td><span class="tag ' + (expBucket === 'jianlou' ? 'tag-wn' : (expBucket === 'asin' ? 'tag-in' : 'tag-ok')) + '">' + esc(t.matchLbl) + '</span><div class="sub" style="margin-top:2px">' + esc(t.playNote) + '</div></td></tr>';
+          }).join('') || '<tr><td colspan="5" class="empty">当前筛选下暂无实测高转化词' + (selSkuObj && expScope === 'sku' ? ' — 可点击上方「🌐 同季节已验证」参考同季爆款出单词' : '') + '</td></tr>')
+          + '</tbody></table></div></div></div>';
       }
 
       // ==================== VIEW 7: ALL CAMPAIGNS TABLE (ENABLED-FIRST + INGOZEN + FORMULA BID + TOS IS) ====================
