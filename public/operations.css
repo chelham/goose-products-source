@@ -76,3 +76,36 @@
   #app.ops-view :is(.filter-panel,.bulk-bar) :is(.btn,.pill,.row-w label) { min-height:38px; }
   #app.ops-view .filter-panel :is(input[type="text"],input[type="search"],select) { font-size:16px; }
 }
+
+/* Float only where the toolbar and a useful part of the table fit together. */
+#app.ops-view[data-view="ads"] .bulk-bar {
+  border:1px solid #ffffff38;
+  gap:10px;
+}
+#app.ops-view .bulk-bar .bulk-count {
+  display:inline-block;min-width:2em;text-align:center;padding:1px 6px;
+  background:#ffffff1a;color:#e5f2ff;border-radius:999px;
+}
+#app.ops-view .bulk-bar label { min-height:32px; }
+#app.ops-view .bulk-bar input { accent-color:#2986ff; }
+@media (min-width:1100px) and (min-height:760px) {
+  #app.ops-view[data-view="ads"] .bulk-bar {
+    position:sticky;top:var(--bar-offset,76px);z-index:15;
+    box-shadow:0 6px 18px #13294b24,0 1px 3px #13294b12;
+  }
+  #app.ops-view[data-view="ads"] .bulk-bar ~ .card .tw {
+    max-height:min(62vh,calc(100vh - var(--bar-offset,76px) - 224px));
+    scroll-margin-top:calc(var(--bar-offset,76px) + 144px);
+  }
+  @supports ((backdrop-filter:blur(4px)) or (-webkit-backdrop-filter:blur(4px))) {
+    #app.ops-view[data-view="ads"] .bulk-bar {
+      background:#142841ed;
+      -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+    }
+  }
+}
+@media (prefers-reduced-transparency:reduce) {
+  #app.ops-view[data-view="ads"] .bulk-bar {
+    background:#192c46;-webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+}

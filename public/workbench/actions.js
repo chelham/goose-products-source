@@ -415,6 +415,25 @@
     document.addEventListener('compositionend', function () { window._ime = false; });
     document.addEventListener('keydown', function (e) {
       if (e.isComposing || window._ime || document.getElementById('systemPanel')?.open) return;
+      // A preview can sit above a drawer. Use the visible close button so
+      // lazy modules retain their cleanup logic and only one layer closes.
+      const layer = document.querySelector('.lb.open') || Array.from(document.querySelectorAll('.db.open')).pop();
+      if (layer) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          layer.querySelector('.dh button, .lbc button')?.click();
+        } else if (e.key === 'Tab') {
+          const items = Array.from(layer.querySelectorAll(
+            'button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex]'
+          )).filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+          const index = items.indexOf(document.activeElement);
+          if (items.length && (index < 0 || (e.shiftKey ? index === 0 : index === items.length-1))) {
+            e.preventDefault();
+            items[e.shiftKey ? items.length-1 : 0].focus();
+          }
+        }
+        return;
+      }
       if (e.key === '/' && document.activeElement && !document.activeElement.isContentEditable && !['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) && !e.metaKey && !e.altKey && !e.ctrlKey) { e.preventDefault(); if (gs) gs.focus(); }
-      else if (e.key === 'Escape') { closeDrawer(); closePoDrawer(); const lb = document.getElementById('lb'); if (lb) lb.classList.remove('open'); closeGlobalSearch(); }
+      else if (e.key === 'Escape') closeGlobalSearch();
     });

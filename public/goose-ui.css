@@ -610,3 +610,61 @@ table.ct tbody tr:hover td, .q-item:hover, .ai:hover { background: #f5f9ff; }
   .gs-item { padding:10px 9px;gap:6px; }
   .gs-acts { gap:7px; }
 }
+
+/* Keep long forms opaque. Frost only the light surround and the pinned controls. */
+body:has(.db.open, .lb.open, #systemPanel[open]) { overflow:hidden; }
+:is(#mobModal,#poDrawer,#fbmMailDrawer) .dp {
+  border:1px solid #ffffffc9;
+  box-shadow:0 20px 65px #0e23442b,0 3px 12px #14274c12;
+  background:#f7f9fc;
+}
+:is(#mobModal,#poDrawer,#fbmMailDrawer) .dh {
+  gap:10px;
+  border-bottom-color:#19385f12;
+  padding:16px 18px;
+}
+.db .dh > div { min-width:0; }
+.db .dh > button {
+  flex:none;min-height:36px;padding:6px 12px;border-radius:999px;
+  background:#edf1f7;border:1px solid #203b6012;color:#364962;
+}
+.db .dh > button:hover { background:#e1ebfc;color:#075cbd; }
+.db .dh > button:focus-visible,.lb button:focus-visible {
+  outline:2px solid #1875e2;outline-offset:2px;
+}
+#mobModal { align-items:center;justify-content:center;padding:16px; }
+#mobModal .dp {
+  height:auto;max-height:90vh;max-height:90dvh;max-width:100%;
+  border-radius:24px;overflow-wrap:anywhere;
+}
+#mobModal.open .dp { animation:goose-pop .26s var(--go-ease); }
+.lb .lbc { max-height:90vh;max-height:90dvh;overflow:auto;border-radius:22px; }
+@media (min-width:761px) {
+  :is(#poDrawer,#fbmMailDrawer) { padding:12px; }
+  :is(#poDrawer,#fbmMailDrawer) .dp { border-radius:22px;max-width:100%; }
+}
+@media (max-width:760px) {
+  :is(#mobModal,#poDrawer,#fbmMailDrawer) {
+    align-items:flex-end;padding:0;
+  }
+  :is(#mobModal,#poDrawer,#fbmMailDrawer) .dp {
+    width:100% !important;max-height:94vh;max-height:94dvh;
+    border-radius:22px 22px 0 0;
+  }
+  :is(#mobModal,#poDrawer,#fbmMailDrawer).open > .dp {
+    animation:goose-sheet .28s var(--go-ease);
+  }
+  .db .dh > button { min-height:44px; }
+}
+@keyframes goose-sheet { from { opacity:.65;transform:translateY(32px); } }
+@supports ((backdrop-filter:blur(4px)) or (-webkit-backdrop-filter:blur(4px))) {
+  :is(#mobModal,#poDrawer,#fbmMailDrawer).open {
+    background:#152c4929;
+    -webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);
+  }
+}
+@media (prefers-reduced-transparency:reduce) {
+  :is(#mobModal,#poDrawer,#fbmMailDrawer).open,#systemPanel::backdrop {
+    -webkit-backdrop-filter:none;backdrop-filter:none;background:#152c494d;
+  }
+}

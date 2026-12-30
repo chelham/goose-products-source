@@ -44,7 +44,7 @@ function boot() {
   const context=vm.createContext({
     window:null,localStorage:{getItem(){return null;},setItem(){}},navigator:{onLine:true},
     document:{documentElement:{scrollTop:0},head:{appendChild:item=>requests.push(item)},body:element(),getElementById:id=>nodes[id]??=element(),createElement:element,
-      addEventListener(){},querySelectorAll(){return [];},querySelector(){return null;}},
+      listeners:{},addEventListener(k,f){(this.listeners[k]??=[]).push(f);},querySelectorAll(){return [];},querySelector(){return null;}},
     setInterval(){return 1;},clearInterval(){},setTimeout(){},clearTimeout(){},
     AbortController,addEventListener(){},scrollTo(){},fetch:()=>new Promise(()=>{}),
     matchMedia:()=>({matches:false}),MutationObserver:class {observe(){}}
@@ -190,4 +190,65 @@ test('宽表提示支持键盘、左右滚动和触控回弹，恢复宽度后�
   app.events.scroll({target:box});
   assert.equal(box.tabIndex,undefined);
   assert.ok(!box.classList.has('table-pan'));
+});
+
+test('Esc 只关闭最上层，未加载采购模块时也能关闭全局搜索',()=>{
+  const {run}=boot();
+  const doc=run('document');
+  const closed=[];
+  const layer=id=>({querySelector:()=>({click:()=>closed.push(id)})});
+  const drawers=[layer('drawer'),layer('po')];
+  let preview=layer('preview');
+  doc.querySelector=selector=>selector==='.lb.open'?preview:null;
+  doc.querySelectorAll=selector=>selector==='.db.open'?drawers:[];
+  const escape=()=>doc.listeners.keydown.forEach(fn=>fn({key:'Escape',preventDefault(){}}));
+  escape();
+  assert.deepEqual(closed,['preview']);
+  preview=null;
+  escape();
+  assert.deepEqual(closed,['preview','po']);
+  drawers.length=0;
+  assert.doesNotThrow(escape);
+});
+
+test('弹层内 Tab 和 Shift+Tab 循环，输入法组合期间不触发快捷键',()=>{
+  const {run}=boot();
+  const doc=run('document');
+  const items=[0,1].map(()=>({tabIndex:0,getClientRects:()=>[{}],focus(){doc.activeElement=this;}}));
+  doc.querySelectorAll=()=>[{querySelectorAll:()=>items}];
+  const tab=(shiftKey,isComposing=false)=>doc.listeners.keydown.forEach(fn=>
+    fn({key:'Tab',shiftKey,isComposing,preventDefault(){}}));
+  doc.activeElement=items[1];
+  tab(false,true);
+  assert.equal(doc.activeElement,items[1]);
+  tab(false);
+  assert.equal(doc.activeElement,items[0]);
+  tab(true);
+  assert.equal(doc.activeElement,items[1]);
+});
+
+test('打开图片预览后逐层恢复焦点',()=>{
+  const {run}=boot();
+  const doc=run('document');
+  const control=()=>({isConnected:true,closest:()=>null,focus(){doc.activeElement=this;}});
+  const start=control();
+  const layers=[0,1].map(()=>{
+    const button=control();
+    return {button,classList:{contains:()=>false},querySelector:()=>button,contains:el=>el===button};
+  });
+  doc.querySelectorAll=()=>layers;
+  run('MutationObserver=class {constructor(fn){window.syncTest=fn;} observe(){}}');
+  run(read('goose-ui.js'));
+  start.focus();
+  for(const layer of layers) {
+    layer.classList.contains=()=>true;
+    run('syncTest()');
+    assert.equal(doc.activeElement,layer.button);
+  }
+  layers[1].classList.contains=()=>false;
+  run('syncTest()');
+  assert.equal(doc.activeElement,layers[0].button);
+  layers[0].classList.contains=()=>false;
+  run('syncTest()');
+  assert.equal(doc.activeElement,start);
 });

@@ -105,3 +105,37 @@
   updateNavigation();
   new MutationObserver(updateNavigation).observe(app, { childList: true });
 })();
+
+// These containers persist while the workbench replaces the content behind them.
+(() => {
+  const layers = Array.from(document.querySelectorAll('.db, .lb'));
+  const origins = new Map();
+  function syncLayers() {
+    const visible = layers.filter(layer => layer.classList.contains('open'));
+    const top = visible[visible.length-1];
+    let restore;
+    for (const [layer,origin] of origins) {
+      if (visible.includes(layer)) continue;
+      origins.delete(layer);
+      if (origin?.isConnected && !origin.closest('.db:not(.open), .lb:not(.open)')) restore = origin;
+    }
+    if (top && !origins.has(top)) {
+      origins.set(top,restore || document.activeElement);
+      top.querySelector('.dp, .lbc').scrollTop = 0;
+      top.querySelector('.dh button, .lbc button')?.focus({preventScroll:true});
+    } else if (restore && (!top || top.contains(restore))) {
+      restore.focus({preventScroll:true});
+    } else if (top && !top.contains(document.activeElement)) {
+      top.querySelector('.dh button, .lbc button')?.focus({preventScroll:true});
+    }
+  }
+  const observer = new MutationObserver(syncLayers);
+  for (const layer of layers) observer.observe(layer,{attributeFilter:['class']});
+
+  const header = document.querySelector('.topbar');
+  if (header && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--bar-offset',header.offsetHeight+8+'px');
+    }).observe(header);
+  }
+})();
