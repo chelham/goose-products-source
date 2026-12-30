@@ -13,3 +13,8 @@ data/cct-goals.json
 /data/backups-v1/
 /data/*.tmp
 /data/fbm-anomalies.json
+/data/updater/
+/data/running-*
+/data/stop-*
+/data/tunnel-*.txt
+/data/bin/

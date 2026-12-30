@@ -2,12 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn, spawnSync } from 'node:child_process';
-import { loadEnv, ROOT_DIR } from '../server/env.mjs';
+import {startServer,stopServer} from '../server/runtime.mjs';
+import {randomInt,randomUUID} from 'node:crypto';
+import {replace} from '../server/safeJson.mjs';
+import {verifyTunnel} from './verify-tunnel.mjs';
+import { loadEnv, ROOT_DIR, updateEnv } from '../server/env.mjs';
 
 loadEnv();
 
 const PORT = Number(process.env.PORT || 3456);
-const ENV_PATH = path.join(ROOT_DIR, '.env');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const BIN_DIR = path.join(DATA_DIR, 'bin');
 const TUNNEL_FILE = path.join(DATA_DIR, 'tunnel-url.txt');
@@ -21,75 +24,25 @@ function ask(question) {
   return new Promise((resolve) => rl.question(question, (ans) => { rl.close(); resolve(ans.trim()); }));
 }
 
-function savePasscodeToEnv(pass) {
-  let content = fs.existsSync(ENV_PATH) ? fs.readFileSync(ENV_PATH, 'utf-8') : '';
-  if (/^MOBILE_PASSCODE=/m.test(content)) {
-    content = content.replace(/^MOBILE_PASSCODE=.*$/m, `MOBILE_PASSCODE=${pass}`);
-  } else {
-    if (content && !content.endsWith('\n')) content += '\n';
-    content += `\n# 手机外网访问口令（电脑本机访问免密，手机外网访问需输入此口令）\nMOBILE_PASSCODE=${pass}\n`;
-  }
-  fs.writeFileSync(ENV_PATH, content, 'utf-8');
-  process.env.MOBILE_PASSCODE = pass;
-}
-
 const IS_DAEMON = process.argv.includes('--daemon');
 
 async function ensurePasscode() {
   const cur = String(process.env.MOBILE_PASSCODE || '').trim();
-  if (cur) return { pass: cur, changed: false };
+  if (cur) return { changed: false };
   let input = '';
   if (!IS_DAEMON) {
     console.log('\n[安全保护] 首次开启外网访问，必须设置一个手机登录口令（电脑本机依然免密）。');
     input = await ask('请输入 4~16 位手机访问口令（直接回车将自动生成 6 位数字口令）: ');
   }
   if (!input) {
-    input = String(Math.floor(100000 + Math.random() * 900000));
-    console.log(`[已生成随机口令] ${input}`);
+    input = String(randomInt(100000,1000000));
+    if (!IS_DAEMON) console.log(`[已生成随机口令] ${input}`);
   }
-  savePasscodeToEnv(input);
+  if (!/^[^\s\r\n]{4,16}$/.test(input)) throw Error('请设置 4 至 16 位口令');
+  updateEnv({MOBILE_PASSCODE:input});
+  process.env.MOBILE_PASSCODE=input;
   console.log('[OK] 口令已保存到 .env（下次无需重设，可在 .env 中修改 MOBILE_PASSCODE）。');
-  return { pass: input, changed: true };
-}
-
-function stopOldTunnel() {
-  try { if (fs.existsSync(TUNNEL_FILE)) fs.unlinkSync(TUNNEL_FILE); } catch {}
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/IM', 'cloudflared.exe', '/F'], { stdio: 'ignore', windowsHide: true });
-  }
-}
-
-async function isServerAlive() {
-  try {
-    const r = await fetch(`http://127.0.0.1:${PORT}/api/status`, { signal: AbortSignal.timeout(2000) });
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
-
-async function restartOrStartGooseOps(forceRestart) {
-  if (forceRestart && process.platform === 'win32') {
-    console.log(`[INFO] 正在重启 GooseOps (${PORT}) 使新口令生效...`);
-    spawnSync('powershell', ['-NoProfile', '-Command', `Get-NetTCPConnection -LocalPort ${PORT} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`], { stdio: 'ignore' });
-    await new Promise((r) => setTimeout(r, 800));
-  }
-  const alive = await isServerAlive();
-  if (alive) return;
-  console.log(`[INFO] 正在后台启动 GooseOps (${PORT})...`);
-  if (process.platform === 'win32' && fs.existsSync(path.join(ROOT_DIR, 'scripts', 'start-silent.vbs'))) {
-    spawn('wscript.exe', ['//nologo', path.join(ROOT_DIR, 'scripts', 'start-silent.vbs')], { detached: true, stdio: 'ignore' }).unref();
-  } else {
-    spawn(process.execPath, [path.join(ROOT_DIR, 'server', 'index.mjs')], { cwd: ROOT_DIR, detached: true, stdio: 'ignore' }).unref();
-  }
-  for (let i = 0; i < 15; i++) {
-    await new Promise((r) => setTimeout(r, 600));
-    if (await isServerAlive()) {
-      console.log(`[OK] GooseOps 已就绪：http://localhost:${PORT}`);
-      return;
-    }
-  }
-  console.log('[WARN] GooseOps 启动较慢，将继续尝试建立外网隧道...');
+  return { changed: true };
 }
 
 function findCloudflared() {
@@ -133,16 +86,13 @@ async function downloadCloudflared(sysProxy) {
   ensureDir(BIN_DIR);
   const isWin = process.platform === 'win32';
   const dst = path.join(BIN_DIR, isWin ? 'cloudflared.exe' : 'cloudflared');
-  const tmpDst = dst + '.part';
+  const tmpDst = dst + '.' + token + '.part';
   const officialUrl = isWin
     ? 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe'
     : 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64';
 
   const candidates = [
     { name: 'GitHub 官方直连', url: officialUrl },
-    { name: '加速镜像 #1 (ghfast)', url: `https://ghfast.top/${officialUrl}` },
-    { name: '加速镜像 #2 (gh-proxy)', url: `https://gh-proxy.com/${officialUrl}` },
-    { name: '加速镜像 #3 (ghproxy.net)', url: `https://ghproxy.net/${officialUrl}` },
   ];
 
   console.log('[INFO] 首次使用，正在下载免安装版 Cloudflare 加密隧道组件（约 35MB，仅需下载一次）...');
@@ -153,7 +103,7 @@ async function downloadCloudflared(sysProxy) {
     try { if (fs.existsSync(tmpDst)) fs.unlinkSync(tmpDst); } catch {}
     console.log(`\n[INFO] 尝试线路：${c.name} ...`);
     if (hasCurl) {
-      const args = ['-L', '--fail', '--connect-timeout', '12', '--speed-limit', '10240', '--speed-time', '15', '-#', '-o', tmpDst];
+      const args = ['-L', '--fail', '--proto', '=https', '--connect-timeout', '12', '--speed-limit', '10240', '--speed-time', '15', '-#', '-o', tmpDst];
       if (sysProxy) args.push('-x', sysProxy);
       args.push(c.url);
       const r = spawnSync(curlBin, args, { stdio: 'inherit' });
@@ -170,7 +120,7 @@ async function downloadCloudflared(sysProxy) {
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const buf = Buffer.from(await resp.arrayBuffer());
         if (buf.length < 10 * 1024 * 1024) throw new Error('文件不完整');
-        fs.writeFileSync(dst, buf);
+        replace(dst, buf);
         if (!isWin) fs.chmodSync(dst, 0o755);
         console.log(`[OK] 下载完成 (${Math.round(buf.length / 1024 / 1024)} MB)：${dst}`);
         return dst;
@@ -189,20 +139,26 @@ function copyToClipboard(text) {
   }
 }
 
+const owner=path.join(DATA_DIR,'tunnel-owner.txt');
+const token=randomUUID();
+function owns() {
+  try { return fs.readFileSync(owner,'utf8')===token; } catch { return false; }
+}
+
 async function main() {
-  console.log('=====================================================');
-  console.log('   GooseOps 5.9 · 手机出门外网访问（HTTPS 加密隧道）');
-  console.log('=====================================================');
-
-  stopOldTunnel();
-  const { pass, changed } = await ensurePasscode();
-  await restartOrStartGooseOps(changed);
-
-  const sysProxy = detectSystemProxy();
-  if (sysProxy) {
-    console.log(`[INFO] 已自动识别系统代理：${sysProxy}`);
+  ensureDir(DATA_DIR);
+  if(process.argv.includes('--stop')) {
+    fs.rmSync(owner,{force:true});
+    fs.rmSync(TUNNEL_FILE,{force:true});
+    return;
   }
-
+  replace(owner,Buffer.from(token));
+  fs.rmSync(TUNNEL_FILE,{force:true});
+  const {changed}=await ensurePasscode();
+  if(changed) await stopServer();
+  const info=await startServer();
+  if(!info.protected) throw Error('手机口令未生效，请重启本机工作台');
+  const sysProxy=detectSystemProxy();
   let cfBin = findCloudflared();
   if (!cfBin) {
     try {
@@ -216,6 +172,8 @@ async function main() {
 
   console.log('\n[INFO] 正在建立 Cloudflare HTTPS 加密隧道（HTTP/2 兼容模式），请稍等 3~10 秒...');
   const cfEnv = { ...process.env };
+  delete cfEnv.MOBILE_PASSCODE;
+  delete cfEnv.LINGXING_MCP_KEY;
   if (sysProxy) {
     cfEnv.HTTPS_PROXY = sysProxy;
     cfEnv.HTTP_PROXY = sysProxy;
@@ -224,76 +182,62 @@ async function main() {
     cfEnv.NO_PROXY = '127.0.0.1,localhost';
     cfEnv.no_proxy = '127.0.0.1,localhost';
   }
+  if (!owns()) return;
   const child = spawn(cfBin, ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--protocol', 'http2', '--no-autoupdate'], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: cfEnv,
     windowsHide: true,
   });
 
-  let announced = false;
-  const recentLines = [];
-  const slowTimer = setTimeout(() => {
-    if (!announced) {
-      console.log('\n[INFO] 正在连接 Cloudflare 节点，最近状态日志：');
-      recentLines.slice(-5).forEach((l) => console.log('  ' + l));
-    }
-  }, 12000);
 
-  const handleOut = (chunk) => {
-    const s = chunk.toString('utf-8');
-    s.split(/\r?\n/).forEach((line) => {
-      const t = line.trim();
-      if (!t) return;
-      recentLines.push(t);
-      if (recentLines.length > 10) recentLines.shift();
-      if (!announced && /ERR|failed|error|Registered tunnel/i.test(t)) {
-        console.log('  [隧道] ' + t);
+  let closed=false, candidate='', buffer='', failures=0;
+  const monitor=setInterval(()=>{ if(!owns()) close(); },600);
+  const startup=setTimeout(()=>close('HTTPS verification timed out'),90000);
+  function close(message) {
+    if(closed) return;
+    closed=true;
+    clearInterval(monitor);
+    clearTimeout(startup);
+    if(owns()) {
+      fs.rmSync(TUNNEL_FILE,{force:true});
+      fs.rmSync(owner,{force:true});
+    }
+    if(message) { console.error(message); process.exitCode=1; }
+    child.kill();
+  }
+  async function check() {
+    if(closed || !owns()) return;
+    const ok=await verifyTunnel(candidate);
+    if(closed || !owns()) return;
+    if(ok) {
+      clearTimeout(startup);
+      failures=0;
+      const first=!fs.existsSync(TUNNEL_FILE);
+      replace(TUNNEL_FILE,Buffer.from(candidate+'\n'+new Date().toLocaleString('zh-CN')+'\n'));
+      if(first) {
+        copyToClipboard(candidate);
+        console.log('HTTPS OK: '+candidate);
       }
-    });
-    const m = s.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
-    if (m && !announced) {
-      announced = true;
-      clearTimeout(slowTimer);
-      const url = m[0];
-      ensureDir(DATA_DIR);
-      fs.writeFileSync(TUNNEL_FILE, `${url}\n${new Date().toLocaleString('zh-CN')}\n`, 'utf-8');
-      copyToClipboard(url);
-      console.log('\n=====================================================');
-      console.log('  ✅ 手机出门外网访问已就绪！（链接已自动复制到剪贴板）');
-      console.log('=====================================================');
-      console.log(`  🌐 手机访问地址： ${url}`);
-      console.log(`  🔒 手机登录口令： ${pass}`);
-      console.log('-----------------------------------------------------');
-      console.log('  1. 直接 Ctrl+V 发到手机微信 / 备忘录点开即可用 4G/5G 访问');
-      console.log('  2. 手机验证一次口令后，30 天内免重复输入');
-      console.log('  3. 也可在电脑端 GooseOps 左下角点「📱 手机外网看」随时复制');
-      console.log('  4. 保持本窗口运行（可最小化），关闭本窗口即立刻断开外网访问');
-      console.log('=====================================================\n');
+    } else {
+      failures++;
+      if(failures>=2) fs.rmSync(TUNNEL_FILE,{force:true});
+      if(failures>=15) return close('HTTPS verification failed');
     }
-  };
-
-  child.stdout.on('data', handleOut);
-  child.stderr.on('data', handleOut);
-
-  const cleanup = () => {
-    clearTimeout(slowTimer);
-    try { if (fs.existsSync(TUNNEL_FILE)) fs.unlinkSync(TUNNEL_FILE); } catch {}
-    try { child.kill(); } catch {}
-  };
-  process.on('SIGINT', () => { cleanup(); process.exit(0); });
-  process.on('SIGTERM', () => { cleanup(); process.exit(0); });
-  child.on('exit', (code) => {
-    cleanup();
-    if (!announced && recentLines.length) {
-      console.log('\n[ERROR] 隧道未能成功建立，日志如下：');
-      recentLines.slice(-6).forEach((l) => console.log('  ' + l));
-    }
-    console.log(`\n[INFO] 外网隧道已关闭 (code=${code ?? 0})。`);
-    process.exit(code || 0);
-  });
+    setTimeout(()=>check().catch(()=>close('Tunnel check failed')),ok?15000:2500).unref();
+  }
+  function output(chunk) {
+    if(candidate) return;
+    buffer=(buffer+chunk.toString()).slice(-8192);
+    const match=buffer.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i);
+    if(!match) return;
+    candidate=match[0];
+    check().catch(()=>close('Tunnel check failed'));
+  }
+  child.stdout.on('data',output);
+  child.stderr.on('data',output);
+  child.on('error',()=>close('Cannot start cloudflared'));
+  child.on('exit',()=>close('Tunnel exited'));
+  for(const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>close());
 }
 
-main().catch((err) => {
-  console.error('[ERROR]', err.message || err);
-  process.exit(1);
-});
+main().catch(err=>{console.error('[ERROR]',err.message);process.exitCode=1;});

@@ -24,3 +24,16 @@ export function loadEnv() {
     }
   }
 }
+
+import { replace } from './safeJson.mjs';
+
+// Keep unrelated local settings (especially mobile login) across MCP changes.
+export function updateEnv(values, file=path.join(ROOT_DIR,'.env')) {
+  const old=fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
+  const kept=old.split(/\r?\n/).filter(line=>!Object.hasOwn(values,line.split('=')[0].trim()));
+  const entries=Object.entries(values).map(([k,v])=>{
+    if(/[\r\n]/.test(String(v))) throw Error('配置不可包含换行');
+    return k+'='+v;
+  });
+  replace(file,Buffer.from([...kept,...entries,''].join('\r\n')));
+}

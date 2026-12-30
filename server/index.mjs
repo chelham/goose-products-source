@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import { loadEnv, ROOT_DIR } from './env.mjs';
+import { loadEnv, ROOT_DIR, updateEnv } from './env.mjs';
 import { GooseDataService } from './dataService.mjs';
 import { loadConfig, saveConfig, DEFAULT_CONFIG } from './configStore.mjs';
 import {
@@ -161,7 +161,8 @@ function getMobileNetworkInfo() {
     if (fs.existsSync(TUNNEL_URL_PATH)) {
       const txt = fs.readFileSync(TUNNEL_URL_PATH, 'utf-8').trim();
       const lines = txt.split(/\r?\n/);
-      if (lines[0] && /^https?:\/\//i.test(lines[0].trim())) {
+      if (lines[0] && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(lines[0].trim()) &&
+          Date.now()-fs.statSync(TUNNEL_URL_PATH).mtimeMs < 45000) {
         tunnelUrl = lines[0].trim();
         tunnelUpdatedAt = (lines[1] || '').trim();
       }
@@ -235,11 +236,16 @@ function renderMobileLoginHtml() {
 </html>`;
 }
 
+const instance=crypto.randomUUID();
+const version=JSON.parse(fs.readFileSync(path.join(ROOT_DIR,'package.json'),'utf8')).version;
 const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://localhost:${PORT}`);
     const pathname = urlObj.pathname;
 
+    if (pathname === '/api/local-instance' && isLocalDirectRequest(req)) {
+      return sendJson(res,200,{instance,pid:process.pid,version,protected:Boolean(getMobilePasscode())});
+    }
     // Mobile remote passcode login / logout (always reachable)
     if (pathname === '/api/mobile/login' && req.method === 'POST') {
       const pass = getMobilePasscode();
@@ -323,19 +329,13 @@ const server = http.createServer(async (req, res) => {
       }
       const url = String(body.url || process.env.LINGXING_MCP_URL || 'https://openmcp.lingxing.com/mcp-servers/lingxing-mcp').trim();
       const autoMin = Number(process.env.AUTO_SYNC_MINUTES || dataService.v4Sync.intervalMinutes || 30);
-      const envContent = `LINGXING_MCP_URL=${url}\r\nLINGXING_MCP_KEY=${key}\r\nPORT=${PORT}\r\nAUTO_SYNC_MINUTES=${autoMin}\r\n`;
-      fs.writeFileSync(path.join(ROOT_DIR, '.env'), envContent, 'utf-8');
+      if (/[\r\n]/.test(url+key)) return sendJson(res,400,{error:'配置不可包含换行'});
+      updateEnv({LINGXING_MCP_URL:url,LINGXING_MCP_KEY:key,PORT,AUTO_SYNC_MINUTES:autoMin});
       process.env.LINGXING_MCP_URL = url;
       process.env.LINGXING_MCP_KEY = key;
       dataService.client.url = url;
       dataService.client.apiKey = key;
-      const backup = () => {
-    const { errors } = backupAll(path.join(ROOT_DIR, 'data'));
-    if (errors.length) console.error('[GooseOps backup]', errors.join(' | '));
-  };
-  backup();
-  setInterval(backup, 60 * 60 * 1000).unref();
-  dataService.initAutoSync();
+      dataService.initAutoSync();
       return sendJson(res, 200, { ok: true, status: dataService.getSyncStatus() });
     }
 
@@ -916,6 +916,18 @@ server.on('error', (err) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`GooseOps Workbench server running at http://localhost:${PORT}`);
+  const dir=path.join(ROOT_DIR,'data');
+  fs.mkdirSync(dir,{recursive:true});
+  const marker=path.join(dir,'running-'+instance);
+  const stop=path.join(dir,'stop-'+instance);
+  fs.writeFileSync(marker,'');
+  process.on('exit',()=>{ for(const f of [marker,stop]) try { fs.rmSync(f,{force:true}); } catch {} });
+  const poll=setInterval(()=>{
+    if (!fs.existsSync(stop)) return;
+    clearInterval(poll);
+    server.close(()=>process.exit(0));
+  },400);
+  poll.unref();
   const backup = () => {
     const { errors } = backupAll(path.join(ROOT_DIR, 'data'));
     if (errors.length) console.error('[GooseOps backup]', errors.join(' | '));

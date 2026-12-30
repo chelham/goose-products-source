@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-start "" wscript.exe //nologo "%~dp0后台无黑框开启手机外网.vbs"
+start "" wscript.exe //nologo "scripts\start-mobile.vbs"
 exit /b 0
