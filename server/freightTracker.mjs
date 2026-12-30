@@ -16,8 +16,18 @@ export function loadFreightTracks() {
   try {
     if (fs.existsSync(FREIGHT_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(FREIGHT_PATH, 'utf-8'));
+      const rawTracks = parsed && typeof parsed.tracks === 'object' ? parsed.tracks : {};
+      const tracks = {};
+      for (const [k, v] of Object.entries(rawTracks)) {
+        if (v && v.carrier === 'YT') {
+          const resolved = resolveYtChannelName(v);
+          tracks[k] = resolved && resolved !== v.service ? { ...v, service: resolved } : v;
+        } else {
+          tracks[k] = v;
+        }
+      }
       return {
-        tracks: parsed && typeof parsed.tracks === 'object' ? parsed.tracks : {},
+        tracks,
         lastSyncAt: parsed?.lastSyncAt || null,
         lastSyncSource: parsed?.lastSyncSource || '',
         history: Array.isArray(parsed?.history) ? parsed.history.slice(0, 30) : [],
@@ -32,7 +42,7 @@ export function saveFreightTracks(store) {
   fs.writeFileSync(FREIGHT_PATH, JSON.stringify(store, null, 2), 'utf-8');
 }
 
-const GENERIC_YT_BROKERS = new Set(['捷森美', '森德沃星', '连邦', '游美']);
+const GENERIC_YT_BROKERS = new Set(['捷森美', '森德沃星', '连邦', '游美', '以星/合德(待定船)', '美森/EXX(待定船)', '美线快递']);
 function isGenericBrokerName(s) {
   return GENERIC_YT_BROKERS.has(String(s || '').trim());
 }
@@ -63,6 +73,53 @@ export function normalizeChannelName(raw) {
     .replace(/[A-Z]\d+$/i, '')
     .trim();
   return cleaned || s;
+}
+
+/**
+ * Resolve Yuntuo real channel name (美森正班 / EXX美西 / EXX美东 / 以星限时达 / 合德极速达 / 美森正班快递 / 加海)
+ * because Yuntuo's queryTraceoutList API only returns categoryTypeName (捷森美/森德沃星/连邦/游美),
+ * whereas the real shipping route code (航线:CLX/CMA/ZEX/HDS3) & destination port (目的港:LOS ANGELES/NEW YORK)
+ * live inside podInfoDTOList remarks and cabinetNo!
+ */
+export function resolveYtChannelName(tr) {
+  if (!tr || typeof tr !== 'object') return '';
+  const normSvc = normalizeChannelName(tr.service || '');
+  // Preserve already-known real channel names (e.g. 加海, or manually pasted EXX美西 / 美森正班 / 以星限时达)
+  if (normSvc && !isGenericBrokerName(normSvc)) return normSvc;
+
+  const pods = Array.isArray(tr.pods) ? tr.pods : [];
+  const podText = pods.map((p) => `${p?.status || ''} ${p?.remark || ''}`).join(' | ');
+  const cab = String(tr.cabinetNo || tr.containerNo || '').trim().toUpperCase();
+  const route = ((podText.match(/航线[:：]\s*([^,，|\s]+)/) || [])[1] || '').trim().toUpperCase();
+  const port = ((podText.match(/目的港(?:\(站\))?[:：]\s*([^,，|]+)/) || [])[1] || '').trim().toUpperCase();
+  const isExpress = normSvc === '连邦' || /(?:快递|UPS|FEDEX)/i.test(podText);
+
+  // 1) Matson CLX / MAX
+  if (/^CLX$/i.test(route) || /\bMATSON\b/i.test(podText) || /^MATU/.test(cab)) {
+    return isExpress ? '美森正班快递' : '美森正班';
+  }
+  if (/^(?:CLX\+|MAX)$/i.test(route)) {
+    return isExpress ? '美森加班快递' : '美森加班';
+  }
+  // 2) CMA CGM EXX (split 美西 vs 美东 by destination port)
+  if (/^(?:CMA|EXX)/i.test(route) || /\bEXX\b/i.test(podText)) {
+    const isEast = /(?:NEW\s*YORK|SAVANNAH|NORFOLK|CHARLESTON|MIAMI|BALTIMORE|BOSTON|HOUSTON)/i.test(port);
+    return isEast ? 'EXX美东' : 'EXX美西';
+  }
+  // 3) ZIM ZEX
+  if (/^(?:ZEX|ZX\d*)$/i.test(route) || /\bZIM\b/i.test(podText)) {
+    return isExpress ? '以星快递' : '以星限时达';
+  }
+  // 4) Hede HDS / HDS3
+  if (/^HDS/i.test(route) || /合德/.test(podText)) {
+    return '合德极速达';
+  }
+  // 5) Express / General Sea fallbacks when vessel route not yet assigned
+  if (normSvc === '连邦') return '美线快递';
+  if (normSvc === '游美' || /^(?:SEA|AAS|AWE)/i.test(route)) return '普船海派';
+  if (normSvc === '森德沃星') return '以星/合德(待定船)';
+  if (normSvc === '捷森美') return '美森/EXX(待定船)';
+  return normSvc;
 }
 
 function normalizeDateYmd(raw, refYear = new Date().getFullYear(), refMonth = new Date().getMonth() + 1) {
@@ -744,7 +801,11 @@ function parseYtApiItemToTrack(item, fbaId) {
     shipmentId: fbaId,
     carrier: 'YT',
     waybillNo: String(item.jobno || '').trim(),
-    service: normalizeChannelName(item.saleProductName || item.salesProductName || item.productName || item.channelName || item.routeName || item.serviceName || item.categoryTypeName || ''),
+    service: resolveYtChannelName({
+      service: item.saleProductName || item.salesProductName || item.productName || item.channelName || item.routeName || item.serviceName || item.categoryTypeName || '',
+      cabinetNo: String(item.cabinetNo || '').trim(),
+      pods,
+    }),
     cabinetNo: String(item.cabinetNo || '').trim(),
     destCity: String(item.dest || '').trim(),
     status: latestStatus,
@@ -897,7 +958,7 @@ export function computeFreightChannelStats(freightTracks = {}, rawShipments = []
 
   for (const [id, tr] of Object.entries(freightTracks || {})) {
     if (!tr || tr.carrier !== 'YT') continue;
-    const ch = normalizeChannelName(tr.service) || '未分类渠道';
+    const ch = resolveYtChannelName(tr) || '未分类渠道';
     const b = getBucket(ch);
     const lx = lxById.get(id) || null;
     const stU = String(lx?.shipment_status || '').toUpperCase();
