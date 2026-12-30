@@ -545,6 +545,8 @@ const server = http.createServer(async (req, res) => {
       const etagSeed = [
         bundle.generatedAt || '',
         bundle.syncMeta?.version || 0,
+        bundle.syncMeta?.lastSyncError || '',
+        JSON.stringify(bundle.syncMeta?.warnings || []),
         fStore.lastSyncAt || '',
         Object.keys(fStore.tracks || {}).length,
         procurementBoard?.fetchedAt || '',
@@ -896,6 +898,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { ...baseHeaders, 'Content-Length': stat.size });
     fs.createReadStream(fullPath).pipe(res);
   } catch (err) {
+    if (err.code === 'SYNC_INCOMPLETE') return sendJson(res, 503, {code:err.code,error:err.message});
     console.error('[Server Error]', err);
     sendJson(res, 500, { error: err.message || 'Internal Server Error' });
   }

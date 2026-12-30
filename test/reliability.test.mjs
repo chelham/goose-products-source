@@ -105,7 +105,7 @@ test('配置、目标与物流等独立备份，排除凭据文件和缓存',t=>
 });
 function client(fetch) {
   const state={}, notices=[],storage={},panel={style:{},setAttribute(){},appendChild(){}};
-  const sandbox={fetch,localStorage:Object.assign(storage,{setItem(k,v){this[k]=v},removeItem(k){delete this[k]}}),
+  const sandbox={fetch,render(){},isUserEditingInput:()=>false,localStorage:Object.assign(storage,{setItem(k,v){this[k]=v},removeItem(k){delete this[k]}}),
     AbortController,window:{addEventListener(){}},navigator:{onLine:false},
     document:{createElement:()=>panel,body:{appendChild(){}}},setTimeout,clearTimeout};
   vm.runInNewContext(fs.readFileSync(new URL('../public/ops-save.js',import.meta.url),'utf8'),sandbox);
@@ -141,4 +141,98 @@ test('连续编辑串行提交，后一次使用服务器确认的版本',async(
   await tick();
   assert.deepEqual(calls.map(c=>c.baseRevision),['v1','v2']);
   assert.deepEqual(notices,['第二次']);
+});
+
+test('两页保存不同任务和标记，第二页自动合并并重新提交',async t=>{
+  const file=setup(t), initial=readOps(file);
+  const calls=[];
+  const {state,api,notices}=client(async(_,init)=>{
+    const body=JSON.parse(init.body);
+    calls.push(body);
+    const result=commitOps(file,body);
+    return {status:result.status,ok:result.status===200,json:async()=>result};
+  });
+  api.hydrate({opsV4:initial.ops,opsRevision:initial.revision},false,0);
+  const other=commitOps(file,{...initial.ops,tasks:[{id:'other'}],done:{a:true},baseRevision:initial.revision});
+  state.ops.tasks.push({id:'mine'});
+  state.ops.done.b=true;
+  api.save();
+  for(let i=0;i<20 && !notices.length;i++) await tick();
+  assert.deepEqual(calls.map(c=>c.baseRevision),[initial.revision,other.revision]);
+  assert.deepEqual(readOps(file).ops.done,{a:true,b:true});
+  assert.deepEqual(readOps(file).ops.tasks,[{id:'mine'},{id:'other'}]);
+  assert.match(notices[0],/合并/);
+});
+
+test('删除与编辑冲突时暂停保存，保留本页草稿',async()=>{
+  let attempts=0;
+  const {state,api,storage,notices}=client(async()=>{
+    attempts++;
+    return {status:409,json:async()=>({revision:'v2',current:{...state.ops,tasks:[]}})};
+  });
+  state.ops.tasks=[{id:'a',rev:'old'}];
+  api.hydrate({opsV4:state.ops,opsRevision:'v1'},false,0);
+  state.ops.tasks[0].rev='new';
+  api.save();
+  await tick();
+  assert.equal(attempts,1);
+  assert.equal(notices.length,0);
+  assert.equal(JSON.parse(storage[Object.keys(storage).find(k=>k.startsWith('goose_ops_pending'))]).tasks[0].rev,'new');
+});
+
+// Run the real cache writer only under an isolated temporary project root.
+async function fixture(t) {
+  const dir=path.dirname(setup(t));
+  const {pathToFileURL}=await import('node:url');
+  fs.cpSync(new URL('../server/',import.meta.url),path.join(dir,'server'),{recursive:true});
+  const {GooseDataService}=await import(pathToFileURL(path.join(dir,'server/dataService.mjs')));
+  const service=new GooseDataService();
+  const file=path.join(dir,'data','cache.json');
+  service.client={isConfigured:()=>true,getAuthShops:async()=>[{sid:1,alias:'Giga',country:'US',profile_id:2}],
+    action:async()=>{throw Error('unexpected request')}};
+  service.cache.shops=[{sid:'1'}];
+  service.cache.listingsCache={list:Array.from({length:20},()=>({_sid:'1'}))};
+  service.v4BundleCache={generatedAt:'old'};
+  fs.writeFileSync(file,JSON.stringify(service.cache));
+  return {service,file};
+}
+const live={forceRefresh:true,syncMode:'manual'};
+for (const scenario of ['中途断页','商品骤减','店铺丢失','报表格式错误']) test(scenario+'时磁盘和在用数据均保持不变',async t=>{
+  const {service,file}=await fixture(t);
+  if(scenario==='店铺丢失') service.client.getAuthShops=async()=>[{sid:2}];
+  service.client.action=async(name,{offset})=>{
+    if(scenario==='商品骤减') return [{asin:'A'}];
+    if(scenario==='报表格式错误') return {message:'error'};
+    if(offset) throw Error('timeout');
+    return Array.from({length:200},()=>({asin:'A'}));
+  };
+  const before=fs.readFileSync(file,'utf8');
+  await assert.rejects(service.getV4Bundle(live),/商品清单|商品条数|店铺数量/);
+  assert.equal(JSON.stringify(service.cache),before);
+  assert.equal(fs.readFileSync(file,'utf8'),before);
+  assert.equal((await service.getV4Bundle()).generatedAt,'old');
+  assert.ok(service.getSyncStatus().lastSyncError);
+});
+test('成功返回空销量和空广告时不继承旧数值，广告异常时拒绝覆盖',async t=>{
+  const {service}=await fixture(t);
+  service.cache.snapshots['1_30_v4']={raw:{perfList:[{}],camp30:[{}]}};
+  const params={sid:1,profileId:2,forceRefresh:true};
+  service.client.action=async()=>[];
+  const result=await service.fetchRawSnapshot(params);
+  assert.deepEqual(result.raw.perfList,[]);
+  assert.deepEqual(result.raw.camp30,[]);
+  service.client.action=async name=>name==='ad_campaign_report'?{success:false,list:[]}:[];
+  await assert.rejects(service.fetchRawSnapshot(params),/广告活动/);
+  assert.equal(service.cache.snapshots['1_30_v4'].raw,result.raw);
+});
+test('完整同步成功后才发布新缓存并清除错误提示',async t=>{
+  const {service,file}=await fixture(t);
+  service.v4Sync.lastSyncError='old failure';
+  service.client.action=async name=>name==='erp_listing' ? Array.from({length:15},(_,n)=>({asin:'SKU'+n})) : [];
+  service.fetchCumulativeSales=async()=>({bySidAsin:{},bySiteModel:{}});
+  service.fetchFbmHistFreight=async()=>null;
+  const result=await service.getV4Bundle(live);
+  assert.notEqual(result.generatedAt,'old');
+  assert.equal(result.syncMeta.lastSyncError,'');
+  assert.equal(JSON.parse(fs.readFileSync(file)).listingsCache.list.length,15);
 });

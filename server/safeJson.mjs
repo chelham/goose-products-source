@@ -40,7 +40,7 @@ function existing(file) {
 }
 
 // Same-directory replacement keeps the old file intact until the new bytes are verified.
-function replace(file, bytes) {
+export function replace(file, bytes) {
   fs.mkdirSync(path.dirname(file), { recursive:true });
   const temp = file + '.' + randomUUID() + '.tmp';
   try {
@@ -165,7 +165,10 @@ export function commitOps(file,body) {
   try { validate('ops-v4.json',next); } catch (e) { return {status:400,error:e.message}; }
   const version = digest(JSON.stringify(next));
   if (version === revision) return {status:200,ok:true,revision};
-  if (body.baseRevision !== revision) return {status:409,error:'服务器记录已变化，请先保留草稿并刷新核对'};
+  if (body.baseRevision !== revision) return {
+    status:409,error:'服务器记录已变化，请先保留草稿并刷新核对',
+    ...(body.includeCurrent === true ? {current:ops,revision} : {})
+  };
   writeStore(file,next);
   return {status:200,ok:true,revision:version};
 }

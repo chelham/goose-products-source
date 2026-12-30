@@ -1,3 +1,4 @@
+import { replace } from './safeJson.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT_DIR } from './env.mjs';
@@ -34,9 +35,37 @@ function readCacheFile() {
   }
 }
 
+function syncError(message) {
+  return Object.assign(new Error(message), {code:'SYNC_INCOMPLETE'});
+}
+
+function reportRows(value) {
+  const rows = [value, value?.list, value?.data].find(Array.isArray);
+  if (!rows || value?.success === false || value?.error || rows.some(r => !r || typeof r !== 'object' || Array.isArray(r)))
+    throw syncError('领星报表格式异常');
+  return rows;
+}
+
+function checkShops(previous, shops) {
+  const ids = new Set(shops.map(s => s.sid));
+  if (!ids.size || ids.size !== shops.length || shops.some(s => !/^\d+$/.test(s.sid) || Number(s.sid) <= 0))
+    throw syncError('店铺列表为空或编号异常');
+  if (previous?.some(s => !ids.has(String(s.sid)))) throw syncError('店铺数量减少，请核对领星授权范围');
+}
+
+function checkListings(previous, rows, sids) {
+  if (!rows.length) throw syncError('商品清单为空');
+  for (const sid of sids) {
+    const count = list => list.filter(r => r._sid === String(sid)).length;
+    const before = count(previous), after = count(rows);
+    if ((before && !after) || (before >= 20 && after * 2 < before))
+      throw syncError('店铺 ' + sid + ' 商品条数异常（' + before + ' → ' + after + '）');
+  }
+}
+
 function writeCacheFile(cache) {
   ensureDataDir();
-  fs.writeFileSync(CACHE_PATH, JSON.stringify(cache), 'utf-8');
+  replace(CACHE_PATH, Buffer.from(JSON.stringify(cache)));
 }
 
 function formatDateUsSite(d) {
@@ -126,6 +155,7 @@ export class GooseDataService {
       lastSyncAt: s.lastSyncAtMs ? new Date(s.lastSyncAtMs).toISOString() : '',
       lastSyncDurationSec: Number(s.lastSyncDurationSec || 0),
       lastSyncSource: s.lastSyncSource || '',
+      warnings: s.warnings || [],
       lastSyncError: s.lastSyncError || '',
       nextSyncAtMs: Number(s.nextSyncAtMs || 0),
       nextSyncAt: s.nextSyncAtMs ? new Date(s.nextSyncAtMs).toISOString() : '',
@@ -318,11 +348,13 @@ export class GooseDataService {
   }
 
   async getShops(forceRefresh = false) {
+    if (this._stageShops) return this._stageShops;
     const fresh = this.isCacheUsable(this.cache.shopsFetchedAtMs, 6 * 3600 * 1000);
     if (!forceRefresh && fresh && Array.isArray(this.cache.shops) && this.cache.shops.length) {
       return this.cache.shops;
     }
     const rawShops = await this.client.getAuthShops();
+    if (!Array.isArray(rawShops)) throw syncError('店铺列表异常');
     const shops = rawShops
       .map((s) => ({
         sid: String(s.sid),
@@ -333,14 +365,15 @@ export class GooseDataService {
       }))
       .sort((a, b) => (a.country === 'US' ? -1 : b.country === 'US' ? 1 : 0));
 
+    checkShops(this.cache.shops, shops);
     this.cache.shops = shops;
     this.cache.shopsFetchedAtMs = Date.now();
-    writeCacheFile(this.cache);
+    this._saveCache();
     return shops;
   }
 
   async fetchOpenShipments(forceRefresh = false, sidsList = null) {
-    const shops = sidsList ? null : await this.getShops(false).catch(() => []);
+    const shops = sidsList ? null : await this.getShops(false);
     const sidsStr = sidsList
       ? sidsList.join(',')
       : (shops?.length ? shops.map((s) => s.sid).join(',') : '5845,5846,7204,7205');
@@ -380,17 +413,16 @@ export class GooseDataService {
           sort_field: 'create_date',
           sort_type: 'desc',
         });
-        const list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : []);
+        const list = reportRows(res);
         all.push(...list);
         if (list.length < length) break;
         offset += length;
       } catch (err) {
-        console.warn(`[fetchOpenShipments] page ${page} failed:`, err.message);
-        break;
+        throw syncError('货件读取失败');
       }
     }
     this.cache.shipmentsCache = { fetchedAtMs: Date.now(), sidsKey: sidsStr, list: all };
-    writeCacheFile(this.cache);
+    this._saveCache();
     return all;
   }
 
@@ -403,7 +435,8 @@ export class GooseDataService {
     const all = [];
     for (const sid of sids) {
       let offset = 0;
-      for (let page = 0; page < 6; page++) {
+      for (let page = 0; ; page++) {
+        if (page >= 50) throw syncError('商品分页超过安全上限，请核对商品数量');
         try {
           const res = await this.client.action('erp_listing', {
             sids: String(sid),
@@ -411,18 +444,18 @@ export class GooseDataService {
             length: 200,
             pvi_ids: '',
           });
-          const list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+          const list = reportRows(res);
           for (const r of list) all.push({ ...r, _sid: String(sid) });
           if (list.length < 200) break;
           offset += 200;
         } catch (err) {
-          console.warn(`[fetchAllListings] sid=${sid} page=${page} failed:`, err.message);
-          break;
+          throw syncError('商品清单读取失败');
         }
       }
     }
+    checkListings(existing?.list || [], all, sids);
     this.cache.listingsCache = { fetchedAtMs: Date.now(), sidsKey, list: all };
-    writeCacheFile(this.cache);
+    this._saveCache();
     return all;
   }
 
@@ -447,11 +480,11 @@ export class GooseDataService {
               search_field: 'sku',
               search_value: prefix,
             });
-            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            list = reportRows(res);
             break;
           } catch (err) {
             console.warn(`[fetchLocalProducts] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
-            if (attempt === 1) list = [];
+            if (attempt === 1) throw syncError('本地产品读取失败');
           }
         }
         if (!list || !list.length) break;
@@ -465,7 +498,7 @@ export class GooseDataService {
     const all = [...bySku.values()];
     if (all.length > 0) {
       this.cache.localProductsCache = { fetchedAtMs: Date.now(), list: all };
-      writeCacheFile(this.cache);
+      this._saveCache();
       return all;
     }
     return Array.isArray(existing?.list) ? existing.list : [];
@@ -494,11 +527,11 @@ export class GooseDataService {
               search_field: 'sku',
               search_value: prefix,
             });
-            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            list = reportRows(res);
             break;
           } catch (err) {
             console.warn(`[fetchPurchaseReport] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
-            if (attempt === 1) list = [];
+            if (attempt === 1) throw syncError('采购报表读取失败');
           }
         }
         if (!list || !list.length) break;
@@ -508,7 +541,7 @@ export class GooseDataService {
     }
     if (all.length > 0) {
       this.cache.purchaseReportCache = { fetchedAtMs: Date.now(), list: all };
-      writeCacheFile(this.cache);
+      this._saveCache();
       return all;
     }
     return Array.isArray(existing?.list) ? existing.list : [];
@@ -533,11 +566,11 @@ export class GooseDataService {
               search_field: 'sku',
               search_value: prefix,
             });
-            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            list = reportRows(res);
             break;
           } catch (err) {
             console.warn(`[fetchLocalWarehouseStock] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
-            if (attempt === 1) list = [];
+            if (attempt === 1) throw syncError('国内仓库存读取失败');
           }
         }
         if (!list || !list.length) break;
@@ -547,7 +580,7 @@ export class GooseDataService {
     }
     if (all.length > 0) {
       this.cache.localStockCache = { fetchedAtMs: Date.now(), list: all };
-      writeCacheFile(this.cache);
+      this._saveCache();
       return all;
     }
     return Array.isArray(existing?.list) ? existing.list : [];
@@ -575,11 +608,11 @@ export class GooseDataService {
               sort_field: 'create_time',
               sort_type: 'desc',
             });
-            list = Array.isArray(res) ? res : (Array.isArray(res?.list) ? res.list : (Array.isArray(res?.data) ? res.data : []));
+            list = reportRows(res);
             break;
           } catch (err) {
             console.warn(`[fetchPurchaseOrders] prefix=${prefix} offset=${offset} attempt=${attempt + 1} failed:`, err.message);
-            if (attempt === 1) list = [];
+            if (attempt === 1) throw syncError('采购单读取失败');
           }
         }
         if (!list || !list.length) break;
@@ -624,14 +657,14 @@ export class GooseDataService {
           }
           if (detItems.length > 0 && detItems.length >= Number(po.item_num || 0)) break;
         } catch (err) {
-          if (attempt === 1) console.warn(`[fetchPurchaseOrders:detail] ${po.order_sn} failed:`, err.message);
+          if (attempt === 1) throw syncError('采购明细读取失败');
         }
       }
     }
     const all = [...bySn.values()];
     if (all.length > 0) {
       this.cache.purchaseOrdersCache = { fetchedAtMs: Date.now(), list: all };
-      writeCacheFile(this.cache);
+      this._saveCache();
       return all;
     }
     return Array.isArray(existing?.list) ? existing.list : [];
@@ -700,7 +733,7 @@ export class GooseDataService {
     if (fetchedRows > 0) {
       const payload = { fetchedAtMs: Date.now(), bySidAsin, bySiteModel };
       this.cache.cumSalesCache = payload;
-      writeCacheFile(this.cache);
+      this._saveCache();
       return payload;
     }
     return existing || { fetchedAtMs: 0, bySidAsin: {}, bySiteModel: {} };
@@ -713,6 +746,7 @@ export class GooseDataService {
   async fetchFbmHistFreight(shops = [], forceRefresh = false) {
     const sidecarPath = path.join(DATA_DIR, 'fbm-hist-freight.json');
     const writeSidecar = (payload) => {
+      if (this._staging) { this._pendingSidecar = payload; return; }
       try {
         ensureDataDir();
         fs.writeFileSync(sidecarPath, JSON.stringify(payload, null, 2), 'utf-8');
@@ -760,8 +794,8 @@ export class GooseDataService {
             currencyCode: 'CNY',
             offset,
             length: 200,
-          }).catch(() => null);
-          const recs = res?.records || res?.data?.records || res?.data?.list || [];
+          });
+          const recs = reportRows(res?.records ?? res?.data?.records ?? res?.data?.list);
           fetchedRows += recs.length;
           for (const r of recs) {
             const fbmQ = Number(r.fbmSalesQuantity || 0);
@@ -788,7 +822,8 @@ export class GooseDataService {
         }
       }
     } catch (err) {
-      console.warn('[dataService] fetchFbmHistFreight warning:', err.message);
+      this._warnings?.add('历史运费读取失败，沿用缓存或默认估值');
+      fetchedRows = 0;
     }
 
     const toObj = (map) => {
@@ -814,7 +849,7 @@ export class GooseDataService {
         },
       };
       this.cache.fbmHistFreightCache = payload;
-      writeCacheFile(this.cache);
+      this._saveCache();
       writeSidecar(payload);
       return payload;
     }
@@ -872,7 +907,7 @@ export class GooseDataService {
         () => this.fetchAllProductPerformance({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
         () => this.fetchOrderProfitList({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
         () => this.fetchAllFbaValid(),
-        () => this.fetchOpenShipments(forceRefresh),
+        () => this._stageShipments ?? this.fetchOpenShipments(forceRefresh),
         () => this.fetchCampaignReport({ profileId, reportDate: dr30.reportDate }),
         () => this.fetchAdProductReport({ profileId, reportDate: drSel.reportDate }),
         () => this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
@@ -883,7 +918,6 @@ export class GooseDataService {
         () => this.fetchSearchTerms({ profileId, reportDate: dr7.reportDate, compact: true }),
       ], 2);
 
-      const prevRaw = existing?.raw || {};
       const snapshot = {
         sid: String(sid),
         profileId: String(profileId),
@@ -894,28 +928,28 @@ export class GooseDataService {
         fetchedAt: new Date().toISOString(),
         fetchedAtMs: Date.now(),
         raw: {
-          perfList: perf30.length ? perf30 : (prevRaw.perfList || []),
-          perf14: perf14.length ? perf14 : (prevRaw.perf14 || []),
-          perf7: perf7.length ? perf7 : (prevRaw.perf7 || []),
-          orderProfitList: op30.length ? op30 : (prevRaw.orderProfitList || []),
-          op14: op14.length ? op14 : (prevRaw.op14 || []),
-          op7: op7.length ? op7 : (prevRaw.op7 || []),
-          fbaList: fbaList.length ? fbaList : (prevRaw.fbaList || []),
-          rawShipments: rawShipments.length ? rawShipments : (prevRaw.rawShipments || []),
-          camp30: camp30.length ? camp30 : (prevRaw.camp30 || []),
-          camp14: camp14.length ? camp14 : (prevRaw.camp14 || []),
-          camp7: camp7.length ? camp7 : (prevRaw.camp7 || []),
-          adProductRows: adProductRows.length ? adProductRows : (prevRaw.adProductRows || []),
-          adGroupRows: adGroupRows.length ? adGroupRows : (prevRaw.adGroupRows || []),
-          searchTermRows: searchTermRows.length ? searchTermRows : (prevRaw.searchTermRows || []),
-          searchTermRows14: searchTermRows14.length ? searchTermRows14 : (prevRaw.searchTermRows14 || []),
-          searchTermRows7: searchTermRows7.length ? searchTermRows7 : (prevRaw.searchTermRows7 || []),
+          perfList: perf30,
+          perf14: perf14,
+          perf7: perf7,
+          orderProfitList: op30,
+          op14: op14,
+          op7: op7,
+          fbaList: fbaList,
+          rawShipments: rawShipments,
+          camp30: camp30,
+          camp14: camp14,
+          camp7: camp7,
+          adProductRows: adProductRows,
+          adGroupRows: adGroupRows,
+          searchTermRows: searchTermRows,
+          searchTermRows14: searchTermRows14,
+          searchTermRows7: searchTermRows7,
         },
       };
 
       if (!this.cache.snapshots) this.cache.snapshots = {};
       this.cache.snapshots[cacheKey] = snapshot;
-      writeCacheFile(this.cache);
+      this._saveCache();
       return { ...snapshot, fromCache: false };
     })();
 
@@ -947,7 +981,7 @@ export class GooseDataService {
           search_type: 0,
           service_type: 1,
         });
-        const list = Array.isArray(res?.list) ? res.list : [];
+        const list = reportRows(res);
         rows.push(...list);
         if (list.length < length) break;
         offset += length;
@@ -965,11 +999,12 @@ export class GooseDataService {
         try {
           console.warn(`[fetchOrderProfitList] ${endDate} failed (${err.message}), retrying with end_date=${prevEnd}...`);
           all = await queryPages(startDate, prevEnd);
+          this._warnings?.add('订单利润仅更新至昨天');
         } catch (err2) {
-          console.warn(`[fetchOrderProfitList] fallback ${prevEnd} also failed:`, err2.message);
+          throw syncError('订单利润读取失败');
         }
       } else {
-        console.warn(`[fetchOrderProfitList] failed:`, err.message);
+        throw syncError('订单利润读取失败');
       }
     }
     return all.filter((r) => Array.isArray(r.sids) && r.sids.map(String).includes(String(sid)));
@@ -992,13 +1027,12 @@ export class GooseDataService {
           sort_field: 'volume',
           sort_type: 'desc',
         });
-        const list = Array.isArray(res?.list) ? res.list : [];
+        const list = reportRows(res);
         all.push(...list);
         if (list.length < length) break;
         offset += length;
       } catch (err) {
-        console.warn(`[fetchAllProductPerformance] page ${page} failed:`, err.message);
-        break;
+        throw syncError('商品表现读取失败');
       }
     }
     return all;
@@ -1016,12 +1050,12 @@ export class GooseDataService {
           dataType: 1,
           restockStatus: [0, 1],
         });
-        const list = Array.isArray(res?.list) ? res.list : [];
+        const list = reportRows(res);
         all.push(...list);
         if (list.length < length) break;
         offset += length;
       } catch {
-        break;
+        throw syncError('FBA 库存读取失败');
       }
     }
     return all;
@@ -1037,11 +1071,10 @@ export class GooseDataService {
         sort_field: 'spends',
         sort_type: 'desc',
       });
-      const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+      const list = reportRows(res);
       return list.filter((r) => r && r.campaign_id && r.spends_percent !== '100%');
     } catch (err) {
-      console.warn('[fetchCampaignReport] failed:', err.message);
-      return [];
+      throw syncError('广告活动读取失败');
     }
   }
 
@@ -1060,14 +1093,13 @@ export class GooseDataService {
           sort_field: 'spends',
           sort_type: 'desc',
         });
-        const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+        const list = reportRows(res);
         const clean = list.filter((r) => r && r.asin);
         all.push(...clean);
         if (clean.length < length || Number(clean[clean.length - 1]?.spends || 0) === 0) break;
         offset += length;
       } catch (err) {
-        console.warn(`[fetchAdProductReport] page ${page} failed:`, err.message);
-        break;
+        throw syncError('广告商品读取失败');
       }
     }
     return all;
@@ -1084,11 +1116,10 @@ export class GooseDataService {
         sort_field: 'spends',
         sort_type: 'desc',
       });
-      const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+      const list = reportRows(res);
       return list.filter((r) => r && r.ad_group_id && r.spends_percent !== '100%');
     } catch (err) {
-      console.warn('[fetchAdGroupReport] failed:', err.message);
-      return [];
+      throw syncError('广告组读取失败');
     }
   }
 
@@ -1118,14 +1149,14 @@ export class GooseDataService {
             report_date: reportDate,
             ...q,
           });
-          list = Array.isArray(pageRes) ? pageRes : (Array.isArray(pageRes?.data) ? pageRes.data : []);
+          list = reportRows(pageRes);
           break;
         } catch (err) {
+          if (attempt === 1) throw syncError('搜索词读取失败');
           if (attempt === 0) {
             await new Promise((r) => setTimeout(r, 600));
             continue;
           }
-          console.warn(`[fetchSearchTerms] ${q.sort_field} p${q.page} failed:`, err.message);
         }
       }
       for (const row of list) {
@@ -1304,7 +1335,7 @@ export class GooseDataService {
     const key = `${sid}_${currency}`;
     if (!this.cache.igPerfCache) this.cache.igPerfCache = {};
     const existing = this.cache.igPerfCache[key];
-    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000) && (existing.perf30?.length > 0 || existing.op30?.length > 0)) {
+    if (!forceRefresh && existing && this.isCacheUsable(existing.fetchedAtMs, 6 * 3600 * 1000)) {
       return existing;
     }
     const dr7 = getDateRange(7);
@@ -1322,21 +1353,18 @@ export class GooseDataService {
       this.fetchAllProductPerformance({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
       this.fetchOrderProfitList({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
     ]);
-    const prev = existing || {};
     const rec = {
       sid: String(sid),
       fetchedAtMs: Date.now(),
-      perf30: perf30.length ? perf30 : (prev.perf30 || []),
-      perf14: perf14.length ? perf14 : (prev.perf14 || []),
-      perf7: perf7.length ? perf7 : (prev.perf7 || []),
-      op30: op30.length ? op30 : (prev.op30 || []),
-      op14: op14.length ? op14 : (prev.op14 || []),
-      op7: op7.length ? op7 : (prev.op7 || []),
+      perf30: perf30,
+      perf14: perf14,
+      perf7: perf7,
+      op30: op30,
+      op14: op14,
+      op7: op7,
     };
-    if (rec.perf30.length > 0 || rec.op30.length > 0) {
-      this.cache.igPerfCache[key] = rec;
-      writeCacheFile(this.cache);
-    }
+    this.cache.igPerfCache[key] = rec;
+    this._saveCache();
     return rec;
   }
 
@@ -1359,7 +1387,7 @@ export class GooseDataService {
     if (!camp30.length && !adProductRows.length) {
       const emptyRec = { profileId: String(profileId), fetchedAtMs: Date.now(), camp30: [], camp14: [], camp7: [], adProductRows: [], searchTermRows: [], searchTermRows14: [], searchTermRows7: [] };
       this.cache.igAdsCache[key] = emptyRec;
-      writeCacheFile(this.cache);
+      this._saveCache();
       return emptyRec;
     }
     const [camp14, camp7] = await Promise.all([
@@ -1371,24 +1399,73 @@ export class GooseDataService {
       this.fetchSearchTerms({ profileId, reportDate: dr14.reportDate, compact: true }),
       this.fetchSearchTerms({ profileId, reportDate: dr7.reportDate, compact: true }),
     ]);
-    const prev = existing || {};
     const rec = {
       profileId: String(profileId),
       fetchedAtMs: Date.now(),
-      camp30: camp30.length ? camp30 : (prev.camp30 || []),
-      camp14: camp14.length ? camp14 : (prev.camp14 || []),
-      camp7: camp7.length ? camp7 : (prev.camp7 || []),
-      adProductRows: adProductRows.length ? adProductRows : (prev.adProductRows || []),
-      searchTermRows: searchTermRows.length ? searchTermRows : (prev.searchTermRows || []),
-      searchTermRows14: searchTermRows14.length ? searchTermRows14 : (prev.searchTermRows14 || []),
-      searchTermRows7: searchTermRows7.length ? searchTermRows7 : (prev.searchTermRows7 || []),
+      camp30: camp30,
+      camp14: camp14,
+      camp7: camp7,
+      adProductRows: adProductRows,
+      searchTermRows: searchTermRows,
+      searchTermRows14: searchTermRows14,
+      searchTermRows7: searchTermRows7,
     };
     this.cache.igAdsCache[key] = rec;
-    writeCacheFile(this.cache);
+    this._saveCache();
     return rec;
   }
 
-  async getV4Bundle({ forceRefresh = false, syncMode = 'auto', onProgress = null } = {}) {
+  _saveCache() {
+    if (this._staging) this._dirty = true;
+    else writeCacheFile(this.cache);
+  }
+
+  async getV4Bundle(options = {}) {
+    if (!options.forceRefresh && this.v4BundleCache)
+      return { ...this.v4BundleCache, syncMeta: this.getSyncStatus() };
+    if (this._building) {
+      if (!options.forceRefresh || this._buildingLive) return this._building;
+      await this._building.catch(() => {});
+      return this.getV4Bundle(options);
+    }
+    this._buildingLive = Boolean(options.forceRefresh);
+    this._building = this._publishBundle(options);
+    try { return await this._building; }
+    finally { this._building = null; }
+  }
+
+  async _publishBundle(options) {
+    // Keep all writes isolated, including unfinished siblings of a rejected Promise.all.
+    const stage = Object.assign(Object.create(this), {
+      cache: structuredClone(this.cache), inflight: new Map(), v4Sync: {...this.v4Sync},
+      _staging: true, _warnings: new Set(), v4BundleCache: null,
+    });
+    try {
+      await stage._buildV4Bundle(options);
+      if (!options.forceRefresh) {
+        for (const warning of stage.cache.syncWarnings || []) stage._warnings.add(warning);
+      }
+      stage.cache.syncWarnings = [...stage._warnings];
+      if (stage._dirty) writeCacheFile(stage.cache);
+      this.cache = stage.cache;
+      this.v4BundleCache = stage.v4BundleCache;
+      if (stage._pendingSidecar) {
+        try { replace(path.join(DATA_DIR,'fbm-hist-freight.json'),Buffer.from(JSON.stringify(stage._pendingSidecar))); }
+        catch { stage._warnings.add('历史运费副本写入失败'); }
+      }
+      this.v4Sync.lastSyncAtMs = options.forceRefresh ? Date.now() : stage.v4Sync.lastSyncAtMs;
+      this.v4Sync.version = stage.v4Sync.version;
+      if (options.forceRefresh || !this.v4BundleCache.fromCache) this.v4Sync.lastSyncError = '';
+      this.v4Sync.warnings = [...stage._warnings];
+      return { ...this.v4BundleCache, syncMeta: this.getSyncStatus() };
+    } catch (err) {
+      const failure = err.code === 'SYNC_INCOMPLETE' ? err : syncError('同步未完成，请检查领星连接和本机存储');
+      this.v4Sync.lastSyncError = failure.message;
+      throw failure;
+    }
+  }
+
+  async _buildV4Bundle({ forceRefresh = false, syncMode = 'auto', onProgress = null } = {}) {
     if (!forceRefresh && this.v4BundleCache) {
       return { ...this.v4BundleCache, syncMeta: this.getSyncStatus() };
     }
@@ -1414,6 +1491,7 @@ export class GooseDataService {
 
       report('拉取店铺与FBA在库清单...', 10);
       shops = await this.getShops(refreshStatic);
+      this._stageShops = shops;
       gigaUs = shops.find((s) => s.country === 'US' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'US');
       gigaCa = shops.find((s) => s.country === 'CA' && /giga/i.test(s.alias)) || shops.find((s) => s.country === 'CA');
       igUs = shops.find((s) => s.country === 'US' && /ingozen/i.test(s.alias)) || null;
@@ -1424,6 +1502,7 @@ export class GooseDataService {
       allListings = await this.fetchAllListings(allSids, refreshLive);
       report('拉取FBA在途货件与国内仓采购...', 24);
       allShipments = await this.fetchOpenShipments(refreshLive, allSids);
+      this._stageShipments = allShipments;
       localProducts = await this.fetchLocalProducts(refreshStatic);
       purchaseReport = await this.fetchPurchaseReport(refreshLive);
       localStock = await this.fetchLocalWarehouseStock(refreshLive);
@@ -3265,7 +3344,7 @@ export class GooseDataService {
       if (!this.v4Sync.version) this.v4Sync.version = 1;
     }
     const bundle = {
-      serverVersion: '5.7.4',
+      serverVersion: '6.1.1',
       fx: 0.73,
       baseDate,
       generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),
