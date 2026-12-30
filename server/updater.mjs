@@ -28,6 +28,14 @@ export function validate(root) {
   const list=files(root);
   for(const name of ['server/index.mjs','server/runtime.mjs','server/updater.mjs','public/index.html','public/ops-save.js','scripts/start-mobile-tunnel.mjs','package.json'])
     if(!list.includes(name) || !fs.statSync(path.join(root,name)).size) throw Error('更新包缺少 '+name);
+  // Validate the local entry points in the candidate, never against the old install.
+  const html=fs.readFileSync(path.join(root,'public','index.html'),'utf8');
+  const assets=[...html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)=["']\.\/([^"'?#]+\.(?:js|css))["'?#]/gi)];
+  if(!assets.length) throw Error('工作台缺少资源引用');
+  for(const [,asset] of assets) {
+    const name='public/'+asset;
+    if(!list.includes(name) || !fs.statSync(path.join(root,name)).size) throw Error('更新包缺少 '+name);
+  }
   const meta=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
   if(meta.name!=='goose-ops-workbench' || !meta.version) throw Error('更新包不匹配');
   for(const rel of list.filter(x=>/\.(mjs|js)$/.test(x)))

@@ -72,3 +72,17 @@ test('Windows 入口只引用 ASCII 路径，不按端口或进程名强杀',()=
     assert.doesNotMatch(text,/[^\x00-\x7f]|taskkill/i);
   }
 });
+
+test('更新前拒绝页面引用缺失和空白的脚本或样式',t=>{
+  const {src}=fixture(t);
+  for(const name of ['server/index.mjs','server/runtime.mjs','server/updater.mjs','public/ops-save.js','scripts/start-mobile-tunnel.mjs','package.json']) {
+    fs.mkdirSync(path.dirname(path.join(src,name)),{recursive:true});
+    fs.writeFileSync(path.join(src,name),'{}');
+  }
+  for(const [tag,name] of [['<script defer src="./pricing.js"></script>','pricing.js'],['<link rel="stylesheet" href="./base.css">','base.css']]) {
+    fs.writeFileSync(path.join(src,'public/index.html'),tag);
+    assert.throws(()=>validate(src),e=>e.message.endsWith('public/'+name));
+    fs.writeFileSync(path.join(src,'public',name),'');
+    assert.throws(()=>validate(src),e=>e.message.endsWith('public/'+name));
+  }
+});
