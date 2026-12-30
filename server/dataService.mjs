@@ -3116,20 +3116,36 @@ export class GooseDataService {
       e.costRmb = r2(e.costRmb + Number(r.stock_cost || 0));
     }
 
-    // Aggregate US & CA Amazon metrics per model code across ALL shops (Giga + InGozen)
+    // Aggregate US & CA Amazon metrics per model code across ALL shops (with per-store breakdown!)
     const aggSiteByModel = (pack) => {
       const map = new Map();
       for (const p of pack?.products || []) {
         const m = String(p.model || '').toUpperCase();
         if (!m) continue;
+        const stName = p.store === 'InGozen' ? 'InGozen' : 'Giga';
         if (!map.has(m)) {
           map.set(m, {
             avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0,
-            asin: p.asin, msku: p.msku, store: p.store, hasImg: Boolean(p.hasMainImg),
+            asin: p.asin, msku: p.msku, store: stName, stores: [], byStore: {},
+            hasImg: Boolean(p.hasMainImg),
             principal: p.principal, seasonId: p.seasonId, seasonName: p.seasonName,
           });
         }
         const e = map.get(m);
+        if (!e.stores.includes(stName)) e.stores.push(stName);
+        if (!e.byStore[stName]) {
+          e.byStore[stName] = { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0, msku: p.msku, asin: p.asin };
+        }
+        const bs = e.byStore[stName];
+        bs.avail += Number(p.avail || 0);
+        bs.fcRes += Number(p.fcRes || 0);
+        bs.inb += Number(p.inb || 0);
+        bs.soldTotal += Number(p.totalVol || 0);
+        bs.sold30 += Number(p.w?.d30?.vol || 0);
+        bs.sold14 += Number(p.w?.d14?.vol || 0);
+        bs.sold7 += Number(p.w?.d7?.vol || 0);
+        bs.vel = r2(bs.vel + Number(p.vel || 0));
+
         e.avail += Number(p.avail || 0);
         e.fcRes += Number(p.fcRes || 0);
         e.inb += Number(p.inb || 0);
@@ -3138,7 +3154,7 @@ export class GooseDataService {
         e.sold14 += Number(p.w?.d14?.vol || 0);
         e.sold7 += Number(p.w?.d7?.vol || 0);
         e.vel = r2(e.vel + Number(p.vel || 0));
-        if (p.store === 'Giga' && e.store !== 'Giga') { e.asin = p.asin; e.msku = p.msku; e.store = p.store; }
+        if (stName === 'Giga' && e.store !== 'Giga') { e.asin = p.asin; e.msku = p.msku; e.store = stName; }
         if (p.hasMainImg && !e.hasImg) { e.hasImg = true; e.asin = p.asin; }
         if ((!e.principal || e.principal === '未分配') && p.principal && p.principal !== '未分配') e.principal = p.principal;
       }
@@ -3195,11 +3211,14 @@ export class GooseDataService {
           .map(({ picUrl: _ignore, ...rest }) => rest);
         const erpPic = it.picUrl || (rawOrders.find((o) => o.picUrl)?.picUrl || '');
 
-        const u = usModelAgg.get(it.code) || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0 };
-        const ca = caModelAgg.get(it.code) || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0 };
+        const u = usModelAgg.get(it.code) || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0, stores: [], byStore: {} };
+        const ca = caModelAgg.get(it.code) || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold14: 0, sold7: 0, vel: 0, stores: [], byStore: {} };
         const usSoldTotal = Math.max(Number(cumSales?.bySiteModel?.[`US_${it.code}`] || 0), u.soldTotal, u.sold30);
         const caSoldTotal = Math.max(Number(cumSales?.bySiteModel?.[`CA_${it.code}`] || 0), ca.soldTotal, ca.sold30);
         const primary = usModelAgg.get(it.code) || caModelAgg.get(it.code) || null;
+        const storesSet = new Set([...(u.stores || []), ...(ca.stores || [])]);
+        if (!storesSet.size) storesSet.add(it.prefix === 'IG' ? 'InGozen' : 'Giga');
+        const stores = [...storesSet];
         const seasonId = primary?.seasonId || (
           /圣诞/.test(it.seasonName) ? 'christmas' : /冬季/.test(it.seasonName) ? 'winter' :
           /情人/.test(it.seasonName) ? 'valentine' : /圣帕/.test(it.seasonName) ? 'st_patrick' :
@@ -3219,7 +3238,8 @@ export class GooseDataService {
           cgPriceRmb: it.cgPriceRmb,
           asin: primary?.asin || '',
           msku: primary?.msku || it.pickSku,
-          store: primary?.store || 'Giga',
+          store: primary?.store || (it.prefix === 'IG' ? 'InGozen' : 'Giga'),
+          stores,
           hasImg: Boolean(primary?.hasImg),
           principal: primary?.principal || '未分配',
           seasonId,
@@ -3230,9 +3250,11 @@ export class GooseDataService {
           purQty, recvQty, waitQty, overdueQty, retQty, purAmtRmb, waitAmtRmb,
           localAvail, localLock, localTotal: localAvail + localLock, localCostRmb,
           orders,
-          // Amazon US & CA split
+          // Amazon US & CA split (total + per-store)
           us: { avail: u.avail, fcRes: u.fcRes, inb: u.inb, soldTotal: usSoldTotal, sold30: u.sold30, sold7: u.sold7, vel: u.vel },
           ca: { avail: ca.avail, fcRes: ca.fcRes, inb: ca.inb, soldTotal: caSoldTotal, sold30: ca.sold30, sold7: ca.sold7, vel: ca.vel },
+          usByStore: u.byStore || {},
+          caByStore: ca.byStore || {},
         };
       })
       .sort((a, b) => a.sortNum - b.sortNum);

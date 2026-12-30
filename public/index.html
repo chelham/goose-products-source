@@ -1646,9 +1646,12 @@
           { id: 'daily', t: '复盘记录', c: sig.openTasks.length, u: false }
         ];
       } else if (hub === 'supply') {
+        const invCnt = ((DATA && DATA.inventoryLedger) || []).filter(function (x) {
+          return ledMatchesShop(x) && (S.owner === 'all' || x.principal === S.owner);
+        }).length;
         tabs = [
           { id: 'pacing', mode: 'matrix', t: '断货控速 (50天)', c: sig.paceUrg.length, u: sig.paceUrg.length > 0, active: S.tab === 'pacing' && S.pMode !== 'freight' },
-          { id: 'inventory', t: '采购与全盘库存', c: (DATA && DATA.inventoryLedger ? DATA.inventoryLedger.length : 0), u: false, active: S.tab === 'inventory' },
+          { id: 'inventory', t: '采购与全盘库存', c: invCnt, u: false, active: S.tab === 'inventory' },
           { id: 'pacing', mode: 'freight', t: '货代物流 (YT/NZ)', c: 0, u: false, active: S.tab === 'pacing' && S.pMode === 'freight' },
           { id: 'fbm_anomaly', t: 'FBM 尾程售后', c: fbmNeedCnt, u: fbmNeedCnt > 0, active: S.tab === 'fbm_anomaly' }
         ];
@@ -5278,9 +5281,17 @@
         })
       );
     }
+    function ledMatchesShop(x) {
+      if (S.shop === 'all') return true;
+      if (Array.isArray(x.stores) && x.stores.length) return x.stores.indexOf(S.shop) !== -1;
+      const st = String(x.store || 'Giga').toLowerCase().indexOf('ingozen') !== -1 ? 'InGozen' : 'Giga';
+      return st === S.shop;
+    }
+
     function rInventory(d) {
-      const led = (DATA && DATA.inventoryLedger) || [];
-      if (!led.length) {
+      const ledAll = (DATA && DATA.inventoryLedger) || [];
+      const led = ledAll.filter(ledMatchesShop);
+      if (!ledAll.length) {
         const isOld = !DATA || !DATA.serverVersion || DATA.serverVersion < '4.7';
         return '<div class="card c-pad empty" style="max-width:660px;margin:20px auto;text-align:left">'
           + '<div class="b" style="font-size:15.5px;margin-bottom:8px">' + (isOld ? '⚠️ 请重启新版后台（GooseOps 4.7）以加载全盘采购单与产品图库' : '暂无全盘库存数据') + '</div>'
@@ -5306,19 +5317,21 @@
         + '<button class="pill ' + (S.inv.view !== 'logistics' ? 'on-ac' : '') + '" style="padding:5px 12px;font-size:12.5px" onclick="S.inv.view=\'ledger\';render()">📦 全盘库存总览（采购/到货/国内仓/FBA/销量）</button>'
         + '<button class="pill ' + (S.inv.view === 'logistics' ? 'on-ac' : '') + '" style="padding:5px 12px;font-size:12.5px" onclick="S.inv.view=\'logistics\';syncProcurementBoard(true);render()">🚚 采购物流跟进 <span class="pcnt">' + pendingTotalCnt + '单未到</span></button>'
         + '</div>'
-        + '<div class="row-w" style="gap:8px">' + pbMini + '<span class="sub">' + (S.inv.view === 'logistics' ? '与独立采购看板双向实时同步 · 下单时间从早到晚' : '全链路库存盘子 · 已自动合并采购看板最新状态与ETA') + '</span></div>'
+        + '<div class="row-w" style="gap:8px">' + pbMini + '<span class="sub">' + (S.inv.view === 'logistics' ? '与独立采购看板双向实时同步 · 下单时间从早到晚' : '全链路库存盘子 · 已按左侧店铺与负责人联动') + '</span></div>'
         + '</div></div>';
 
       if (S.inv.view === 'logistics') {
         return rInvLogistics(d, led, viewBar);
       }
 
-      const siteLabel = S.site === 'US' ? '美站 US' : S.site === 'CA' ? '加站 CA' : '美+加合并';
+      const shopSuffix = S.shop !== 'all' ? (' · ' + S.shop) : '';
+      const siteLabel = (S.site === 'US' ? '美站 US' : S.site === 'CA' ? '加站 CA' : '美+加合并') + shopSuffix;
+      const emptySite = { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold7: 0, vel: 0 };
       const rowsAll = led.filter(function (x) {
         return S.owner === 'all' || x.principal === S.owner;
       }).map(function (x) {
-        const u = x.us || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold7: 0, vel: 0 };
-        const ca = x.ca || { avail: 0, fcRes: 0, inb: 0, soldTotal: 0, sold30: 0, sold7: 0, vel: 0 };
+        const u = S.shop !== 'all' ? ((x.usByStore && x.usByStore[S.shop]) || emptySite) : (x.us || emptySite);
+        const ca = S.shop !== 'all' ? ((x.caByStore && x.caByStore[S.shop]) || emptySite) : (x.ca || emptySite);
         const avail = S.site === 'US' ? u.avail : S.site === 'CA' ? ca.avail : (u.avail + ca.avail);
         const fcRes = S.site === 'US' ? u.fcRes : S.site === 'CA' ? ca.fcRes : (u.fcRes + ca.fcRes);
         const inb = S.site === 'US' ? u.inb : S.site === 'CA' ? ca.inb : (u.inb + ca.inb);
@@ -5398,17 +5411,17 @@
       window._invExportRows = fil;
 
       // Aggregate KPIs for current filtered rows
-      let tPur = 0, tPurAmt = 0, tRecv = 0, tWait = 0, tWaitAmt = 0, tLocal = 0, tLocalCost = 0, tInb = 0, tAvail = 0, tFcRes = 0, tSoldTot = 0, tSold30 = 0;
+      let tPur = 0, tPurAmt = 0, tRecv = 0, tWait = 0, tWaitAmt = 0, tLocal = 0, tLocalAvail = 0, tLocalLock = 0, tLocalCost = 0, tInb = 0, tAvail = 0, tFcRes = 0, tSoldTot = 0, tSold30 = 0;
       fil.forEach(function (r) {
         tPur += r.x.purQty; tPurAmt += r.x.purAmtRmb; tRecv += r.x.recvQty; tWait += r.x.waitQty; tWaitAmt += r.x.waitAmtRmb;
-        tLocal += r.x.localTotal; tLocalCost += r.x.localCostRmb; tInb += r.inb; tAvail += r.avail; tFcRes += r.fcRes;
+        tLocal += r.x.localTotal; tLocalAvail += r.x.localAvail; tLocalLock += r.x.localLock; tLocalCost += r.x.localCostRmb; tInb += r.inb; tAvail += r.avail; tFcRes += r.fcRes;
         tSoldTot += r.soldTotal; tSold30 += r.sold30;
       });
       const fWan = function (v) { return v >= 10000 ? ('¥' + (v / 10000).toFixed(1) + '万') : ('¥' + Math.round(v).toLocaleString('en-US')); };
       const kpiBar = '<div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px">'
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🛒 累计采购总量</div><div class="v tnum" style="font-size:18px">' + tPur.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">' + fWan(tPurAmt) + '</div></div>'
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🏭 已到货 / 工厂待到货</div><div class="v tnum" style="font-size:18px"><span class="tok">' + tRecv.toLocaleString('en-US') + '</span> / <span class="tw">' + tWait.toLocaleString('en-US') + '</span></div><div class="sub" style="margin-top:2px">待交货 ' + fWan(tWaitAmt) + '</div></div>'
-        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🏠 国内仓现货</div><div class="v tnum tt" style="font-size:18px">' + tLocal.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">货值 ' + fWan(tLocalCost) + '</div></div>'
+        + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🏠 国内仓现货</div><div class="v tnum tt" style="font-size:18px">' + tLocalAvail.toLocaleString('en-US') + '<span class="sub"> 可用' + (tLocalLock > 0 ? (' +锁' + tLocalLock.toLocaleString('en-US')) : '') + '</span></div><div class="sub" style="margin-top:2px">合计 ' + tLocal.toLocaleString('en-US') + ' 件 · ' + fWan(tLocalCost) + '</div></div>'
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">🚢 FBA 真在途 (' + siteLabel + ')</div><div class="v tnum" style="font-size:18px;color:#2563EB">' + tInb.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">未接收在途货件</div></div>'
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📦 FBA 在库 (' + siteLabel + ')</div><div class="v tnum tok" style="font-size:18px">' + tAvail.toLocaleString('en-US') + '<span class="sub"> 可售</span></div><div class="sub" style="margin-top:2px">调拨/预留 +' + tFcRes.toLocaleString('en-US') + '</div></div>'
         + '<div class="stat-box" style="background:var(--surface);border:1px solid var(--line);padding:11px 13px"><div class="l">📈 累计已销售 (' + siteLabel + ')</div><div class="v tnum" style="font-size:18px">' + tSoldTot.toLocaleString('en-US') + '<span class="sub"> 件</span></div><div class="sub" style="margin-top:2px">近30天 <b class="tt">' + tSold30.toLocaleString('en-US') + '</b> 件</div></div>'
