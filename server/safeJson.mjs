@@ -172,3 +172,29 @@ export function commitOps(file,body) {
   writeStore(file,next);
   return {status:200,ok:true,revision:version};
 }
+
+// Read only the newest copy for each known store. Never return records or paths.
+export function backupInventory(dir) {
+  return Object.entries(stores).map(([name,label])=>{
+    const file=path.join(dir,name);
+    const info={label,source:'unknown',copy:'unknown',count:0};
+    try {
+      const copies=listCopies(file);
+      const latest=copies[0];
+      info.count=copies.length;
+      if(latest) Object.assign(info,{time:latest.time,type:latest.type});
+      const raw=existing(file);
+      info.source=raw ? 'invalid' : 'missing';
+      if(raw) {
+        try { decode(file,raw); info.source='valid'; } catch {}
+      }
+      if(!latest) info.copy='none';
+      else {
+        info.copy='invalid';
+        const saved=readCopy(file,latest.id);
+        info.copy=saved.equals(raw || Buffer.alloc(0)) ? 'current' : 'previous';
+      }
+    } catch { /* Keep unavailable or damaged state, without exposing exception details. */ }
+    return info;
+  });
+}

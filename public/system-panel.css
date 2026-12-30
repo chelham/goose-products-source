@@ -1,0 +1,54 @@
+#systemOpen,#systemPanel button {
+  font:inherit; color:var(--ac); background:var(--ac-bg); border:0; border-radius:12px;
+  padding:9px 13px; cursor:pointer; white-space:nowrap; font-size:13px; font-weight:550;
+  transition:background .18s,transform .18s;
+}
+#systemOpen {display:flex; align-items:center; gap:9px; width:100%; margin-bottom:8px; padding:9px; color:var(--ink); background:var(--subtle)}
+#systemOpen svg {color:var(--ac)}
+#systemOpen span {margin-left:auto;font:20px/1 system-ui;color:var(--ink3)}
+#systemPanel {
+  width:min(536px,94vw); max-height:90vh; max-height:90dvh; padding:0; margin:auto;
+  border:1px solid #ffffffc9; border-radius:26px; font-size:14px; color:var(--ink);
+  background:var(--bg); box-shadow:0 24px 90px #11264738,0 3px 12px #14274c0d;
+  overscroll-behavior:contain; overflow:auto;
+}
+#systemPanel::backdrop {background:#13233e42; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px)}
+#systemPanel header {display:flex;align-items:center;gap:9px;position:sticky;top:0;z-index:1;padding:16px 20px;background:var(--bg)}
+#systemPanel h2 {font-size:20px;font-weight:650;letter-spacing:-.4px;margin:0 auto 0 0}
+#systemPanel h3 {font-size:15px;font-weight:600;margin:0}
+#systemPanel #systemClose {background:#e6eaf1;color:var(--ink2);font-size:21px;line-height:1;padding:0;width:34px;height:34px;border-radius:50%}
+#systemPanel #systemReload {background:transparent;padding:9px 6px}
+#systemPanel button:disabled {opacity:.55;cursor:default}
+#systemPanel .sys-body {padding:0 18px 16px}
+#systemPanel .sys-hero,#systemPanel .sys-row {display:flex;align-items:center;justify-content:space-between;gap:12px;line-height:1.5}
+#systemPanel .sys-hero {justify-content:flex-start;padding:6px 4px 16px}
+#systemPanel .sys-hero svg {width:46px;color:var(--ac);filter:drop-shadow(0 4px 5px #0965d626)}
+#systemPanel strong {font-size:17px;font-variant-numeric:tabular-nums}
+#systemPanel p,#systemPanel footer {margin:3px 0 0;font-size:12px;color:var(--ink3);line-height:1.6;overflow-wrap:anywhere}
+#systemPanel section {border-radius:18px;background:white;padding:0 16px;box-shadow:0 1px 4px #1929450a;margin-bottom:12px}
+#systemPanel .sys-row {padding:15px 0}
+#systemPanel .sys-row ~ .sys-row,#systemPanel details {border-top:1px solid var(--line)}
+#systemPanel progress {width:100%;accent-color:var(--ac)}
+#systemPanel summary {cursor:pointer;color:var(--ac);font-size:13px;padding:12px 0}
+#systemPanel .sys-help {padding-bottom:14px;margin:0}
+#systemPanel .sys-note,#systemFeedback:not(:empty) {padding:9px 12px;margin:0 0 12px;border-radius:12px;color:#865009;background:#fff2d9}
+#systemPanel #systemFeedback:empty {display:none}
+#systemPanel #systemFeedback:not(:empty) {color:var(--ink2);background:#eaf1fa}
+#systemPanel footer {text-align:center}
+#systemCopies .sys-row {font-size:13px;padding:10px 0}
+#systemCopies span {white-space:nowrap;color:var(--ink2);font-size:12px}
+#systemCopies span.good {color:var(--ok)}
+#systemCopies span.warn {color:#995200}
+@media(hover:hover){#systemOpen:hover,#systemPanel button:enabled:hover {background:#dceafd}}
+@media(prefers-reduced-motion:no-preference){
+  #systemPanel[open] {animation:sysEnter .22s var(--go-ease)}
+  #systemOpen:active,#systemPanel button:active {transform:scale(.97)}
+  @keyframes sysEnter {from {opacity:0;transform:translateY(12px) scale(.98)}}
+}
+@media(max-width:540px){
+  #systemPanel {width:100vw;max-width:none;max-height:92dvh;margin:auto 0 0;border-radius:24px 24px 0 0}
+  #systemPanel .sys-body {padding:0 12px max(16px,env(safe-area-inset-bottom))}
+  #systemPanel .sys-row {gap:8px}
+  #systemPanel button,#systemOpen {min-height:42px}
+  #systemPanel #systemClose {width:42px;height:42px}
+}

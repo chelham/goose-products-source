@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#f5f7fb" />
-  <title>GooseOps 6.1.2 · 门廊鹅服运营工作台</title>
+  <title>GooseOps 6.1.3 · 门廊鹅服运营工作台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2040%2040%22%20width%3D%2238%22%20height%3D%2238%22%20aria-hidden%3D%22true%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22gooseBlue%22%20x2%3D%22.85%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%2370ceff%22%2F%3E%3Cstop%20offset%3D%22.54%22%20stop-color%3D%22%232680fc%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23315bea%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%2240%22%20height%3D%2240%22%20rx%3D%2212%22%20fill%3D%22url(%23gooseBlue)%22%2F%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M6%2019c4.7%203.1%207-1.3%2012.4.6%201-3.9-2-8.7%201.7-11.3%203.3-2.4%208.6-1%208.8%203.4l-.7%202.1c-6.1.4-.8%206.3-1%2010.3-.2%205-4.6%207.7-10.2%207.1C10.7%2030.5%207%2026%206%2019Z%22%2F%3E%3Cpath%20d%3D%22M28.6%2011.2c1.9%201.1%204.3.7%205.2%202.4-1%201-3.6%201-5.8.4Z%22%20fill%3D%22%23ffd483%22%2F%3E%3Ccircle%20cx%3D%2225%22%20cy%3D%2210.8%22%20r%3D%221.1%22%20fill%3D%22%23113e83%22%2F%3E%3Cpath%20d%3D%22M11.4%2023.6c1.8%203%206.2%203.7%209%201.3%22%20stroke%3D%22%2386caff%22%20stroke-linecap%3D%22round%22%20stroke-width%3D%221.7%22%20fill%3D%22none%22%2F%3E%3C%2Fsvg%3E" />
   <meta name="description" content="美加双站门廊鹅服运营工作台：工作台、单品决策台、广告中心、供应链与物流、新品与备货、年度目标。" />
   <style>
@@ -605,6 +605,8 @@
     .desk-kpi.on-ok { border-color: #A6F4C5; background: #F6FEF9; box-shadow: 0 0 0 2px rgba(6,118,71,.1); }
   </style>
   <link rel="stylesheet" href="./goose-ui.css" />
+  <link rel="stylesheet" href="./system-panel.css" />
+  <script defer src="./system-panel.js"></script>
   <script defer src="./goose-ui.js"></script>
 </head>
 <body>
@@ -614,7 +616,7 @@
       <div class="brand">
         <div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true"><defs><linearGradient id="gooseBlue" x2=".85" y2="1"><stop stop-color="#70ceff"/><stop offset=".54" stop-color="#2680fc"/><stop offset="1" stop-color="#315bea"/></linearGradient></defs><rect width="40" height="40" rx="12" fill="url(#gooseBlue)"/><path fill="#fff" d="M6 19c4.7 3.1 7-1.3 12.4.6 1-3.9-2-8.7 1.7-11.3 3.3-2.4 8.6-1 8.8 3.4l-.7 2.1c-6.1.4-.8 6.3-1 10.3-.2 5-4.6 7.7-10.2 7.1C10.7 30.5 7 26 6 19Z"/><path d="M28.6 11.2c1.9 1.1 4.3.7 5.2 2.4-1 1-3.6 1-5.8.4Z" fill="#ffd483"/><circle cx="25" cy="10.8" r="1.1" fill="#113e83"/><path d="M11.4 23.6c1.8 3 6.2 3.7 9 1.3" stroke="#86caff" stroke-linecap="round" stroke-width="1.7" fill="none"/></svg></div>
         <div>
-          <div class="brand-t">GooseOps 6.1.2</div>
+          <div class="brand-t">GooseOps 6.1.3</div>
           <div class="brand-s">Giga · InGozen</div>
         </div>
         <button class="mob-close-btn" onclick="closeMobNav()" aria-label="关闭菜单">✕</button>
@@ -641,6 +643,10 @@
       <nav class="nav" id="sideNav"></nav>
 
       <div class="side-foot">
+        <button id="systemOpen" aria-haspopup="dialog" aria-controls="systemPanel">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="5"/><path d="M2 12h5l3-5 4 10 3-5h5"/></svg>
+          系统管理<span aria-hidden="true">›</span>
+        </button>
         <div id="snapMeta">领星只读快照</div>
         <div class="row-b" style="margin-top:6px;gap:4px">
           <span>按 <kbd style="background:#F3F4F6;border:1px solid #E5E7EB;padding:0 4px;border-radius:4px;color:#374151">/</kbd> 搜索</span>
@@ -678,6 +684,36 @@
     </div>
   </div>
 
+  <dialog id="systemPanel" aria-labelledby="systemTitle">
+    <header><h2 id="systemTitle">系统管理</h2>
+      <button id="systemReload">刷新状态</button><button id="systemClose" aria-label="关闭系统管理" autofocus>×</button>
+    </header>
+    <div class="sys-body">
+      <p id="systemFeedback" role="status"></p>
+      <div id="systemContent" hidden>
+        <div class="sys-hero">
+          <svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="15" fill="currentColor"/><path d="M8 24h9l5-11 6 22 5-11h7" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+          <div><strong id="systemVersion"></strong><p id="systemRuntime"></p></div>
+        </div>
+        <p id="systemUpdate" class="sys-note" hidden>发现未完成的更新。请在电脑上重新运行「一键更新GooseOps.bat」并查看提示。</p>
+        <section>
+          <div class="sys-row"><div><h3>领星同步</h3><p id="systemSync"></p></div>
+          <button id="systemSyncNow">立即同步</button></div>
+          <progress id="systemProgress" max="100" aria-label="领星同步进度" hidden></progress>
+          <p id="systemSyncNote" class="sys-note" hidden></p>
+          <div class="sys-row"><div><h3>手机访问</h3><p id="systemNetwork"></p></div>
+          <button id="systemMobile">查看连接</button></div>
+        </section>
+        <section>
+          <div class="sys-row"><div><h3>数据备份</h3><p id="systemSummary"></p></div>
+          <button id="systemBackup">立即备份</button></div>
+          <details id="systemDetails"><summary>各类数据的最新备份</summary><div id="systemCopies"></div></details>
+          <p class="sys-help">仅备份已保存的业务文件。浏览器草稿、MCP 密钥和领星缓存不在其中。恢复请在电脑上打开「数据备份与恢复.bat」。</p>
+        </section>
+        <footer id="systemChecked"></footer>
+      </div>
+    </div>
+  </dialog>
   <div id="mobModal" class="db" onclick="if(event.target===this) closeMobileModal()">
     <div class="dp" style="width:min(460px,100vw)">
       <div class="dh">
@@ -10301,6 +10337,7 @@
     document.addEventListener('compositionstart', function () { window._ime = true; });
     document.addEventListener('compositionend', function () { window._ime = false; });
     document.addEventListener('keydown', function (e) {
+      if (document.getElementById('systemPanel')?.open) return;
       if (e.key === '/' && document.activeElement && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'SELECT') { e.preventDefault(); if (gs) gs.focus(); }
       else if (e.key === 'Escape') { closeDrawer(); closePoDrawer(); const lb = document.getElementById('lb'); if (lb) lb.classList.remove('open'); const dd = document.getElementById('gSearchDD'); if (dd) dd.classList.remove('open'); }
     });
@@ -10321,6 +10358,7 @@
     function updateSyncUi(st) {
       if (!st) return;
       window._syncMeta = st;
+      window.updateSystemSync?.(st);
       const notice = document.getElementById('syncNotice');
       if (notice) {
         const retained = st.lastSyncAtMs ? '，上次同步于 ' + new Date(st.lastSyncAtMs).toLocaleString('zh-CN') : '';
@@ -10506,13 +10544,14 @@
         const json = await res.json();
         if (!res.ok || !json.ok) {
           toast('同步启动失败：' + (json.error || res.status));
-          return;
+          return false;
         }
         if (json.status) updateSyncUi(json.status);
         toast('⏳ 已在后台启动领星同步，可继续操作页面，完成后自动更新');
         scheduleSyncPoll(2000);
       } catch (err) {
         toast('触发同步失败：' + (err.message || err));
+        return false;
       }
     }
 

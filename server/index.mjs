@@ -1,3 +1,4 @@
+import {createSystemPanel} from './systemPanel.mjs';
 import { readOps, commitOps, backupAll } from './safeJson.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -238,6 +239,7 @@ function renderMobileLoginHtml() {
 
 const instance=crypto.randomUUID();
 const version=JSON.parse(fs.readFileSync(path.join(ROOT_DIR,'package.json'),'utf8')).version;
+const systemPanel=createSystemPanel(path.join(ROOT_DIR,'data'),version);
 const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://localhost:${PORT}`);
@@ -285,6 +287,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/api/system/status' && req.method === 'GET') {
+      return sendJson(res,200,systemPanel.status(dataService.getSyncStatus(),getMobileNetworkInfo()));
+    }
+    if (pathname === '/api/system/backup' && req.method === 'POST') {
+      const result=systemPanel.backup(req);
+      return sendJson(res,result.status,result.body);
+    }
     if (pathname === '/api/mobile-info' && req.method === 'GET') {
       return sendJson(res, 200, getMobileNetworkInfo());
     }
