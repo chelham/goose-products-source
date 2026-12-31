@@ -236,3 +236,71 @@ test('完整同步成功后才发布新缓存并清除错误提示',async t=>{
   assert.equal(result.syncMeta.lastSyncError,'');
   assert.equal(JSON.parse(fs.readFileSync(file)).listingsCache.list.length,15);
 });
+
+test('自动同步搜索词中途失败，库存继续更新，整组保留原时间，恢复后清除提示',async t=>{
+  const {service,file}=await fixture(t);
+  service.fetchCumulativeSales=async()=>({bySidAsin:{},bySiteModel:{}});
+  service.fetchFbmHistFreight=async()=>null;
+  let fail=false, qty=10, active=0,peak=0;
+  service.client.action=async(name,q)=>{
+    if(name==='erp_listing') return Array.from({length:15},(_,n)=>({asin:'SKU'+n,available:qty}));
+    if(name!=='ad_campaign_search_term_report') return [];
+    active++;
+    peak=Math.max(peak,active);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+    const [start,end]=q.report_date.split(' - ').map(Date.parse);
+    if(fail && end-start===13*86400000 && q.sort_field==='orders') throw Error('HTTP 429 private-value');
+    return [];
+  };
+  await service.getV4Bundle(live);
+  const old=service.cache.snapshots['1_30_v4'];
+  delete old.raw.termsAtMs; // Upgrade from 6.4.2
+  const stamp=old.fetchedAtMs=Date.now()-3600000;
+  for(const k of ['searchTermRows','searchTermRows14','searchTermRows7']) old.raw[k]=[{query:'old'+k}];
+  fail=true;
+  qty=12;
+  for(let n=0;n<2;n++) {
+    const out=await service.getV4Bundle({...live,syncMode:'auto'});
+    assert.match(out.syncMeta.warnings.join(),/Giga US 14天搜索词读取失败.*订单第1页.*请求受限.*沿用/);
+    assert.doesNotMatch(out.syncMeta.warnings.join(),/private-value/);
+    const disk=JSON.parse(fs.readFileSync(file));
+    assert.equal(disk.listingsCache.list[0].available,12);
+    const raw=disk.snapshots['1_30_v4'].raw;
+    assert.equal(raw.termsAtMs,stamp);
+    for(const k of ['searchTermRows','searchTermRows14','searchTermRows7']) assert.deepEqual(raw[k],old.raw[k]);
+  }
+  fail=false;
+  const result=await service.getV4Bundle(live);
+  assert.deepEqual(result.syncMeta.warnings,[]);
+  assert.deepEqual(service.cache.snapshots['1_30_v4'].raw.searchTermRows,[]);
+  assert.equal(peak,1);
+});
+
+test('无缓存、跨账号、未来时间、过期或不完整搜索词均拒绝回退',async t=>{
+  const {service}=await fixture(t);
+  service._staging=true;
+  service._stageShops=[{profileId:'2',alias:'InGozen',country:'CA'}];
+  service._warnings=new Set();
+  service.fetchSearchTerms=async()=>{throw Object.assign(Error('搜索词读取失败'),{code:'SYNC_INCOMPLETE'});};
+  const good={profileId:'2',fetchedAtMs:Date.now(),searchTermRows:[],searchTermRows7:[],searchTermRows14:[]};
+  const read=prev=>service.fetchTermWindows('2',30,{},{},{},prev);
+  for(const invalid of [null,{...good,profileId:'3'},{...good,termsAtMs:Date.now()+60000},
+    {...good,termsAtMs:Date.now()-25*3600000},{...good,searchTermRows7:null}]) {
+    await assert.rejects(read(invalid),/无可用/);
+  }
+  assert.equal(service._warnings.size,0);
+  assert.equal((await read(good)).termsAtMs,good.fetchedAtMs);
+});
+
+test('花费空页不再请求后续花费页，其他排序仍正常读取',async t=>{
+  const {service}=await fixture(t);
+  const queries=[];
+  service.client.action=async(name,q)=>{
+    queries.push(q.sort_field+q.page);
+    return q.sort_field==='orders'?[{query:'orders-only'}]:[];
+  };
+  const rows=await service.fetchSearchTerms({profileId:'2',reportDate:'2026-12-01 - 2026-12-30'});
+  assert.deepEqual(queries,['spends1','clicks1','orders1','impressions1']);
+  assert.equal(rows[0].query,'orders-only');
+});

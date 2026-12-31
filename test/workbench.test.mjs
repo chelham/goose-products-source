@@ -252,3 +252,13 @@ test('打开图片预览后逐层恢复焦点',()=>{
   run('syncTest()');
   assert.equal(doc.activeElement,start);
 });
+
+test('同步有旧搜索词时提示部分更新，成功后撤下提示',()=>{
+  const {nodes,run}=boot();
+  run("updateSyncUi({enabled:true,warnings:['搜索词沿用缓存']})");
+  assert.equal(nodes.syncBadge.textContent,'部分数据未更新');
+  assert.equal(nodes.syncNotice.hidden,false);
+  run("updateSyncUi({enabled:true,warnings:[]})");
+  assert.equal(nodes.syncNotice.hidden,true);
+  assert.match(nodes.syncBadge.textContent,/距下次/);
+});

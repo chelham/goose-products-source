@@ -54,6 +54,10 @@
           const lastClk = fmtSyncClock(st.lastSyncAtMs || (DATA && DATA.generatedAt));
           badge.textContent = '⚠️ 上次同步异常' + (lastClk ? (' · 沿用 ' + lastClk + ' 缓存') : '');
           badge.title = '错误原因：' + st.lastSyncError + '（下个周期将自动重试）';
+        } else if (st.warnings?.length) {
+          badge.className = 'tag tag-wn';
+          badge.textContent = st.enabled ? '部分数据未更新' : '自动已暂停 · 有同步提醒';
+          badge.title = st.warnings.join('。');
         } else if (!st.enabled) {
           badge.className = 'tag tag-n';
           const lastClk = fmtSyncClock(st.lastSyncAtMs || (DATA && DATA.generatedAt));
@@ -172,13 +176,13 @@
             applyBundlePayload(json, true);
             const clk = fmtSyncClock(st.lastSyncAtMs || json.generatedAt);
             const dur = st.lastSyncDurationSec ? (' · 耗时 ' + st.lastSyncDurationSec + 's') : '';
-            const srcTxt = st.lastSyncSource === 'manual' ? '已刷新最新领星数据' : '后台已自动更新领星数据';
+            const srcTxt = st.warnings?.length ? '⚠️ 部分数据未更新，请查看顶部提醒' : st.lastSyncSource === 'manual' ? '✅ 已刷新最新领星数据' : '✅ 后台已自动更新领星数据';
             if (isUserEditingInput()) {
               window._pendingAutoRender = true;
-              toast('✅ ' + srcTxt + '（' + clk + '），输入完成后自动刷新视图');
+              toast(srcTxt + '（' + clk + '），输入完成后自动刷新视图');
             } else {
               render();
-              toast('✅ ' + srcTxt + '（' + clk + dur + '）');
+              toast(srcTxt + '（' + clk + dur + '）');
             }
           }
         } else if (prevSyncing && !st.syncing && st.lastSyncError) {

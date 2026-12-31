@@ -893,8 +893,7 @@ export class GooseDataService {
         fbaList, rawShipments,
         camp30, adProductRows,
         camp14, adGroupRows,
-        camp7, searchTermRows,
-        searchTermRows14, searchTermRows7,
+        camp7,
       ] = await runBatch([
         () => this.fetchAllProductPerformance({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
         () => this.fetchOrderProfitList({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
@@ -909,10 +908,9 @@ export class GooseDataService {
         () => this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
         () => this.fetchAdGroupReport({ profileId, reportDate: drSel.reportDate }),
         () => this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
-        () => this.fetchSearchTerms({ profileId, reportDate: drSel.reportDate }),
-        () => this.fetchSearchTerms({ profileId, reportDate: dr14.reportDate, compact: true }),
-        () => this.fetchSearchTerms({ profileId, reportDate: dr7.reportDate, compact: true }),
       ], 2);
+      const terms = await this.fetchTermWindows(profileId, days, drSel, dr14, dr7,
+        existing?.currency === currency && existing?.sid === String(sid) ? existing : null);
 
       const snapshot = {
         sid: String(sid),
@@ -937,9 +935,7 @@ export class GooseDataService {
           camp7: camp7,
           adProductRows: adProductRows,
           adGroupRows: adGroupRows,
-          searchTermRows: searchTermRows,
-          searchTermRows14: searchTermRows14,
-          searchTermRows7: searchTermRows7,
+          ...terms,
         },
       };
 
@@ -1134,6 +1130,41 @@ export class GooseDataService {
     }
   }
 
+  // Read one window at a time. Never publish half a page set or combine
+  // old and new term windows for the same advertising account.
+  async fetchTermWindows(profileId, days, selected, fortnight, week, previous) {
+    const shop = this._stageShops?.find(s => s.profileId === String(profileId));
+    const label = shop ? shop.alias + ' ' + shop.country : '广告账户';
+    let windowDays = days;
+    try {
+      const searchTermRows = await this.fetchSearchTerms({profileId,reportDate:selected.reportDate});
+      windowDays = 14;
+      const searchTermRows14 = await this.fetchSearchTerms({profileId,reportDate:fortnight.reportDate,compact:true});
+      windowDays = 7;
+      const searchTermRows7 = await this.fetchSearchTerms({profileId,reportDate:week.reportDate,compact:true});
+      return {searchTermRows,searchTermRows14,searchTermRows7,termsAtMs:Date.now()};
+    } catch (err) {
+      if (err.code !== 'SYNC_INCOMPLETE') throw err;
+      const detail = label + ' ' + windowDays + '天' + err.message;
+      const old = previous?.raw ?? previous;
+      const stamp = old?.termsAtMs ?? previous?.fetchedAtMs;
+      const age = Date.now() - stamp;
+      const fields = ['searchTermRows','searchTermRows14','searchTermRows7'];
+      // Legacy snapshots predate termsAtMs. Never renew the original timestamp
+      // on fallback, even when the rest of the snapshot has been refreshed.
+      if (!this._staging || !shop || !/^[1-9]\d*$/.test(String(profileId)) ||
+          previous?.profileId !== String(profileId) || !Number.isFinite(stamp) ||
+          age < 0 || age > 24*3600_000 || !fields.every(k => Array.isArray(old?.[k]) &&
+            old[k].every(r => r && typeof r === 'object' && r.query))) {
+        throw syncError(detail + '，无可用的同账户搜索词缓存，请稍后重试');
+      }
+      this._warnings.add(detail + '，该店搜索词沿用 ' +
+        new Date(stamp).toLocaleString('zh-CN',{hour12:false}) + ' 缓存，暂缓据此投否词');
+      return {searchTermRows:old.searchTermRows,searchTermRows14:old.searchTermRows14,
+        searchTermRows7:old.searchTermRows7,termsAtMs:stamp};
+    }
+  }
+
   async fetchSearchTerms({ profileId, reportDate, compact = false }) {
     const byKey = new Map();
     const queries = compact
@@ -1151,7 +1182,9 @@ export class GooseDataService {
           { page: 1, length: 200, sort_field: 'impressions', sort_type: 'desc' },
         ];
 
+    let exhausted = false;
     for (const q of queries) {
+      if (q.sort_field === 'spends' && exhausted) continue;
       let list = [];
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
@@ -1163,13 +1196,24 @@ export class GooseDataService {
           list = reportRows(pageRes);
           break;
         } catch (err) {
-          if (attempt === 1) throw syncError('搜索词读取失败');
+          if (attempt === 1) {
+            // Only expose allowlisted classifications, never raw upstream payloads.
+            const msg = String(err?.message || '');
+            const reason = /429|限流|频繁/.test(msg) ? '请求受限'
+              : /timeout|abort|超时/i.test(msg) ? '请求超时'
+              : /HTTP 40[13]|未授权/.test(msg) ? '授权异常'
+              : /格式异常/.test(msg) ? '报表格式异常'
+              : /fetch failed|network|ECONNRESET/i.test(msg) ? '网络异常' : '接口异常';
+            const order = {spends:'花费',orders:'订单',clicks:'点击',impressions:'曝光'}[q.sort_field];
+            throw syncError('搜索词读取失败（' + order + '第' + q.page + '页，' + reason + '）');
+          }
           if (attempt === 0) {
             await new Promise((r) => setTimeout(r, 600));
             continue;
           }
         }
       }
+      if (q.sort_field === 'spends' && !list.length) exhausted = true;
       for (const row of list) {
         if (!row?.query || row.spends_percent === '100%') continue;
         const k = row.st_md5 || row.record_id || `${row.campaign_id}_${row.ad_group_id}_${row.query}`;
@@ -1405,11 +1449,8 @@ export class GooseDataService {
       this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
       this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
     ]);
-    const searchTermRows = await this.fetchSearchTerms({ profileId, reportDate: dr30.reportDate });
-    const [searchTermRows14, searchTermRows7] = await Promise.all([
-      this.fetchSearchTerms({ profileId, reportDate: dr14.reportDate, compact: true }),
-      this.fetchSearchTerms({ profileId, reportDate: dr7.reportDate, compact: true }),
-    ]);
+    const terms = await this.fetchTermWindows(profileId, 30, dr30, dr14, dr7,
+      existing?.camp30?.length || existing?.adProductRows?.length ? existing : null);
     const rec = {
       profileId: String(profileId),
       fetchedAtMs: Date.now(),
@@ -1417,9 +1458,7 @@ export class GooseDataService {
       camp14: camp14,
       camp7: camp7,
       adProductRows: adProductRows,
-      searchTermRows: searchTermRows,
-      searchTermRows14: searchTermRows14,
-      searchTermRows7: searchTermRows7,
+      ...terms,
     };
     this.cache.igAdsCache[key] = rec;
     this._saveCache();
@@ -1549,7 +1588,7 @@ export class GooseDataService {
       if (!this.v4Sync.version) this.v4Sync.version = 1;
     }
     const bundle = {
-      serverVersion: '6.4.2',
+      serverVersion: '6.4.3',
       fx: 0.73,
       baseDate,
       generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),
