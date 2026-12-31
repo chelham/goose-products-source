@@ -304,3 +304,95 @@ test('花费空页不再请求后续花费页，其他排序仍正常读取',asy
   assert.deepEqual(queries,['spends1','clicks1','orders1','impressions1']);
   assert.equal(rows[0].query,'orders-only');
 });
+
+test('广告活动失败时沿用旧版完整广告缓存，自动同步仍更新库存，恢复后清除提示',async t=>{
+  const {service,file}=await fixture(t);
+  service.fetchCumulativeSales=async()=>({bySidAsin:{},bySiteModel:{}});
+  service.fetchFbmHistFreight=async()=>null;
+  service.v4Sync.enabled=false;
+  let broken=false;
+  service.client.action=async(name,q)=>{
+    if(name==='erp_listing') return Array.from({length:15},(_,n)=>({asin:'SKU'+n,available:broken?21:10}));
+    if(name==='ad_campaign_report'){
+      if(broken) throw Error('HTTP 429 private-response');
+      return [{campaign_id:'C1',spends:3}];
+    }
+    return [];
+  };
+  await service.getV4Bundle(live);
+  const before=service.cache.snapshots['1_30_v4'];
+  delete before.raw.adsAtMs;
+  delete before.raw.termsAtMs;
+  const stamp=before.fetchedAtMs=Date.now()-3600000;
+  broken=true;
+  for(let i=0;i<2;i++){
+    const result=await service.triggerBackgroundSync({source:'auto'});
+    assert.equal(result.ok,true);
+    assert.match(result.status.warnings.join(),/Giga US 30天广告活动读取失败.*请求受限.*广告沿用/);
+    assert.doesNotMatch(result.status.warnings.join(),/private-response/);
+    const disk=JSON.parse(fs.readFileSync(file));
+    assert.equal(disk.listingsCache.list[0].available,21);
+    const raw=disk.snapshots['1_30_v4'].raw;
+    assert.equal(raw.camp30[0].campaign_id,'C1');
+    assert.equal(raw.adsAtMs,stamp);
+    assert.equal(raw.termsAtMs,stamp);
+  }
+  broken=false;
+  const fresh=await service.triggerBackgroundSync({source:'manual',forceAll:true});
+  assert.equal(fresh.ok,true);
+  assert.deepEqual(fresh.status.warnings,[]);
+  assert.ok(service.cache.snapshots['1_30_v4'].raw.adsAtMs>stamp);
+});
+
+test('广告商品第二页、广告组或七天活动失败时不混入本轮半成品',async t=>{
+  const {service}=await fixture(t);
+  service._staging=true;
+  service._warnings=new Set();
+  service._stageShops=[{profileId:'2',alias:'Giga',country:'US'}];
+  const old={camp30:[{campaign_id:'old'}],camp14:[],camp7:[],adProductRows:[],adGroupRows:[],
+    searchTermRows:[],searchTermRows7:[],searchTermRows14:[],termsAtMs:Date.now()-7200000};
+  const previous={profileId:'2',fetchedAtMs:Date.now()-3600000,raw:old};
+  const opts={profileId:2,days:30,withGroups:true,previous,selected:{},dr30:{},dr14:{},dr7:{reportDate:'week'}};
+  for(const [failure,reason] of [['product',/广告商品读取失败.*第2页/],['group',/广告组读取失败/],['week',/7天广告活动读取失败/]]){
+    service._warnings.clear();
+    service.client.action=async(name,q)=>{
+      if(name==='ad_campaign_report'){
+        if(q.report_date==='week') throw Error('timeout');
+        return [{campaign_id:'new'}];
+      }
+      if(name==='ad_campaign_product_report' && failure==='product'){
+        if(q.offset) throw Error('HTTP 502');
+        return Array(500).fill({asin:'A',spends:1});
+      }
+      if(name==='ad_campaign_group_report' && failure==='group') return {success:false};
+      return [];
+    };
+    const rows=await service.fetchAdReports(opts);
+    assert.match([...service._warnings].join(),reason);
+    assert.equal(rows.camp30[0].campaign_id,'old');
+    assert.deepEqual(rows.adProductRows,[]);
+    assert.equal(rows.termsAtMs,old.termsAtMs);
+  }
+});
+
+test('InGozen 缓存校验账户、原始时效与完整性，拒绝越界，真实空结果可覆盖',async t=>{
+  const {service}=await fixture(t);
+  service._staging=true;
+  service._warnings=new Set();
+  service._stageShops=[{profileId:'4',alias:'InGozen',country:'CA'}];
+  const old={profileId:'4',fetchedAtMs:Date.now()-10000,camp30:[{campaign_id:'CA'}],
+    camp14:[],camp7:[],adProductRows:[],searchTermRows:[],searchTermRows14:[],searchTermRows7:[]};
+  const read=()=>service.fetchStoreAdSnapshot({profileId:'4',currency:'CAD',forceRefresh:true});
+  service.client.action=async()=>{throw Error('timeout');};
+  const expired=Date.now()-25*3600000;
+  for(const bad of [null,{...old,profileId:'5'},{...old,adsAtMs:expired},{...old,termsAtMs:expired},
+    {...old,camp7:null},{...old,camp14:[{}]},{...old,adsAtMs:Date.now()+60000}]){
+    service.cache.igAdsCache={'4_CAD':bad};
+    await assert.rejects(read(),/InGozen CA.*请求超时.*无可用/);
+    assert.equal(service.cache.igAdsCache['4_CAD'],bad);
+  }
+  service.cache.igAdsCache={'4_CAD':old};
+  assert.equal((await read()).camp30[0].campaign_id,'CA');
+  service.client.action=async()=>[];
+  assert.deepEqual((await read()).camp30,[]);
+});

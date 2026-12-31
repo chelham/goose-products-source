@@ -35,6 +35,18 @@ function syncError(message) {
   return Object.assign(new Error(message), {code:'SYNC_INCOMPLETE'});
 }
 
+// Never include raw upstream payloads or credentials in browser diagnostics.
+function adReadReason(err) {
+  const msg = String(err?.message || '');
+  if (/429|限流|频繁|rate limit/i.test(msg)) return '请求受限';
+  if (/timeout|abort|超时|ETIMEDOUT/i.test(msg)) return '请求超时';
+  if (/HTTP 40[13]|未授权|权限不足/.test(msg)) return '授权异常';
+  if (/格式异常/.test(msg)) return '报表格式异常';
+  if (/fetch failed|network|ECONNRESET/i.test(msg)) return '网络异常';
+  if (/HTTP 5\d\d|内部错误|系统繁忙/.test(msg)) return '上游服务异常';
+  return '接口异常';
+}
+
 function reportRows(value) {
   const rows = [value, value?.list, value?.data].find(Array.isArray);
   if (!rows || value?.success === false || value?.error || rows.some(r => !r || typeof r !== 'object' || Array.isArray(r)))
@@ -891,9 +903,6 @@ export class GooseDataService {
         perf14, op14,
         perf7, op7,
         fbaList, rawShipments,
-        camp30, adProductRows,
-        camp14, adGroupRows,
-        camp7,
       ] = await runBatch([
         () => this.fetchAllProductPerformance({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
         () => this.fetchOrderProfitList({ sid, startDate: dr30.startDate, endDate: dr30.endDate, currency }),
@@ -903,14 +912,11 @@ export class GooseDataService {
         () => this.fetchOrderProfitList({ sid, startDate: dr7.startDate, endDate: dr7.endDate, currency }),
         () => this.fetchAllFbaValid(),
         () => this._stageShipments ?? this.fetchOpenShipments(forceRefresh),
-        () => this.fetchCampaignReport({ profileId, reportDate: dr30.reportDate }),
-        () => this.fetchAdProductReport({ profileId, reportDate: drSel.reportDate }),
-        () => this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
-        () => this.fetchAdGroupReport({ profileId, reportDate: drSel.reportDate }),
-        () => this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
       ], 2);
-      const terms = await this.fetchTermWindows(profileId, days, drSel, dr14, dr7,
-        existing?.currency === currency && existing?.sid === String(sid) ? existing : null);
+      const ads = await this.fetchAdReports({
+        profileId, days, selected:drSel, dr30, dr14, dr7, withGroups:true,
+        previous:existing?.currency === currency && existing?.sid === String(sid) ? existing : null,
+      });
 
       const snapshot = {
         sid: String(sid),
@@ -930,12 +936,7 @@ export class GooseDataService {
           op7: op7,
           fbaList: fbaList,
           rawShipments: rawShipments,
-          camp30: camp30,
-          camp14: camp14,
-          camp7: camp7,
-          adProductRows: adProductRows,
-          adGroupRows: adGroupRows,
-          ...terms,
+          ...ads,
         },
       };
 
@@ -1068,6 +1069,55 @@ export class GooseDataService {
     return all;
   }
 
+  // Campaigns, products and groups are joined downstream. Never publish
+  // partially refreshed rows from that join when one endpoint fails.
+  async fetchAdReports({profileId, days, selected, dr30, dr14, dr7, withGroups, previous}) {
+    const ads = {};
+    let windowDays = 30;
+    try {
+      ads.camp30 = await this.fetchCampaignReport({profileId,reportDate:dr30.reportDate});
+      windowDays = days;
+      ads.adProductRows = await this.fetchAdProductReport({profileId,reportDate:selected.reportDate});
+      if (!withGroups && !ads.camp30.length && !ads.adProductRows.length) {
+        // Successful empty store. Do not substitute historical spend or terms.
+        return {...ads,camp14:[],camp7:[],searchTermRows:[],searchTermRows14:[],searchTermRows7:[],
+          adsAtMs:Date.now(),termsAtMs:Date.now()};
+      }
+      if (withGroups) ads.adGroupRows = await this.fetchAdGroupReport({profileId,reportDate:selected.reportDate});
+      windowDays = 14;
+      ads.camp14 = await this.fetchCampaignReport({profileId,reportDate:dr14.reportDate});
+      windowDays = 7;
+      ads.camp7 = await this.fetchCampaignReport({profileId,reportDate:dr7.reportDate});
+      ads.adsAtMs = Date.now();
+    } catch (err) {
+      if (err.code !== 'SYNC_INCOMPLETE') throw err;
+      const shop = this._stageShops?.find(s => s.profileId === String(profileId));
+      const label = shop ? shop.alias + ' ' + shop.country : '广告账户';
+      const detail = label + ' ' + windowDays + '天' + err.message;
+      const old = withGroups ? previous?.raw : previous;
+      // Older versions stamped the parent snapshot. A successful inventory
+      // update must never extend the lifetime of cached advertising data.
+      const adsAtMs = old?.adsAtMs ?? previous?.fetchedAtMs;
+      const termsAtMs = old?.termsAtMs ?? previous?.fetchedAtMs;
+      const now = Date.now();
+      const fields = {camp30:'campaign_id',camp14:'campaign_id',camp7:'campaign_id',
+        adProductRows:'asin',searchTermRows:'query',searchTermRows14:'query',searchTermRows7:'query'};
+      if (withGroups) fields.adGroupRows = 'ad_group_id';
+      const valid = this._staging && shop && /^[1-9]\d*$/.test(String(profileId)) &&
+        previous?.profileId === String(profileId) &&
+        [adsAtMs,termsAtMs].every(t => Number.isFinite(t) && t <= now && now-t <= 86400000) &&
+        Object.entries(fields).every(([key,id]) => Array.isArray(old?.[key]) && old[key].every(row => row?.[id]));
+      if (!valid) throw syncError(detail + '，无可用的同账户完整广告缓存，请稍后重试');
+      const time = t => new Date(t).toLocaleString('zh-CN',{hour12:false});
+      this._warnings.add(detail + '，该店广告沿用 ' + time(adsAtMs) +
+        ' 缓存，搜索词时间 ' + time(termsAtMs) + '，请暂缓据此调整广告');
+      return {...Object.fromEntries(Object.keys(fields).map(k=>[k,old[k]])),adsAtMs,termsAtMs};
+    }
+    const previousTerms = withGroups || previous?.camp30?.length || previous?.adProductRows?.length ? previous : null;
+    const terms = await this.fetchTermWindows(profileId,days,selected,dr14,dr7,previousTerms);
+    return {...ads,...terms};
+  }
+
   async fetchCampaignReport({ profileId, reportDate }) {
     try {
       const res = await this.client.action('ad_campaign_report', {
@@ -1081,7 +1131,7 @@ export class GooseDataService {
       const list = reportRows(res);
       return list.filter((r) => r && r.campaign_id && r.spends_percent !== '100%');
     } catch (err) {
-      throw syncError('广告活动读取失败');
+      throw syncError('广告活动读取失败（第1页，' + adReadReason(err) + '）');
     }
   }
 
@@ -1106,7 +1156,7 @@ export class GooseDataService {
         if (clean.length < length || Number(clean[clean.length - 1]?.spends || 0) === 0) break;
         offset += length;
       } catch (err) {
-        throw syncError('广告商品读取失败');
+        throw syncError('广告商品读取失败（第' + (page + 1) + '页，' + adReadReason(err) + '）');
       }
     }
     return all;
@@ -1126,7 +1176,7 @@ export class GooseDataService {
       const list = reportRows(res);
       return list.filter((r) => r && r.ad_group_id && r.spends_percent !== '100%');
     } catch (err) {
-      throw syncError('广告组读取失败');
+      throw syncError('广告组读取失败（第1页，' + adReadReason(err) + '）');
     }
   }
 
@@ -1197,13 +1247,7 @@ export class GooseDataService {
           break;
         } catch (err) {
           if (attempt === 1) {
-            // Only expose allowlisted classifications, never raw upstream payloads.
-            const msg = String(err?.message || '');
-            const reason = /429|限流|频繁/.test(msg) ? '请求受限'
-              : /timeout|abort|超时/i.test(msg) ? '请求超时'
-              : /HTTP 40[13]|未授权/.test(msg) ? '授权异常'
-              : /格式异常/.test(msg) ? '报表格式异常'
-              : /fetch failed|network|ECONNRESET/i.test(msg) ? '网络异常' : '接口异常';
+            const reason = adReadReason(err);
             const order = {spends:'花费',orders:'订单',clicks:'点击',impressions:'曝光'}[q.sort_field];
             throw syncError('搜索词读取失败（' + order + '第' + q.page + '页，' + reason + '）');
           }
@@ -1434,32 +1478,10 @@ export class GooseDataService {
     const dr7 = getDateRange(7);
     const dr14 = getDateRange(14);
     const dr30 = getDateRange(30);
-    const [camp30, adProductRows] = await Promise.all([
-      this.fetchCampaignReport({ profileId, reportDate: dr30.reportDate }),
-      this.fetchAdProductReport({ profileId, reportDate: dr30.reportDate }),
-    ]);
-    // Skip extra 14d/7d/term calls if store has zero campaigns at all (e.g. InGozen-CA)
-    if (!camp30.length && !adProductRows.length) {
-      const emptyRec = { profileId: String(profileId), fetchedAtMs: Date.now(), camp30: [], camp14: [], camp7: [], adProductRows: [], searchTermRows: [], searchTermRows14: [], searchTermRows7: [] };
-      this.cache.igAdsCache[key] = emptyRec;
-      this._saveCache();
-      return emptyRec;
-    }
-    const [camp14, camp7] = await Promise.all([
-      this.fetchCampaignReport({ profileId, reportDate: dr14.reportDate }),
-      this.fetchCampaignReport({ profileId, reportDate: dr7.reportDate }),
-    ]);
-    const terms = await this.fetchTermWindows(profileId, 30, dr30, dr14, dr7,
-      existing?.camp30?.length || existing?.adProductRows?.length ? existing : null);
-    const rec = {
-      profileId: String(profileId),
-      fetchedAtMs: Date.now(),
-      camp30: camp30,
-      camp14: camp14,
-      camp7: camp7,
-      adProductRows: adProductRows,
-      ...terms,
-    };
+    const ads = await this.fetchAdReports({
+      profileId, days:30, selected:dr30, dr30, dr14, dr7, withGroups:false, previous:existing,
+    });
+    const rec = {profileId:String(profileId), fetchedAtMs:Date.now(), ...ads};
     this.cache.igAdsCache[key] = rec;
     this._saveCache();
     return rec;
@@ -1588,7 +1610,7 @@ export class GooseDataService {
       if (!this.v4Sync.version) this.v4Sync.version = 1;
     }
     const bundle = {
-      serverVersion: '6.4.3',
+      serverVersion: '6.4.4',
       fx: 0.73,
       baseDate,
       generatedAt: new Date(forceRefresh ? Date.now() : latestMs).toISOString(),

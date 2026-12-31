@@ -15,7 +15,7 @@ async function choose(items) {
   return item;
 }
 async function run() {
-  console.log('GooseOps 6.4.3  数据备份与恢复\n1  创建手动备份\n2  预览或恢复单个文件');
+  console.log('GooseOps 6.4.4  数据备份与恢复\n1  创建手动备份\n2  预览或恢复单个文件');
   if (await choose(['backup','restore']) === 'backup') {
     const {count,errors} = backupAll(dir,true);
     console.log('已备份文件数：',count,'  目录：',path.join(dir,'backups-v1'));
